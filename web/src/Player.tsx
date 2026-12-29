@@ -2614,6 +2614,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   // the position in the remote-state store of its own item.
   useEffect(() => {
     if (!open || !remoteItem || progressKey) return;
+    const handOver = reserveProgressSave();
     const payload = () => {
       const { position, duration } = reportRef.current;
       if (!duration || position < 5) return null;
@@ -2637,7 +2638,12 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     const timer = setInterval(send, 10_000);
     saveNowRef.current = async () => { const body = payload(); if (body) await api.saveRemoteState(remoteItem.libraryId, remoteItem.itemId, { ...body, final: true }); };
     window.addEventListener("pagehide", leaving);
-    return () => { saveNowRef.current = async () => undefined; clearInterval(timer); window.removeEventListener("pagehide", leaving); send(true); };
+    return () => {
+      saveNowRef.current = async () => undefined;
+      clearInterval(timer);
+      window.removeEventListener("pagehide", leaving);
+      try { send(true); } finally { handOver(); }
+    };
   }, [open, remoteItem, progressKey]);
 
   useEffect(() => {

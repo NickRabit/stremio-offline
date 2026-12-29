@@ -27,6 +27,19 @@ describe("progress saves and leaving", () => {
     expect(fetching).toHaveBeenCalledOnce();
   });
 
+  it.each(["saveRemoteState", "saveRemoteStateOnUnload"] as const)("tracks the final place on a media server from %s", async (save) => {
+    let answer!: (response: Response) => void;
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { answer = resolve; })));
+    void api[save]("lib", "item", { position: 60, duration: 120, final: true });
+    let waited = false;
+    const waiting = waitForProgressSaves().then(() => { waited = true; });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(waited).toBe(false);
+    answer(new Response("{}", { status: 200, headers: { "content-type": "application/json" } }));
+    await waiting;
+  });
+
   it("tracks a device save made through the app bridge", async () => {
     vi.stubGlobal("navigator", { userAgent: "StremioOfflinePhone/1" });
     let answer!: (response: { status: number }) => void;

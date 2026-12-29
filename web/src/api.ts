@@ -1106,13 +1106,16 @@ export const api = {
     request<{ streams: Stream[] }>(`/api/remote-libraries/${encodeURIComponent(libraryId)}/items/${encodeURIComponent(itemId)}/sources`, { signal }).then((answer) => answer.streams),
   remoteState: (libraryId: string, itemId: string, signal?: AbortSignal) =>
     request<RemoteItemState>(`/api/remote-libraries/${encodeURIComponent(libraryId)}/items/${encodeURIComponent(itemId)}/state`, { signal }),
-  saveRemoteState: (libraryId: string, itemId: string, body: { position?: number; duration?: number; favorite?: boolean; watched?: boolean; rating?: number | null; mediaSourceId?: string; final?: true }) =>
-    reported(request<RemoteItemState>(`/api/remote-libraries/${encodeURIComponent(libraryId)}/items/${encodeURIComponent(itemId)}/state`, { method: "PATCH", headers: partyHeader(), body: JSON.stringify(body) })),
+  saveRemoteState: (libraryId: string, itemId: string, body: { position?: number; duration?: number; favorite?: boolean; watched?: boolean; rating?: number | null; mediaSourceId?: string; final?: true }) => {
+    const save = reported(request<RemoteItemState>(`/api/remote-libraries/${encodeURIComponent(libraryId)}/items/${encodeURIComponent(itemId)}/state`, { method: "PATCH", headers: partyHeader(), body: JSON.stringify(body) }));
+    trackProgressSave(save);
+    return save;
+  },
   /** The page is going away: a keepalive PATCH outlives it, so the last position still lands. */
   saveRemoteStateOnUnload: (libraryId: string, itemId: string, body: { position?: number; duration?: number; mediaSourceId?: string; final?: true }) => {
     const url = `/api/remote-libraries/${encodeURIComponent(libraryId)}/items/${encodeURIComponent(itemId)}/state`;
     if (childBlocks("PATCH", url)) return;
-    void fetch(url, { method: "PATCH", keepalive: true, headers: { "content-type": "application/json", ...partyHeader() }, body: JSON.stringify(body) }).catch(() => undefined);
+    trackProgressSave(fetch(url, { method: "PATCH", keepalive: true, headers: { "content-type": "application/json", ...partyHeader() }, body: JSON.stringify(body) }));
   },
   reportRemotePlayback: (libraryId: string, itemId: string, body: { mediaSourceId: string; position: number; paused: boolean; event: "start" | "progress" | "stop"; playId?: string }) =>
     reported(request<void>(`/api/remote-libraries/${encodeURIComponent(libraryId)}/items/${encodeURIComponent(itemId)}/playing`, { method: "POST", headers: partyHeader(), body: JSON.stringify(body) })),
