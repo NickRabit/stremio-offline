@@ -2373,17 +2373,19 @@ export function App() {
   };
   /** The logo leads to the account's own start page: Home or the Library when chosen (a restricted
    *  build has no Home), otherwise a clean catalogue as it always has. */
-  const startHome = child || (settings.startView !== "catalog" && !(restricted && settings.startView === "home"));
+  const startPage = child ? "home" : settings.startView === "catalog" || restricted && settings.startView === "home"
+    ? "catalog" : settings.startView === "library" ? "library" : "home";
+  const startLabel = startPage === "home" ? "app.goToStart" : startPage === "library" ? "app.goToLibrary" : "app.goToCleanCatalog";
   const goToStart = () => {
     if (child) { requestView("home"); return; }
     dropPersonLayer();
     dropRowLayer();
-    if (!startHome) {
+    if (startPage === "catalog") {
       if (tryUpdateReload("catalog", ++openViewTicket.current)) return;
       resetCatalog();
       return;
     }
-    requestView(settings.startView === "library" ? "library" : "home");
+    requestView(startPage);
   };
   // What the instance owns is administrator-only, and an ordinary user gets the same
   // read-only shape the demo mode uses: the API refuses those writes either way.
@@ -5629,7 +5631,7 @@ export function App() {
   <TitleFollows.Provider value={{ known: titleFollows, learn: learnFollow, start: setFollowStart, manage: setFollowManaged }}>
   <TitleExtrasActions.Provider value={{ searchPerson, openTitle: openRelatedTitle, openRow, ...(bulkDialogAllowed ? { downloadFilmSeries: setFilmSeriesDownload } : {}) }}>
   <div className={`app-shell${embedded ? " inside-app" : ""}${tilesKnown ? "" : " tiles-pending"} tile-size-${settings.tileSize} catalog-shape-${settings.catalogTileShape} library-shape-${settings.libraryTileShape} home-shape-${settings.homeTileShape}${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
-    <header className="topbar"><button className="brand brand-home" title={t(startHome ? "app.goToStart" : "app.goToCleanCatalog")} onClick={goToStart}><div className="brand-mark"><CirclePlay/></div><div><small>{t("auth.brandEyebrow")}</small><h1>Stremio <span>Offline</span></h1></div></button><div className="topbar-right">{restricted && <div className="restricted-chip">{t("restricted.chip")}</div>}{buildInfo?.searchEverywhere && <button className="topbar-search" aria-label={t("searchAll.open")} title={t("searchAll.open")} onClick={() => openSearch()}><Search/><span>{t("searchAll.open")}</span></button>}{serverAway
+    <header className="topbar"><button className="brand brand-home" aria-label={t(startLabel)} title={t(startLabel)} onClick={goToStart}><div className="brand-mark"><CirclePlay/></div><div><small>{t("auth.brandEyebrow")}</small><h1>Stremio <span>Offline</span></h1></div></button><div className="topbar-right">{restricted && <div className="restricted-chip">{t("restricted.chip")}</div>}{buildInfo?.searchEverywhere && <button className="topbar-search" aria-label={t("searchAll.open")} title={t("searchAll.open")} onClick={() => openSearch()}><Search/><span>{t("searchAll.open")}</span></button>}{serverAway
         ? embedded ? null : <div className="online offline" role="status"><i/> {t("tv.offlineTitle")}</div>
         : internet.status === "offline"
         ? <div className="online offline" title={t("app.serverNoInternetHint")} role="status"><i/> {t("app.serverNoInternet")}</div>

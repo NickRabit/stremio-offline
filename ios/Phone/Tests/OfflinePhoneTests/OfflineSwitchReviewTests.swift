@@ -284,6 +284,18 @@ import XCTest
         XCTAssertTrue(original.client.signedIn)
     }
 
+    func testAnArrivalSaysWhetherItWasTheAppsOwnChoice() async throws {
+        let (automatic, _, _) = try await automaticDevice()
+        XCTAssertTrue(automatic.arrivedByItself)
+
+        let (made, _, _, pocketStore) = try await serverDevice()
+        try addFilm(to: pocketStore)
+        await made.openPocket()
+        guard let arriving = made.arriving else { return XCTFail("no device arrival") }
+        made.arrived(arriving)
+        XCTAssertFalse(made.arrivedByItself)
+    }
+
     func testTheSameMissingPathNotificationDoesNotDropAnArrival() async throws {
         let (made, _, _, pocketStore) = try await serverDevice()
         try addFilm(to: pocketStore)

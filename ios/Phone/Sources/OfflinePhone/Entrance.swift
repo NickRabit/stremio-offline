@@ -28,6 +28,7 @@ public protocol Choices {
     public private(set) var arriving: Session?
     public private(set) var arrivingQuery: String?
     public private(set) var offer: Offer = .none
+    public private(set) var arrivedByItself = false
     public private(set) var texts: Texts
 
     private let store: SessionStore
@@ -666,6 +667,7 @@ public protocol Choices {
         wire(session, owner: owner)
         if account.raw["deviceCredential"].isNull { Task { try? await client.rememberDevice() } }
         place = .inside(session)
+        arrivedByItself = false
         if !choseOfflineByHand(for: client, owner: owner) { choices["offline-by-hand"] = nil }
         resetCrossing(shown: .server, opens: session.keeper?.store.opens == true, manual: false)
         if !session.pocket, let keeper = session.keeper { Task { await keeper.meet() } }
@@ -747,7 +749,7 @@ public protocol Choices {
         Task { await enter(client, session.account, recoveryLeft: session.recoveryLeft, mine: mine) }
     }
 
-    private func contains(_ session: Session) -> Bool {
+    public func contains(_ session: Session) -> Bool {
         if arriving === session { return true }
         if case .inside(let now) = place { return now === session }
         return false
@@ -852,6 +854,7 @@ public protocol Choices {
         }()
         guard let old else {
             place = .inside(pocket)
+            arrivedByItself = automatic
             texts = pocket.texts
             if !automatic { persistOfflineChoice(for: pocket) }
             resetCrossing(shown: .device, opens: pocket.keeper?.store.opens == true, manual: !automatic)
@@ -931,6 +934,7 @@ public protocol Choices {
 
     public func arrived(_ session: Session) {
         guard arriving === session, let transition else { return }
+        arrivedByItself = transition.automatic
         arrivalTask?.cancel()
         arrivalTask = nil
         arriving = nil

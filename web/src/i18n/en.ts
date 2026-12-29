@@ -275,6 +275,7 @@ export const en = {
   // Application shell.
   "app.goToCleanCatalog": "Back to a clean catalog",
   "app.goToStart": "Go to the start page",
+  "app.goToLibrary": "Go to the library",
   "app.updated": "Updated to version {version}.",
   "app.serverOnline": "Server online",
   "app.serverNoInternet": "No internet",
@@ -1711,6 +1712,8 @@ export const en = {
   "trip.hoursMinutes": "{hours} h {minutes} min",
   "pocket.watchOffline": "Watch offline",
   "pocket.backToServer": "Back to the server",
+  "pocket.nowOffline": "You are offline. This is what you saved here.",
+  "pocket.nowOnline": "Back on the server.",
   "downloads.status.queued": "Queued",
   "downloads.status.waiting": "Waiting for Real-Debrid",
   "downloads.status.checking": "Checking sources",

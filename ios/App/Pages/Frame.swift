@@ -7,6 +7,8 @@ struct InsideFrame: View {
     let entrance: Entrance
     let session: Session
     let choices: Choices
+    let shown: Bool
+    let coordinator: FrameCoordinator
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var browser: WebBrowser
@@ -15,24 +17,21 @@ struct InsideFrame: View {
     @State private var accountModel: ProfilesModel?
     @State private var accountLoaded = false
     @State private var profileRequest: ProfileRequest?
-    @StateObject private var network = NetworkWatch()
 
-    init(entrance: Entrance, session: Session, choices: Choices) {
+    init(entrance: Entrance, session: Session, choices: Choices, shown: Bool,
+         initialQuery: String?, coordinator: FrameCoordinator) {
         self.entrance = entrance
         self.session = session
         self.choices = choices
+        self.shown = shown
+        self.coordinator = coordinator
         let navigation = Navigation(account: session.account, preferences: session.preferences,
                                     restricted: session.server.restricted, pocket: session.pocket)
         let start = navigation.start
-        let query: String?
-        #if DEBUG
-        query = ProcessInfo.processInfo.environment["ATV_OPEN"]
-        #else
-        query = nil
-        #endif
         _browser = StateObject(wrappedValue: WebBrowser(session, start: start,
                                                         collapsed: choices["sidebar-collapsed"] == "1",
-                                                        initialQuery: query))
+                                                        initialQuery: initialQuery, shown: shown,
+                                                        entrance: entrance, coordinator: coordinator))
     }
 
     var body: some View {
@@ -46,11 +45,13 @@ struct InsideFrame: View {
             let navigation = Navigation(account: session.account, preferences: session.preferences,
                                         restricted: session.server.restricted, pocket: session.pocket)
             ZStack(alignment: .topLeading) {
-                WindowButtons { browser.windowButtons = $0 }.ignoresSafeArea().accessibilityHidden(true)
+                if shown {
+                    WindowButtons { browser.windowButtons = $0 }.ignoresSafeArea().accessibilityHidden(true)
+                }
                 WebSurface(browser: browser)
-                    .opacity(browser.offline || !browser.shown ? 0 : 1)
-                    .allowsHitTesting(!browser.offline)
-                    .accessibilityHidden(browser.offline)
+                    .opacity(browser.offline || !browser.loaded ? 0 : 1)
+                    .allowsHitTesting(shown && !browser.offline)
+                    .accessibilityHidden(!shown || browser.offline)
                     .ignoresSafeArea()
                 ZStack(alignment: .topLeading) {
                     besideWeb.padding(mode.bars(sidebar(window)))
@@ -64,6 +65,9 @@ struct InsideFrame: View {
             .statusBarHidden(playing && mode != .portrait)
         }
         .ignoresSafeArea(.keyboard)
+        .opacity(shown ? 1 : 0)
+        .allowsHitTesting(shown)
+        .accessibilityHidden(!shown)
         .background { if playing { Color.black.ignoresSafeArea() } else { Look.pageBackground } }
         .onChange(of: collapsed) { _, collapsed in choices["sidebar-collapsed"] = collapsed ? "1" : "0" }
         .onChange(of: moreOpen || accountOpen) { _, open in
@@ -72,10 +76,11 @@ struct InsideFrame: View {
         }
         .onChange(of: browser.cover) { _, cover in
             if cover != nil { (moreOpen, accountOpen) = (false, false) }
+            coordinator.coverChanged(for: browser)
         }
         .persistentSystemOverlays(playing ? .hidden : .automatic)
-        .task(id: phase) {
-            guard phase == .active else { return }
+        .task(id: FrameRun(shown: shown, active: phase == .active)) {
+            guard shown, phase == .active else { return }
             #if DEBUG
             if !session.pocket, let paths = ProcessInfo.processInfo.environment["ATV_KEEP"] {
                 session.keeper?.keep(paths.components(separatedBy: "|").map { ["kind": "library", "path": .string($0)] })
@@ -88,19 +93,21 @@ struct InsideFrame: View {
                 do { try await Task.sleep(for: session.pocket || session.server.away ? .seconds(10) : Session.serverEvery) } catch { return }
             }
         }
-        .task(id: phase) {
+        .task(id: FrameRun(shown: shown, active: phase == .active)) {
+            guard shown, phase == .active else { return }
             defer { UIApplication.shared.isIdleTimerDisabled = false }
             while phase == .active, !Task.isCancelled {
                 UIApplication.shared.isIdleTimerDisabled = session.keeper?.lightsDisplay == true
                 do { try await Task.sleep(for: .seconds(5)) } catch { return }
             }
         }
-        // Airplane mode, a lost Wi-Fi and their end are known at once, not at the next question.
-        .task(id: network.turn) {
-            guard phase == .active, network.turn > 0 else { return }
-            await session.watchServer()
-        }
-        .sheet(item: $profileRequest) { request in
+        .onAppear { activate() }
+        .onChange(of: shown) { _, _ in activate() }
+        .onDisappear { coordinator.retire(browser) }
+        .sheet(item: Binding(
+            get: { shown ? profileRequest : nil },
+            set: { profileRequest = $0 }
+        )) { request in
             ProfileSheet(entrance: entrance, session: session, texts: session.texts,
                          request: request, closed: { profileRequest = nil },
                          signOut: {
@@ -113,6 +120,11 @@ struct InsideFrame: View {
                 .presentationBackground(.clear)
                 .presentationDetents([.large])
         }
+    }
+
+    private func activate() {
+        browser.setShown(shown)
+        coordinator.show(browser, shown: shown)
     }
 
     private func navigationBars(window: CGSize, mode: LayoutMode, navigation: Navigation,
@@ -157,17 +169,9 @@ struct InsideFrame: View {
     /// What the app shows in the page's place, or over it.
     private var besideWeb: some View {
         ZStack {
-            if !browser.shown, !browser.offline {
-                VStack(spacing: 26) {
-                    LookSpinner()
-                    if browser.slow, savedHere {
-                        LookButton(title: session.texts("pocket_watch_offline"), icon: .hardDrive, action: watchOffline)
-                            .frame(maxWidth: 320)
-                            .transition(.opacity)
-                    }
-                }
+            if !browser.loaded, !browser.offline {
+                LookSpinner()
                 .padding(24)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: browser.slow)
             }
             if browser.offline {
                 OfflinePage(address: session.client.address.base, texts: session.texts,
@@ -207,7 +211,7 @@ struct InsideFrame: View {
             }
             .buttonStyle(PressStyle())
             .frame(minHeight: 44)
-            .accessibilityLabel(session.texts(navigation.start == .home ? "app_go_to_start" : "app_go_to_clean_catalog"))
+            .accessibilityLabel(session.texts(navigation.brandLabel))
             Spacer(minLength: 0)
             HStack(spacing: geometry.width <= 380 ? 8 : 14) {
                 if session.restricted, mode == .tablet {
@@ -314,8 +318,6 @@ struct InsideFrame: View {
         let reachability = session.server.reachability
         if session.pocket, session.serverIsBack {
             stateButton(session.texts("pocket_back_to_server"), Shade.green.color, action: backToServer)
-        } else if savedHere, reachability == .offline || browser.slow {
-            stateButton(session.texts("pocket_watch_offline"), Shade.red.color, action: watchOffline)
         } else if mode == .tablet || reachability != .online {
             let label = switch reachability {
             case .offline: session.texts("tv_offline_title")
@@ -845,6 +847,162 @@ struct InsideFrame: View {
     }
 }
 
+@MainActor
+final class FrameCoordinator: ObservableObject {
+    @Published private(set) var playing = false
+
+    private weak var entrance: Entrance?
+    private weak var shownBrowser: WebBrowser?
+    private var held = false
+    private var waiting: Session?
+    private var busy = false
+    private var checking = false
+    private var checkAgain = false
+    private var retry: Task<Void, Never>?
+
+    init(entrance: Entrance) {
+        self.entrance = entrance
+    }
+
+    func show(_ browser: WebBrowser, shown: Bool) {
+        guard shown else { return }
+        shownBrowser = browser
+        playing = browser.cover == .player
+        if playing {
+            waiting = nil
+            busy = false
+            retry?.cancel()
+            setHeld(true)
+        } else if busy || checking {
+            requestCheck()
+        } else {
+            setHeld(false)
+        }
+    }
+
+    func retire(_ browser: WebBrowser) {
+        guard shownBrowser === browser else { return }
+        shownBrowser = nil
+        playing = false
+        waiting = nil
+        busy = false
+        retry?.cancel()
+        retry = nil
+        setHeld(false)
+    }
+
+    func coverChanged(for browser: WebBrowser) {
+        guard shownBrowser === browser else { return }
+        playing = browser.cover == .player
+        if playing {
+            waiting = nil
+            busy = false
+            retry?.cancel()
+            retry = nil
+            setHeld(true)
+        } else if busy || checking {
+            requestCheck()
+        } else {
+            setHeld(false)
+        }
+    }
+
+    func ready(_ session: Session) {
+        guard let entrance, entrance.arriving === session else { return }
+        waiting = session
+        busy = false
+        retry?.cancel()
+        retry = nil
+        if shownBrowser?.cover == .player {
+            setHeld(true)
+        } else {
+            requestCheck()
+        }
+    }
+
+    func failed(_ session: Session) {
+        guard entrance?.arriving === session else { return }
+        entrance?.failed(session)
+    }
+
+    private func requestCheck() {
+        guard let browser = shownBrowser else { return }
+        if checking {
+            checkAgain = true
+            return
+        }
+        guard browser.cover != .player else {
+            waiting = nil
+            setHeld(true)
+            return
+        }
+        checking = true
+        let target = waiting
+        Task { @MainActor [weak self, weak browser] in
+            let answer = await browser?.asksToLeave() ?? false
+            guard let self else { return }
+            self.checked(answer, target: target, browser: browser)
+        }
+    }
+
+    private func checked(_ busyAnswer: Bool, target: Session?, browser: WebBrowser?) {
+        checking = false
+        guard let browser, shownBrowser === browser else {
+            checkAgain = false
+            return
+        }
+        if browser.cover == .player {
+            waiting = nil
+            busy = false
+            retry?.cancel()
+            retry = nil
+            setHeld(true)
+        } else if busyAnswer {
+            waiting = nil
+            busy = true
+            setHeld(true)
+            scheduleRetry()
+        } else {
+            let wasBusy = busy
+            let waiting = waiting ?? target
+            self.waiting = nil
+            busy = false
+            retry?.cancel()
+            retry = nil
+            if let waiting, entrance?.arriving === waiting {
+                setHeld(false)
+                entrance?.arrived(waiting)
+            } else if wasBusy {
+                setHeld(false)
+            }
+        }
+        if checkAgain {
+            checkAgain = false
+            if busy { requestCheck() }
+        }
+    }
+
+    private func scheduleRetry() {
+        retry?.cancel()
+        retry = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(10)) } catch { return }
+            guard let self, !Task.isCancelled, self.busy else { return }
+            self.requestCheck()
+        }
+    }
+
+    private func setHeld(_ value: Bool) {
+        guard held != value else { return }
+        held = value
+        entrance?.held(value)
+    }
+}
+
+private struct FrameRun: Hashable {
+    let shown: Bool
+    let active: Bool
+}
+
 /// A scroll view as tall as what it holds, up to the limit.
 private struct AsTall: Layout {
     let limit: CGFloat
@@ -873,7 +1031,7 @@ private struct Veil: ViewModifier {
     }
 }
 
-private enum LayoutMode: Equatable {
+enum LayoutMode: Equatable {
     case portrait, landscape, tablet
 
     init(_ window: CGSize) {
