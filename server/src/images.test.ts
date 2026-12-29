@@ -1385,6 +1385,24 @@ test("a picture its host does not have is asked for once per ten minutes, a fail
   assert.equal(calls, 4);
 });
 
+test("a picture its host does not have is taken from another address under the same link", async () => {
+  const other = "https://pictures.example/other.jpg";
+  const { proxy, calls } = await harness(async (url) => url === other ? jpeg() : imageResponse(PNG, "image/png", url.includes("busy") ? 503 : 404));
+  const asked: string[] = [];
+  proxy.substitute = async (url) => { asked.push(url); return url.includes("known") ? other : undefined; };
+  const idOf = (name: string) => proxy.proxied(`${REMOTE}&${name}`)!.split("/").pop()!;
+  const image = await proxy.fetch(idOf("known"));
+  assert.equal(image?.type, "image/jpeg");
+  assert.equal(proxy.source(idOf("known")), `${REMOTE}&known`, "the link still stands for the picture that was asked for");
+  await proxy.fetch(idOf("known"));
+  assert.equal(calls.length, 2, "kept like any other picture");
+
+  assert.equal(await proxy.fetch(idOf("absent")), undefined);
+  assert.equal(await proxy.fetch(idOf("absent")), undefined);
+  assert.equal(await proxy.fetch(idOf("busy")), undefined);
+  assert.deepEqual(asked, [`${REMOTE}&known`, `${REMOTE}&absent`], "not for a host that only failed, and not twice in a row");
+});
+
 test("a failed download is a warning once per picture per window, without the address", async () => {
   let clock = Date.UTC(2026, 10, 4);
   const { proxy } = await harness(async () => imageResponse(PNG, "image/png", 503), undefined, undefined, undefined, () => clock);

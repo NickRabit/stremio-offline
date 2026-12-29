@@ -218,6 +218,9 @@ export class ImageProxy {
   private storedBytes = 0;
   private oldestStoredAt = Infinity;
   linkCap = LINK_CAP;
+  /** Another address for a picture its host says does not exist. It is kept under the same id,
+   *  so whoever holds the link needs to know nothing of it. */
+  substitute?: (url: string) => Promise<string | undefined>;
 
   constructor(
     private dir = path.join(process.env.DATA_DIR ?? "/data", "images"),
@@ -992,8 +995,8 @@ export class ImageProxy {
       // The slot is held until the picture is on disk: a slow NAS write would otherwise let
       // finished downloads pile their buffers (a whole original when nothing was re-encoded)
       // up in memory past the gate's bound.
-      const written = await downloadGate.run(async () => {
-        const prepared = await this.fetchAndShrink(entry, signal);
+      const store = (from: Entry) => downloadGate.run(async () => {
+        const prepared = await this.fetchAndShrink(from, signal);
         if ("reason" in prepared) return prepared;
         signal.throwIfAborted();
         const target = this.path(id, prepared.storedExt);
@@ -1001,6 +1004,14 @@ export class ImageProxy {
         await writeFile(temp, prepared.data, { mode: 0o600, signal });
         return { target, temp, storedExt: prepared.storedExt, bytes: prepared.data.length };
       }, signal);
+      let written = await store(entry);
+      if ("reason" in written && written.gone) {
+        // Looked for outside the slot: it may wait for another service.
+        const url = await this.substitute?.(entry.url);
+        signal.throwIfAborted();
+        const other = url ? await store({ ...entry, url }) : undefined;
+        if (other && !("reason" in other)) written = other;
+      }
       if ("reason" in written) {
         if (written.gone) this.rememberGone(id);
         return rejected(written.reason);
