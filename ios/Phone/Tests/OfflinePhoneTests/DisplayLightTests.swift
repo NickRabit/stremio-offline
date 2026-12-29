@@ -230,6 +230,16 @@ final class DisplayLightTests: XCTestCase {
         try? FileManager.default.removeItem(at: retired.root)
     }
 
+    func testAPageThatLeavesDoesNotSwitchTheLightOffUnderTheNext() {
+        let light = Light(), shared = SharedLight { light.set($0) }, old = UUID(), new = UUID()
+        shared.set(true, for: old)
+        shared.set(true, for: new)
+        shared.set(false, for: old)
+        XCTAssertTrue(light.isOn)
+        shared.set(false, for: new)
+        XCTAssertFalse(light.isOn)
+    }
+
     func testTheTaskTurnsTheLightOffWhenItIsCancelled() async {
         let clock = Clock()
         let rig = Rig(clock: clock, staysLit: true, bytes: true)

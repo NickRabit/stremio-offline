@@ -261,6 +261,11 @@ describe("FavoritesView", () => {
 
     say([{
       id: "wish-1", path: item.path, name: "Heat", titleType: "movie", titleId: "tt0113277",
+      state: "loading", received: 1,
+    }]);
+    expect(cards()[0]!.textContent).toContain("Downloading");
+    say([{
+      id: "wish-1", path: item.path, name: "Heat", titleType: "movie", titleId: "tt0113277",
       state: "waiting", received: 0,
     }]);
     expect(cards()[0]!.textContent).toContain("Waits for the server");

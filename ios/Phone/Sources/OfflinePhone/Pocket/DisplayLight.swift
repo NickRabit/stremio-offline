@@ -46,3 +46,17 @@ import Observation
         }
     }
 }
+
+/// The light of the whole app. While one page takes the place of another both speak for a moment, and the one that leaves
+/// must not switch it off under the other.
+@MainActor public final class SharedLight {
+    private let setLight: @MainActor (Bool) -> Void
+    private var holders: Set<UUID> = []
+
+    public init(_ setLight: @escaping @MainActor (Bool) -> Void) { self.setLight = setLight }
+
+    public func set(_ on: Bool, for holder: UUID) {
+        if on { holders.insert(holder) } else { holders.remove(holder) }
+        setLight(!holders.isEmpty)
+    }
+}

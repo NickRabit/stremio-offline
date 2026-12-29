@@ -5,7 +5,10 @@ import type { PocketLaterState } from "./pocket-later";
 
 /** What a card says about a film that is not in this device. */
 export function pocketLaterCaption(later: PocketLaterState | undefined): string {
-  if (later?.waiting) return t("pocket.waitsForServer");
+  if (later?.waiting) {
+    const state = later.titles.find((title) => title.state === "loading" || title.state === "checking")?.state;
+    return t(state === "checking" ? "downloads.status.checking" : state ? "downloads.device.state.running" : "pocket.waitsForServer");
+  }
   const failed = later?.titles.find((title) => title.state === "failed");
   return failed ? serverText(failed.reason, t("err.downloadIncomplete")) : t("pocket.notSaved");
 }

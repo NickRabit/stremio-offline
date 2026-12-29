@@ -4,6 +4,7 @@ import SwiftUI
 import UIKit
 
 struct InsideFrame: View {
+    private static let display = SharedLight { UIApplication.shared.isIdleTimerDisabled = $0 }
     let entrance: Entrance
     let session: Session
     let choices: Choices
@@ -104,11 +105,9 @@ struct InsideFrame: View {
         }
         .task(id: FrameRun(shown: shown, active: phase == .active)) {
             guard shown, phase == .active else { return }
-            guard let keeper = session.keeper else {
-                UIApplication.shared.isIdleTimerDisabled = false
-                return
-            }
-            let light = DisplayLight(keeper, setLight: { UIApplication.shared.isIdleTimerDisabled = $0 }, sleepUntil: { until in
+            guard let keeper = session.keeper else { return }
+            let page = UUID()
+            let light = DisplayLight(keeper, setLight: { Self.display.set($0, for: page) }, sleepUntil: { until in
                 let delay = until.timeIntervalSinceNow
                 if delay > 0 { try await Task.sleep(for: .seconds(delay)) }
             })

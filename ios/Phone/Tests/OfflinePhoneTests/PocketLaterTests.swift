@@ -97,6 +97,7 @@ final class PocketLaterTests: XCTestCase {
         keeper.keep([later()])
 
         await keeper.meet()
+        await until("the film is handed over") { !carrier.handed.isEmpty }
 
         XCTAssertEqual(server.bodies("POST /api/device-source").count, 1)
         XCTAssertEqual(server.bodies("POST /api/device-source").first?["profile"], .null)
@@ -289,6 +290,71 @@ final class PocketLaterTests: XCTestCase {
         await until("there is no room") { noRoom.titles.first?.state == .failed }
         XCTAssertEqual(noRoom.titles.first?.reason, "err.noSpace")
         XCTAssertTrue(carrier.handed.isEmpty)
+        keeper.retire()
+    }
+
+    func testAWishThatMeetsAFailedFileLeavesOneTitleOfIt() async {
+        let server = FakeServer(), store = store()
+        allowServer(server, libraryPath: "Films/Film.mp4")
+        server.fail("GET /api/library/browse")
+        var failed = PocketTitle(path: "Films/Film.mp4", addedAt: "2026-01-01T00:00:00.000Z")
+        failed["wish"] = ["kind": "library", "path": "Films/Film.mp4"]
+        failed["rule"] = ["id": "list:one", "parts": [], "film": "tt1"]
+        failed.state = .failed
+        failed.reason = "err.downloadIncomplete"
+        store.put(failed)
+        let keeper = keeper(store, server, Carrier())
+
+        keeper.keep([later()])
+        await until("the wish becomes the file") { store.titles.contains { $0.id != failed.id && $0.path == "Films/Film.mp4" } }
+
+        XCTAssertEqual(store.titles.count, 1)
+        XCTAssertEqual(store.titles.first?["rule"]["id"], "list:one", "the rule keeps its film")
+        keeper.retire()
+    }
+
+    func testAFilmThatArrivedWhileItIsAskedForAgainIsNotTransferredTwice() async throws {
+        let server = FakeServer(), carrier = Carrier(), store = store()
+        allowServer(server)
+        var title = PocketTitle(path: "Films/Film (2026)/Film (2026).mp4", addedAt: "2026-01-01T00:00:00.000Z")
+        title["wish"] = later()
+        title["ticket"] = ["url": "/saved-ticket", "filename": "Film.mp4"]
+        title["extension"] = "mp4"
+        title["size"] = 100
+        title["duration"] = 100
+        title.state = .loading
+        store.put(title)
+        _ = try store.prepare(title.id)
+        server.hold("POST /api/device-source")
+        let keeper = keeper(store, server, carrier)
+        let resuming = Task { await keeper.resume() }
+        await until("the source is asked for again") { server.lines.contains("POST /api/device-source") }
+
+        let file = root.appending(path: "came.mp4")
+        try Data(count: 100).write(to: file)
+        carrier.told?(title.id, .arrived(file, status: 200, length: 100))
+        await until("the film is ready") { store.title(title.id)?.isReady == true }
+        server.release("POST /api/device-source")
+        await resuming.value
+
+        XCTAssertTrue(carrier.handed.isEmpty)
+        XCTAssertEqual(store.title(title.id)?.isReady, true)
+        keeper.retire()
+    }
+
+    func testCancellingAFolderAlsoStopsTheFilesItBecame() async {
+        let server = FakeServer(), store = store()
+        allowServer(server)
+        server.on("GET /api/library/browse", ["total": 1, "items": [["kind": "file", "path": "Films/Film/Film.mp4", "label": "Film"]]])
+        server.fail("GET /api/library/source")
+        let keeper = keeper(store, server, Carrier())
+        keeper.keep([["kind": "library", "path": "Films/Film"]])
+        let folder = keeper.titles[0].id
+        await until("the folder becomes its file") { store.titles.first?.path == "Films/Film/Film.mp4" }
+
+        keeper.drop([folder], unfinished: true)
+
+        XCTAssertTrue(store.titles.isEmpty)
         keeper.retire()
     }
 }

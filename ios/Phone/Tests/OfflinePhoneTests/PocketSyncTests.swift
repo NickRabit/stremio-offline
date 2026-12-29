@@ -96,6 +96,44 @@ final class PocketSyncTests: XCTestCase {
         keeper.retire()
     }
 
+    private func ready(_ store: PocketStore) throws {
+        var title = PocketTitle(path: "Films/Film.mp4", addedAt: "2026-01-01T00:00:00.000Z")
+        title["trail"] = [["kind": "file", "path": "Films/Film.mp4", "label": "Film"]]
+        title.state = .ready
+        _ = try store.prepare(title.id)
+        try Data(count: 1).write(to: store.file(title))
+        store.put(title)
+    }
+
+    func testASessionThatEndsHalfwayLeavesTheFormerTime() async throws {
+        let server = FakeServer(), store = store(), clock = Clock()
+        allowComparison(server)
+        store.write("synced", ["at": "former"])
+        try ready(store)
+        server.on("GET /api/progress/file:Films/Film.mp4", ["error": "expired", "messageKey": "err.sessionExpired"], status: 401)
+        let keeper = keeper(store, server, clock: clock)
+
+        _ = await keeper.meet()
+
+        XCTAssertTrue(server.lines.contains { $0.hasPrefix("GET /api/progress/") })
+        XCTAssertEqual(store.read("synced")["at"], "former")
+        keeper.retire()
+    }
+
+    func testAFilmWithoutASourceDoesNotStandInTheWayOfTheComparison() async {
+        let server = FakeServer(), store = store(), clock = Clock()
+        allowComparison(server)
+        server.on("POST /api/device-source", ["error": "busy"], status: 503)
+        let keeper = keeper(store, server, clock: clock)
+        keeper.keep([["kind": "catalogue", "type": "movie", "id": "tt1", "videoId": "tt1", "title": "Film", "later": true]])
+
+        _ = await keeper.meet()
+
+        XCTAssertTrue(server.lines.contains("POST /api/device-source"))
+        XCTAssertEqual(store.read("synced")["at"], .string(PocketServer.stamp(clock.now)))
+        keeper.retire()
+    }
+
     func testWhoWatchesTheNetworkHearsOfANewComparison() async {
         let server = FakeServer(), store = store(), clock = Clock()
         allowComparison(server)
