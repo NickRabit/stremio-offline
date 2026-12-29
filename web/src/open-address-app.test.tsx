@@ -7,9 +7,10 @@ import type { Settings } from "./types";
 import { emptyViews } from "./views";
 
 const state = vi.hoisted(() => ({
-  account: null as { username: string; role: "admin" | "user"; language: "en"; canSwitch: boolean; child?: boolean; catalogue?: boolean } | null,
+  account: null as { username: string; role: "admin" | "user"; language: "en"; canSwitch: boolean; child?: boolean; catalogue?: boolean; pocket?: boolean } | null,
   expired: false,
   restricted: false,
+  statusGate: null as Promise<void> | null,
   metaName: "Metadata title",
   browseRows: [] as Array<Record<string, unknown>>,
   requests: [] as Array<{ method: string; path: string }>,
@@ -167,10 +168,12 @@ const json = (body: unknown, status = 200) =>
 const setUserAgent = (value: string) => {
   Object.defineProperty(window.navigator, "userAgent", { configurable: true, get: () => value });
 };
-const phoneBridge = () => {
+type BridgeMessage = { type?: string; account?: unknown; place?: unknown };
+const phoneBridge = (implementation?: (message: BridgeMessage) => void) => {
   setUserAgent("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile/15E148 StremioOfflinePhone/0.9.18");
   Object.defineProperty(window.navigator, "serviceWorker", { configurable: true, value: undefined });
-  const postMessage = vi.fn();
+  const postMessage = vi.fn<(message: BridgeMessage) => void>();
+  if (implementation) postMessage.mockImplementation(implementation);
   Object.defineProperty(window, "webkit", {
     configurable: true,
     value: { messageHandlers: { stremioOffline: { postMessage } } },
@@ -188,6 +191,7 @@ beforeEach(() => {
   state.account = { username: "alice", role: "admin", language: "en", canSwitch: true };
   state.expired = false;
   state.restricted = false;
+  state.statusGate = null;
   state.metaName = "Metadata title";
   state.browseRows = [];
   state.requests.length = 0;
@@ -211,9 +215,10 @@ beforeEach(() => {
     const method = (init?.method ?? "GET").toUpperCase();
     state.requests.push({ method, path: url.pathname });
     if (state.expired) return json({ error: "Session expired", code: "SESSION_EXPIRED" }, 401);
-    if (url.pathname === "/api/status") return json({
-      status: "ok", version: "test", searchEverywhere: false, restricted: state.restricted,
-    });
+    if (url.pathname === "/api/status") {
+      await state.statusGate;
+      return json({ status: "ok", version: "test", searchEverywhere: false, restricted: state.restricted });
+    }
     if (url.pathname === "/api/auth/me") {
       return state.account
         ? json(state.account)
@@ -285,6 +290,7 @@ const flush = async () => {
     await new Promise((done) => setTimeout(done, 0));
   });
 };
+const pause = (ms = 200) => act(async () => { await new Promise((done) => setTimeout(done, ms)); });
 
 const until = async (ready: () => boolean, label: string) => {
   for (let step = 0; step < 100 && !ready(); step += 1) await flush();
@@ -397,6 +403,40 @@ describe("opening web addresses", () => {
     expect(host.querySelector("[data-testid=title]")?.getAttribute("data-name")).toBe("tt-without-name");
   });
 
+  it("opens a title over the allowed page when a child may not see its under page", async () => {
+    state.account = { ...state.account!, role: "user", child: true, catalogue: true };
+    await render("/?open=title&type=movie&id=tt-child&under=lists&list=lst");
+    await until(() => host.querySelector("[data-testid=title]")?.getAttribute("data-id") === "tt-child", "child title");
+    expect(host.querySelector(".lists-view")).toBeNull();
+    await act(async () => { host.querySelector<HTMLButtonElement>(".library-back")!.click(); });
+    await flush();
+    expect(host.querySelector("main.view-home")).not.toBeNull();
+  });
+
+  it("marks the fallback placed when an offline session cannot open the title", async () => {
+    const postMessage = phoneBridge();
+    state.account = { ...state.account!, role: "user", pocket: true };
+    await render("/?open=title&type=movie&id=tt-offline&under=lists&list=lst");
+    await until(() => postMessage.mock.calls.some(([message]) => message.type === "placed"), "fallback placed");
+    expect(host.querySelector("[data-testid=title]")).toBeNull();
+    expect(host.querySelector(".lists-view")).toBeNull();
+  });
+
+  it("waits for a late restricted status before deciding that home cannot be opened", async () => {
+    const postMessage = phoneBridge();
+    state.restricted = true;
+    let release!: () => void;
+    state.statusGate = new Promise<void>((resolve) => { release = resolve; });
+    await render("/?open=title&type=movie&id=tt-restricted-under&under=home");
+    await until(() => state.requests.some((request) => request.path === "/api/auth/me"), "sign-in");
+    expect(postMessage.mock.calls.some(([message]) => message.type === "placed")).toBe(false);
+    await act(async () => { release(); });
+    await until(() => host.querySelector("[data-testid=title]")?.getAttribute("data-id") === "tt-restricted-under",
+      "fallback title");
+    await until(() => postMessage.mock.calls.some(([message]) => message.type === "placed"), "placed after restriction");
+    expect(host.querySelector("main.view-catalog")).not.toBeNull();
+  });
+
   it("opens a library file with its real row", async () => {
     state.browseRows = [{
       kind: "file", path: "/films/Červený & modrý + #1.mkv", label: "Červený & modrý + #1",
@@ -477,6 +517,58 @@ describe("opening web addresses", () => {
     });
     expect(remote.getAttribute("data-play")).toBe("no");
     run();
+  });
+
+  it("ignores under for a file, and Back still returns through the library", async () => {
+    state.browseRows = [{
+      kind: "file", path: "/films/Heat.mkv", label: "Heat", season: null, episode: null, size: 1, modified: "", match: "matched",
+    }];
+    await render("/?open=file&path=%2Ffilms%2FHeat.mkv&under=lists&list=lst");
+    await until(() => host.querySelector("[data-testid=local-detail]") !== null, "file detail");
+    await act(async () => { host.querySelector<HTMLButtonElement>(".library-back")!.click(); });
+    await flush();
+    expect(host.querySelector("main.view-library")).not.toBeNull();
+    expect(host.querySelector("[data-testid=local-detail]")).toBeNull();
+  });
+
+  it("ignores under for a folder, and Back still climbs its library folder", async () => {
+    state.browseRows = [{
+      kind: "folder", path: "/shows/Show", name: "Show", fileCount: 1, size: 1, match: "unmatched",
+    }];
+    await render("/?open=folder&path=%2Fshows%2FShow&under=lists&list=lst");
+    await until(() => host.querySelector("main.view-library") !== null, "folder");
+    await act(async () => { host.querySelector<HTMLButtonElement>(".library-back")!.click(); });
+    await flush();
+    expect(host.querySelector("main.view-library")).not.toBeNull();
+    expect(host.querySelector('.crumbs button[disabled]:last-of-type')?.textContent).toBe("shows");
+  });
+
+  it("ignores under for a media-server item, and Back still closes it inside the library", async () => {
+    await render("/?open=item&library=lib&item=item&under=lists&list=lst");
+    await until(() => remoteTarget() !== null, "remote item");
+    await act(async () => { host.querySelector<HTMLButtonElement>("[data-testid=remote-back]")!.click(); });
+    await flush();
+    expect(host.querySelector("main.view-library")).not.toBeNull();
+    expect(remoteTarget()).toBeNull();
+  });
+
+  it("keeps a favourite filter through Back and Forward from a title over it", async () => {
+    vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([{}] as unknown as DOMRectList);
+    await render("/?open=title&type=movie&id=tt-favourite&under=favorites&filter=movies");
+    await until(() => host.querySelector("[data-testid=title]")?.getAttribute("data-id") === "tt-favourite", "title over favourites");
+    await act(async () => { host.querySelector<HTMLElement>("[data-testid=title]")!.click(); });
+    await pause();
+    await act(async () => { history.back(); });
+    await pause();
+    expect(host.querySelector("[data-testid=title]")).toBeNull();
+    expect(host.querySelector("main")?.className).toContain("view-favorites");
+    const movies = [...host.querySelectorAll<HTMLButtonElement>("main.view-favorites .filter-tabs button")]
+      .find((button) => button.textContent === en["favorites.filterMovies"]);
+    expect(movies?.getAttribute("aria-pressed")).toBe("true");
+    await act(async () => { history.forward(); });
+    await pause();
+    expect(host.querySelector("[data-testid=title]")?.getAttribute("data-id")).toBe("tt-favourite");
+    expect(host.querySelector("main.view-favorites")).not.toBeNull();
   });
 
   describe("address transitions with something already open", () => {
@@ -823,8 +915,8 @@ describe("the native app shell", () => {
     await latest({ view: "library", folder: "/shows/Show" });
     await sendAddress("open=item&library=lib%201&item=item%202");
     await latest({ view: "library", item: { library: "lib 1", item: "item 2" } });
-    await sendAddress("open=resume&filter=movie");
-    await latest({ view: "resume", filter: "movie" });
+    await sendAddress("open=resume&filter=movies");
+    await latest({ view: "resume", filter: "movies" });
     await sendAddress("open=favorites&filter=series");
     await latest({ view: "favorites", filter: "series" });
     await sendAddress("open=lists&list=lst");
@@ -871,5 +963,36 @@ describe("the native app shell", () => {
     await render("/", false);
     await until(() => postMessage.mock.calls.some(([message]) => message.type === "placed"), "placed on sign-in");
     expect(postMessage.mock.calls.filter(([message]) => message.type === "placed")).toHaveLength(1);
+  });
+
+  it("says placed only after a title from the address is on the screen", async () => {
+    let shown = false;
+    const postMessage = phoneBridge((message) => {
+      if (message.type !== "placed") return;
+      shown = host.querySelector("[data-testid=title]")?.getAttribute("data-id") === "tt-placed";
+    });
+    await render("/?open=title&type=movie&id=tt-placed");
+    await until(() => postMessage.mock.calls.some(([message]) => message.type === "placed"), "placed");
+    expect(shown).toBe(true);
+  });
+
+  it.each([
+    ["file", "/?open=file&path=%2Ffilms%2FHeat.mkv", {
+      kind: "file", path: "/films/Heat.mkv", label: "Heat", season: null, episode: null, size: 1, modified: "", match: "matched",
+    }],
+    ["folder", "/?open=folder&path=%2Fshows%2FShow", {
+      kind: "folder", path: "/shows/Show", name: "Show", fileCount: 1, size: 1, match: "unmatched",
+    }],
+    ["item", "/?open=item&library=lib&item=item", null],
+  ] as const)("says placed after the library is shown for a %s", async (_kind, url, row) => {
+    let shown = false;
+    const postMessage = phoneBridge((message) => {
+      if (message.type !== "placed") return;
+      shown = host.querySelector("main.view-library") !== null;
+    });
+    state.browseRows = row ? [row] : [];
+    await render(url);
+    await until(() => postMessage.mock.calls.some(([message]) => message.type === "placed"), "placed");
+    expect(shown).toBe(true);
   });
 });

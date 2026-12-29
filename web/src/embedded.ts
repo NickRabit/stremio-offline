@@ -116,7 +116,7 @@ export type Cover = "player" | "dialog" | "question";
 export type PagePlace = {
   view: View;
   list?: string;
-  filter?: "all" | "movie" | "movies" | "series";
+  filter?: "all" | "movies" | "series";
   title?: { type: "movie" | "series"; id: string; season?: number; episode?: number };
   file?: string;
   folder?: string;

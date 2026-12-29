@@ -141,19 +141,13 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
       setSelectedId(null);
       return;
     }
-    if (!overview) {
-      if (overviewFailure) {
-        setSelectedId(null);
-        onOpenList?.(null);
-      }
-      return;
-    }
+    if (!overview) return;
     if (overview.lists.some((list) => list.id === openList)) setSelectedId(openList);
     else {
       setSelectedId(null);
       onOpenList?.(null);
     }
-  }, [openList, overview, overviewFailure, onOpenList]);
+  }, [openList, overview, onOpenList]);
 
   /** Reads the first `count` titles of the open list and shows them together. A change made here
    *  meanwhile has it read once more; a newer reading takes over, and this one ends with it. */
