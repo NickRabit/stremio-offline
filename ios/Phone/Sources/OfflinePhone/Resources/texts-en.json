@@ -3267,6 +3267,7 @@
 "sources_of_total": "%1$s of %2$s",
 "sources_online_needs_https": "Playing this needs the server's HTTPS address.",
 "sources_online_no_protection": "This browser cannot play protected films.",
+"sources_online_off": "Only a protected source here. An administrator can allow them in the settings: %1$s.",
 "sources_only_torrents_after": "they can be neither downloaded nor played.",
 "sources_only_torrents_before": "Only torrents came back. Without a Real-Debrid token in",
 "sources_only_torrents_user": "Only torrents came back. They need Real-Debrid, which an administrator has to connect.",

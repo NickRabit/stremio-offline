@@ -3270,6 +3270,7 @@
 "sources_of_total": "%1$s di %2$s",
 "sources_online_needs_https": "Per riprodurlo apri il server dal suo indirizzo HTTPS.",
 "sources_online_no_protection": "Questo browser non può riprodurre film protetti.",
+"sources_online_off": "Offre solo una fonte protetta. Un amministratore può consentirle nelle impostazioni: %1$s.",
 "sources_only_torrents_after": "non possono essere né scaricati né riprodotti.",
 "sources_only_torrents_before": "Sono tornati solo i torrent. Senza un token Real-Debrid inserito",
 "sources_only_torrents_user": "Sono arrivati solo torrent. Serve Real-Debrid, che deve collegare un amministratore.",
