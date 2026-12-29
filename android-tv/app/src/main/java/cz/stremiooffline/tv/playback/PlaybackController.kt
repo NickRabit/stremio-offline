@@ -519,7 +519,7 @@ class PlaybackController(
     }
     val heard = audioTracks.getOrNull(snapshot.audioTrackIndex)
     val canUpgrade = autoSubtitle &&
-      !(heard?.said == true && current.trackChoice?.subtitle == null) &&
+      heard?.said != true &&
       current.trackChoice?.subtitleOff != true &&
       !(subtitle == SubtitleChoice.Off && snapshot.sidecarUrl != null)
     val upgrade = if (canUpgrade) {
