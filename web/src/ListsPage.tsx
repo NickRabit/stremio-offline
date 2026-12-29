@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { api, describeError } from "./api";
 import { Empty, ShapeToggle } from "./app-chrome";
+import { useChildMode } from "./child-mode";
 import { ListEditDialog, ListImportDialog, ListShareDialog, MdblistListDialog } from "./ListDialogs";
 import { KeepListButton } from "./KeepListDialog";
 import { relativeAge } from "./home-cards";
@@ -23,6 +24,7 @@ import { OverviewCard } from "./OverviewCard";
 import { askConfirm } from "./confirm-dialog";
 import { localeTag, t, useI18n } from "./i18n";
 import { PosterMosaic, TileArt } from "./TileArt";
+import { episodesHere, PocketCopyNotice } from "./PocketPages";
 import type { ListItemView, ListSort, ListSummary, SourceProfile, TileShape } from "./types";
 import { TileMenu } from "./tile-menu";
 
@@ -60,12 +62,15 @@ const itemKey = (item: Pick<ListItemView, "type" | "id">) => `${item.type}:${ite
 
 export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered = false, sourceProfiles = null, preferredProfileId, openList, onOpenList }: ListsPageProps) {
   const { locale } = useI18n();
+  const pocket = useChildMode().pocket === true;
   const [overview, setOverview] = useState<{
     lists: ListSummary[];
     available: boolean;
     mdblist: boolean;
     tmdb: boolean;
+    syncedAt?: string;
   } | null>(null);
+  const [detailSyncedAt, setDetailSyncedAt] = useState<string | undefined>();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [current, setCurrent] = useState<ListSummary | null>(null);
   const [items, setItems] = useState<ListItemView[]>([]);
@@ -170,6 +175,7 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
         setCurrent(answer.list);
         setItems(held);
         setTotal(answer.total);
+        setDetailSyncedAt(answer.syncedAt);
         setOverview((shown) => shown ? { ...shown, lists: shown.lists.map((list) => list.id === id ? answer.list : list) } : shown);
         return;
       }
@@ -185,11 +191,13 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
       setCurrent(null);
       setItems([]);
       setTotal(0);
+      setDetailSyncedAt(undefined);
       setBusy(false);
       return;
     }
     let live = true;
     setBusy(true);
+    setDetailSyncedAt(undefined);
     reread(selectedId, arriveAt.current?.id === selectedId ? arriveAt.current.count : undefined)
       .catch((failure) => { if (live) setOpenFailure(describeError(failure)); })
       .finally(() => { if (live) setBusy(false); });
@@ -226,6 +234,7 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
       setItems((shown) => [...shown, ...answer.items]);
       setTotal(answer.total);
       setCurrent(answer.list);
+      setDetailSyncedAt(answer.syncedAt);
     } catch (failure) {
       if (!late()) setError(describeError(failure));
     } finally {
@@ -451,8 +460,8 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
     return <div className="favorites-view lists-view">
       <div className="heading"><small>{t("home.eyebrow")}</small><h2>{t("nav.lists")}</h2></div>
       <div className="filterbar section-filter lists-toolbar">
-        {(overview?.available ?? true) && <button type="button" className="primary" disabled={!overview} onClick={() => setCreateOpen(true)}><Plus/> {t("lists.new")}</button>}
-        {(overview?.available ?? true) && <div className="lists-outside">
+        {!pocket && (overview?.available ?? true) && <button type="button" className="primary" disabled={!overview} onClick={() => setCreateOpen(true)}><Plus/> {t("lists.new")}</button>}
+        {!pocket && (overview?.available ?? true) && <div className="lists-outside">
           <button type="button" disabled={!overview} aria-haspopup="menu" aria-expanded={outsideOpen} onClick={() => setOutsideOpen((open) => !open)}>
             <ChevronDown/> {t("lists.fromOutside")}
           </button>
@@ -467,12 +476,17 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
         </div>}
         <ShapeToggle shape={shape} onToggle={onToggleShape}/>
       </div>
+      {pocket && overview?.syncedAt && <PocketCopyNotice syncedAt={overview.syncedAt}/>}
       {error && <div className="remote-error" role="alert"><span>{error}</span></div>}
       {overview === null ? (overviewFailure
         ? <div role="alert"><Empty icon={<ListVideo/>} title={overviewFailure} onRetry={openOverview}/></div>
         : <div className="loading" role="status">{t("common.loading")}</div>)
-        : !overview.available ? <p className="notice">{t("lists.unavailable")}</p>
-        : overview.lists.length === 0 ? <Empty icon={<ListVideo/>} title={t("lists.emptyTitle")} text={t("lists.emptyText")}/>
+        : !overview.available ? pocket && !overview.syncedAt
+          ? <PocketCopyNotice/>
+          : <p className="notice">{t("lists.unavailable")}</p>
+        : overview.lists.length === 0 ? pocket && !overview.syncedAt
+          ? <PocketCopyNotice/>
+          : <Empty icon={<ListVideo/>} title={t("lists.emptyTitle")} text={t("lists.emptyText")}/>
         : <>
           {own.length > 0 && <section className="lists-section" aria-label={t("lists.own")}>
             {shared.length > 0 && <h3>{t("lists.own")}</h3>}
@@ -527,11 +541,12 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
           </div>}
           {current.description && <p>{current.description}</p>}
         </div>
+        {pocket && detailSyncedAt && <PocketCopyNotice syncedAt={detailSyncedAt}/>}
         <div className="filterbar section-filter lists-toolbar">
-          {current.own && <select className="list-sort" aria-label={t("lists.sort")} value={current.sort} onChange={(event) => void changeSort(event.target.value as ListSort)}>
+          {!pocket && current.own && <select className="list-sort" aria-label={t("lists.sort")} value={current.sort} onChange={(event) => void changeSort(event.target.value as ListSort)}>
             {SORTS.map((sort) => <option key={sort.value} value={sort.value}>{t(sort.label)}</option>)}
           </select>}
-          <div className="list-detail-actions">
+          {!pocket && <div className="list-detail-actions">
             <button type="button" aria-pressed={current.pinned} className={current.pinned ? "active" : ""} onClick={() => void pin()}>
               {current.pinned ? <PinOff/> : <Pin/>} {t(current.pinned ? "lists.unpin" : "lists.pin")}
             </button>
@@ -545,19 +560,28 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
               <button type="button" onClick={() => setShareOpen(true)}><Users/> {t("lists.share")}</button>
               <button type="button" className="danger" onClick={() => void deleteList()}><Trash2/> {t("lists.delete")}</button>
             </>}
-          </div>
+          </div>}
           <ShapeToggle shape={shape} onToggle={onToggleShape}/>
         </div>
-        {items.length === 0 && !busy ? <Empty icon={<ListVideo/>} title={t("lists.emptyList")} text=""/>
+        {items.length === 0 && !busy ? pocket && !detailSyncedAt
+          ? <PocketCopyNotice/>
+          : <Empty icon={<ListVideo/>} title={t("lists.emptyList")} text=""/>
           : <div className={`browse-grid favorites-grid lists-items-grid tile-shape-${shape}`}>
             {items.map((item, index) => {
               const menu = menuFor === itemKey(item);
-              return <OverviewCard key={itemKey(item)} className="list-title-tile" open={
-                <button type="button" className="browse-open" onClick={() => onOpenTitle(item)}>
+              const unavailable = pocket && !item.here;
+              const caption = !pocket
+                ? item.year ?? ""
+                : !item.here
+                  ? t("pocket.notSaved")
+                  : [item.year ?? "", episodesHere(item.here)].filter(Boolean).join(" · ");
+              return <OverviewCard key={itemKey(item)} className={`list-title-tile${unavailable ? " pocket-unsaved" : ""}`} open={
+                <button type="button" className="browse-open" aria-disabled={unavailable ? "true" : undefined}
+                  onClick={unavailable ? undefined : () => onOpenTitle(item)}>
                   <span className="browse-art"><TileArt shape={shape} poster={item.poster} fallback={<ListVideo/>}/></span>
                   <strong>{item.name}</strong>
-                  <small>{item.year ?? ""}</small>
-                </button>} menu={current.own && current.editable ? {
+                  <small>{caption}</small>
+                </button>} menu={!pocket && current.own && current.editable ? {
                   label: t("home.menu", { title: item.name }),
                   open: menu,
                   onToggle: () => setMenuFor(menu ? null : itemKey(item)),

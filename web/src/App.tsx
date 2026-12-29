@@ -142,7 +142,7 @@ import { useTitleStatus } from "./title-status";
 import { insideApp, tellApp, useAppFrame, useAppPlace, type PagePlace } from "./embedded";
 import { readOpenAddress, withoutOpenAddress, type OpenAddress } from "./open-address";
 import { waitForProgressSaves } from "./progress-wait";
-import type { Addon, Avatar, BuildInfo, BrowseFile, BrowseItem, BrowseLibrary, BrowseSeries, CatalogueBulkRequest, DeviceTransfer, DownloadsViewPrefs, FavoriteCatalogItem, FavoriteFilter, FavoriteItem, FavoriteLibraryItem, FavoriteRemoteItem, FollowView, LibraryOp, LibraryOpsState, LibrarySort, LibraryRight, LibraryView, LibraryViewPrefs, LiveTitle, PartyTitle, MediaServerProvider, NewEpisode, ProfileSelection, ProfilesAnswer, ProgressEntry, RemoteLibrary, ResumeFilter, SeriesBulkRequest, TitleStatus, UserViews, WatchlistEntry, AddonDownloadSettings, Catalog, CatalogViewPrefs, Download as DownloadJob, DownloadSelection, Inspection, Meta, QueueHalt, ScanState, SearchableCatalog, Session, Settings as AppSettings, SettingsPatch, SiteLink, SourceProfile, Stream, Subtitle, TitleRow, Trailer, Video, SearchState } from "./types";
+import type { Addon, Avatar, BuildInfo, BrowseFile, BrowseItem, BrowseLibrary, BrowseSeries, CatalogueBulkRequest, DeviceTransfer, DownloadsViewPrefs, FavoriteCatalogItem, FavoriteFilter, FavoriteItem, FavoriteLibraryItem, FavoriteRemoteItem, FollowView, LibraryOp, LibraryOpsState, LibrarySort, LibraryRight, LibraryView, LibraryViewPrefs, LiveTitle, PartyTitle, MediaServerProvider, NewEpisode, PocketHere, ProfileSelection, ProfilesAnswer, ProgressEntry, RemoteLibrary, ResumeFilter, SeriesBulkRequest, TitleStatus, UserViews, WatchlistEntry, AddonDownloadSettings, Catalog, CatalogViewPrefs, Download as DownloadJob, DownloadSelection, Inspection, Meta, QueueHalt, ScanState, SearchableCatalog, Session, Settings as AppSettings, SettingsPatch, SiteLink, SourceProfile, Stream, Subtitle, TitleRow, Trailer, Video, SearchState } from "./types";
 import type { DownloadDrainView, DownloadWindowState } from "../../server/src/api-types";
 import { AddonLogo } from "./AddonLogo";
 import { CatalogFilters, consumePickerFocusReturn } from "./CatalogFilters";
@@ -646,8 +646,11 @@ export function App() {
   const restricted = buildInfo?.restricted === true;
   const pocket = session?.pocket === true;
   const child = narrowSession(session);
+  const accountChild = session?.child === true;
   const childCatalogue = child && !pocket && session?.catalogue === true;
-  const narrowViewAllowed = (target: View) => (pocket && target === "downloads") || childViewAllowed(target, childCatalogue);
+  const narrowViewAllowed = (target: View) => (pocket && target === "downloads")
+    || (pocket && !accountChild && (target === "resume" || target === "favorites" || target === "lists"))
+    || childViewAllowed(target, childCatalogue);
   useLayoutEffect(() => {
     setChildSession(session ? { child, catalogue: childCatalogue, pocket } : null);
     // A child always starts on Home, whatever this browser remembered for somebody else. Only
@@ -1157,6 +1160,7 @@ export function App() {
   };
   /** A favourite bound to a title is that title, whatever kind of copy it is: one star, one click. */
   const openFavoriteTitle = (item: FavoriteLibraryItem) => {
+    if (pocket && item.here) { openPocketHere(item.here, item.label, item.poster); return; }
     if (item.itemKind === "folder" && item.title?.type === "series") { openFavorite(item); return; }
     if (!item.title) return;
     openCatalogueDetail({ type: item.title.type, id: item.title.id, name: item.label, ...(item.poster ? { poster: item.poster } : {}) });
@@ -2072,6 +2076,7 @@ export function App() {
         childCatalogue: narrowSession(currentSession) && !currentSession?.pocket && currentSession?.catalogue === true,
         restricted: buildInfoRef.current ? buildInfoRef.current.restricted === true : undefined,
         pocket: currentSession?.pocket,
+        accountChild: currentSession?.child === true,
       })
       && !reloadBlocked(interactions);
   };
@@ -2598,6 +2603,7 @@ export function App() {
             childCatalogue,
             restricted: resolvedBuild ? resolvedBuild.restricted === true : undefined,
             pocket,
+            accountChild,
           });
         if (canResume) {
           startupViewTransition.current = true;
@@ -4377,6 +4383,29 @@ export function App() {
     goLocalFolder(pocket ? "" : DEVICE_ROOT);
     setView("library");
   };
+  const openPocketHere = (here: PocketHere, title: string, poster?: string) => {
+    if (here.folder) {
+      openLocalSeriesAt(here.path, title);
+      return;
+    }
+    navigated.current = true;
+    setMenuFor(null);
+    setFromFavorites(false);
+    setBrowseQuery("");
+    setRemoteOpen(false);
+    setBrowsePath(parentFolder(here.path));
+    openLocalDetail({
+      kind: "file",
+      path: here.path,
+      label: title,
+      season: null,
+      episode: null,
+      size: 0,
+      modified: "",
+      ...(poster ? { poster } : {}),
+    });
+    setView("library");
+  };
   const homeShowAll = (target: ShowAllTarget) => {
     navigated.current = true;
     if (target === "downloads") requestView("downloads");
@@ -4612,6 +4641,7 @@ export function App() {
         childCatalogue,
         restricted: buildKnown ? restricted : undefined,
         pocket,
+        accountChild,
       })) {
         showAddressPage(address.view, address, false);
         addressOutcome.current = { kind: "view", view: address.view };
@@ -4638,6 +4668,7 @@ export function App() {
         childCatalogue,
         restricted: buildKnown ? restricted : undefined,
         pocket,
+        accountChild,
       }) ? address.under : undefined;
       if (under) showAddressPage(under, address, true);
       else if (view === "library") {
@@ -6389,14 +6420,18 @@ export function App() {
         onLoadMore={() => void resumeList.loadMore()} failed={resumeList.failed} onRetry={() => void resumeList.refresh()}/>}
       {view === "favorites" && <FavoritesView
         filter={favoritesFilter} onFilter={setFavoritesFilter}
-        items={favoritesList.items} busy={favoritesList.busy} shape={settings.favoritesTileShape} onToggleShape={() => void toggleShape("favoritesTileShape")} keep={keepButton("favorites", t("favorites.title"))}
-        onPlay={openFavorite} onOpenFolder={openFavorite} onOpenTitle={openFavoriteTitle}
-        onOpenCatalog={(item: FavoriteCatalogItem) => openCatalogueDetail({ type: item.type, id: item.id, name: item.name, ...(item.poster ? { poster: item.poster } : {}) })}
-        onOpenRemote={(item: FavoriteRemoteItem) => openRemoteCard(item)}
+        items={favoritesList.items} busy={favoritesList.busy} shape={settings.favoritesTileShape} onToggleShape={() => void toggleShape("favoritesTileShape")} keep={keepButton("favorites", t("favorites.title"))} syncedAt={favoritesList.syncedAt}
+        onPlay={(item) => pocket && item.here ? openPocketHere(item.here, item.label, item.poster) : openFavorite(item)}
+        onOpenFolder={(item) => pocket && item.here ? openPocketHere(item.here, item.label, item.poster) : openFavorite(item)}
+        onOpenTitle={openFavoriteTitle}
+        onOpenCatalog={(item: FavoriteCatalogItem) => pocket && item.here
+          ? openPocketHere(item.here, item.name, item.poster)
+          : openCatalogueDetail({ type: item.type, id: item.id, name: item.name, ...(item.poster ? { poster: item.poster } : {}) })}
+        onOpenRemote={(item: FavoriteRemoteItem) => pocket && item.here ? openPocketHere(item.here, item.title, item.poster) : openRemoteCard(item)}
         onRemove={(item) => void removeFavorite(item)}
         hasMore={favoritesList.hasMore} loadingMore={favoritesList.loadingMore}
         onLoadMore={() => void favoritesList.loadMore()} failed={favoritesList.failed} onRetry={() => void favoritesList.refresh()}/>}
-      {view === "lists" && <div {...underTitle}><ListsPage covered={Boolean(catalogueDetail)} sourceProfiles={sourceProfiles} preferredProfileId={settings.downloadSourceProfile} openList={listsOpen} onOpenList={setListsOpen} shape={settings.listsTileShape} onToggleShape={() => void toggleShape("listsTileShape")} onOpenTitle={(item) => openCatalogueDetail(item)} onPinned={(id) => home.refresh([homeListRowId(id)])}/></div>}
+      {view === "lists" && <div {...underTitle}><ListsPage covered={Boolean(catalogueDetail)} sourceProfiles={sourceProfiles} preferredProfileId={settings.downloadSourceProfile} openList={listsOpen} onOpenList={setListsOpen} shape={settings.listsTileShape} onToggleShape={() => void toggleShape("listsTileShape")} onOpenTitle={(item) => pocket && item.here ? openPocketHere(item.here, item.name, item.poster) : openCatalogueDetail(item)} onPinned={(id) => home.refresh([homeListRowId(id)])}/></div>}
       {view === "downloads" && <Downloads jobs={downloads} known={downloadsKnown || pocket} failed={downloadsFailed} deviceTransfers={deviceTransfers} libraries={libraries} halt={queueHalt} queueWindow={queueWindow} speedLimitMbps={speedLimitMbps} admin={session!.role === "admin"} userId={session!.id} refresh={loadDownloads} onError={fail} onOpenDevice={() => openDeviceLibrary()} sourceProfiles={sourceProfiles} preferredProfileId={settings.downloadSourceProfile} onReveal={revealInLibrary} prefs={views.downloads} onPrefs={persistDownloadPrefs} onOpenSettings={() => { openSettingsSection("downloads"); requestView("settings"); }}/>}
       {view === "stats" && <LazyScreenBoundary><Suspense fallback={null}><StatsPanel.Screen key={statsReset} onError={fail}/></Suspense></LazyScreenBoundary>}
       {view === "following" && <div {...underTitle}><FollowingPage covered={Boolean(catalogueDetail)} read={followsRead} onRetry={() => { setFollowsRead("pending"); void loadFollows(); }} canRetain={session!.role === "admin"} follows={follows} newEpisodes={newEpisodes} libraries={libraries} shape={settings.followingTileShape} onToggleShape={() => void toggleShape("followingTileShape")} downloadSourceProfileId={settings.downloadSourceProfile} followSourceProfileId={settings.followSourceProfile} onRememberDownloadSourceProfile={rememberSourceProfile} onRememberFollowSourceProfile={rememberFollowSourceProfile} onChanged={applyFollowChange} onOpenSeries={openCatalogueDetail} onNotify={notify}/></div>}

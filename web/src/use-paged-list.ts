@@ -3,11 +3,13 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 export interface Page<T> {
   items: T[];
   total: number;
+  syncedAt?: string;
 }
 
 export interface PagedList<T, F> {
   items: T[];
   total: number;
+  syncedAt?: string;
   busy: boolean;
   loadingMore: boolean;
   hasMore: boolean;
@@ -27,6 +29,7 @@ interface StoredList<T, F> {
   filter: F;
   items: T[];
   total: number;
+  syncedAt?: string;
   busy: boolean;
   loadingMore: boolean;
   active: boolean;
@@ -48,6 +51,7 @@ export function usePagedList<T, F>(options: {
     filter,
     items: [],
     total: 0,
+    syncedAt: undefined,
     busy: active,
     loadingMore: false,
     active,
@@ -108,12 +112,13 @@ export function usePagedList<T, F>(options: {
         items = unique([...items, ...next.items]);
         total = next.total;
       }
-      return { items, total };
+      return { items, total, syncedAt: first.syncedAt };
     };
     setStored((current) => ({
       filter: wantedFilter,
       items: keepItems && Object.is(current.filter, wantedFilter) ? current.items : [],
       total: keepItems && Object.is(current.filter, wantedFilter) ? current.total : 0,
+      syncedAt: keepItems && Object.is(current.filter, wantedFilter) ? current.syncedAt : undefined,
       busy: true,
       loadingMore: false,
       active: true,
@@ -128,6 +133,7 @@ export function usePagedList<T, F>(options: {
             filter: wantedFilter,
             items: page.items,
             total: page.total,
+            syncedAt: page.syncedAt,
             busy: false,
             loadingMore: false,
             active: true,
@@ -207,6 +213,7 @@ export function usePagedList<T, F>(options: {
             ...value,
             items: unique([...value.items, ...page.items]),
             total: page.total,
+            syncedAt: page.syncedAt,
             loadingMore: false,
           };
         });
@@ -236,6 +243,7 @@ export function usePagedList<T, F>(options: {
   return {
     items,
     total,
+    syncedAt: current ? stored.syncedAt : undefined,
     busy: active && (!current || stored.busy),
     loadingMore: active && current && stored.loadingMore,
     hasMore: items.length < total,
