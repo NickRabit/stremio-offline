@@ -215,6 +215,11 @@ test("an addon's title without a year joins the only title of its name", () => {
     record("dated", 2, {}, { title: "Farma", year: 2005, opaque: "addon:two:series:1" }),
     record("imdb", 3, { imdb: "tt1" }, { title: "Farma", year: 2019 }),
   ]), [["idless"], ["dated"], ["imdb"]], "a rival needs no id");
+  assert.deepEqual(groupsOf([
+    record("idless", 1, {}, { title: "Farma", opaque }),
+    record("library", 2, {}, { title: "Farma", opaque: "local:1" }),
+    record("imdb", 3, { imdb: "tt1" }, { title: "Farma", year: 2019 }),
+  ]), [["idless", "imdb"], ["library"]], "a copy without a year is no other title");
 });
 
 test("id-less groups never join each other", () => {

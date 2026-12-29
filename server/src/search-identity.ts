@@ -334,8 +334,8 @@ export function clusterIdentities(records: IdentityInput[]): IdentityGroup[] {
       }
     }
     if (candidates.size === 1) targetOf.set(index, [...candidates][0]!);
-    // One that stays on its own is another title of its name.
-    else for (const name of namesOf(members)) {
+    // One that stays on its own is another title of its name, unless it may be the very same one.
+    else if (group.conflict || members.some(({ year }) => year !== undefined)) for (const name of namesOf(members)) {
       const bucket = `${kind}\0${name}`;
       candidatesByKey.set(bucket, new Set([...(candidatesByKey.get(bucket) ?? []), index]));
     }
