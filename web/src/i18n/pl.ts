@@ -1118,6 +1118,7 @@ export const pl: Catalog = {
   "sources.audioInFile": "dźwięk w pliku",
   "sources.subtitlesInFile": "napisy w pliku",
   "sources.probing": "odczytywanie ścieżek…",
+  "sources.onlineOff": "Dostępne jest tylko chronione źródło. Administrator może na nie zezwolić w ustawieniach: {setting}.",
   "sources.onlineNeedsHttps": "Aby odtworzyć, otwórz serwer przez adres HTTPS.",
   "sources.onlineNoProtection": "Ta przeglądarka nie odtwarza chronionych filmów.",
   "sources.localBadge": "Lokalny",

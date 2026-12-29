@@ -63,10 +63,12 @@ describe("offering online films", () => {
     expect(noticeText(online())).toBe(en["sources.onlineNeedsHttps"]);
   });
 
-  it("says nothing of the browser while the server plays no such films", () => {
-    const { online: _, ...off } = online();
-    expect(isAddonNotice(off)).toBe(false);
-    expect(onlineRefusal(off)).toBeUndefined();
+  it("names the switch, not the browser, while the server plays no such films", async () => {
+    vi.stubGlobal("isSecureContext", false);
+    const off = online({ online: undefined });
+    expect(await offerOnline([off])).toEqual([off]);
+    expect(isAddonNotice(off)).toBe(true);
+    expect(noticeText(off)).toBe(en["sources.onlineOff"].replace("{setting}", en["settings.protectedPlayback"]));
     expect(onlineRefusal(online({ kind: "online", playable: true }))).toBeUndefined();
   });
 });
