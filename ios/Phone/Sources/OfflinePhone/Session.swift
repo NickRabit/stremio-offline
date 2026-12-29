@@ -84,6 +84,8 @@ public enum ServerProbe: Equatable, Sendable {
     private var pendingRestart = false
     @ObservationIgnored private var copies: PocketSnapshots?
     @ObservationIgnored private var copying: Task<Void, Never>?
+    /// The device's folder belongs to whoever the session began with.
+    private let copiesOwner: String
     private var readingServer = false
     private var pendingServerRead = false
     private var waitingForServer: [CheckedContinuation<ServerProbe, Never>] = []
@@ -101,6 +103,7 @@ public enum ServerProbe: Equatable, Sendable {
         (self.keeper, self.pocket, self.serverIsBack, met) = (keeper, pocket, serverIsBack, serverIsBack || !pocket)
         self.client = client
         self.account = account
+        copiesOwner = Self.owner(account)
         self.texts = texts
         self.recoveryLeft = recoveryLeft
         server = serverInfo ?? ServerInfo(restricted: restricted)
@@ -119,11 +122,14 @@ public enum ServerProbe: Equatable, Sendable {
 
     /// Copies what the server draws on Favourites and Lists without holding up the page.
     func copyFavoritesAndLists(force: Bool = false) {
-        guard !pocket, let copies else { return }
+        guard !pocket, let copies, Self.owner(account) == copiesOwner else { return }
+        let asked = copies.asked(client)
         copying = Task { [copies, client] in
-            _ = await copies.refresh(client, force: force)
+            _ = await copies.refresh(client, force: force, asked: asked)
         }
     }
+
+    private static func owner(_ account: Account) -> String { account.raw["id"].text ?? account.name }
 
     func cancelCopies() {
         copies?.cancel()

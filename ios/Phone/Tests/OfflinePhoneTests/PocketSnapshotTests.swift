@@ -426,6 +426,69 @@ final class PocketSnapshotTests: XCTestCase {
         XCTAssertEqual(store.read("copy-lists")["items"]["lst_1"]["items"].items.map { $0["id"] }, ["old"])
     }
 
+    func testACopyThatWaitedForAnotherNeverServesTheNextAccount() async throws {
+        let server = FakeServer()
+        let client = makeClient(server)
+        server.on("GET /api/favorites") { _ in self.reply(["items": [self.favorite("theirs", "Theirs")], "total": 1, "pending": false]) }
+        server.on("GET /api/lists") { _ in self.reply(["lists": [], "available": true, "mdblist": false, "tmdb": false]) }
+        server.hold("GET /api/favorites")
+        let snapshots = PocketSnapshots(store, now: { [clock] in clock.now })
+        let asked = (0..<3).map { _ in Task { await snapshots.refresh(client, force: true) } }
+        await until("the first copy started") { !server.lines.isEmpty }
+        try await Task.sleep(for: .milliseconds(30))
+        client.forgetSession()
+        snapshots.cancel()
+        server.release("GET /api/favorites")
+        for one in asked { _ = await one.value }
+        XCTAssertTrue(store.read("copy-favorites").isNull)
+        XCTAssertEqual(server.lines.count, 1)
+    }
+
+    @MainActor
+    func testASessionOfAReplacedAccountNeverCopiesTheNextOne() async throws {
+        let server = FakeServer()
+        let client = makeClient(server)
+        server.on("GET /api/auth/me", ["id": "user_bob", "username": "bob"])
+        let keeper = PocketKeeper(client, store, carrier: IdleCarrier(), look: { _ in nil }, room: { 0 })
+        let session = Session(client, Account(["id": "user_ada", "username": "ada"]), phoneTexts(), keeper: keeper)
+        await session.readAccount()
+        await session.readAccount()
+        try await Task.sleep(for: .milliseconds(30))
+        XCTAssertTrue(server.lines.filter { $0.hasPrefix("GET /api/favorites") }.isEmpty)
+    }
+
+    func testPagesThatOverlapAreReadOnceMore() async throws {
+        let server = FakeServer()
+        let client = makeClient(server)
+        let tally = Tally()
+        server.on("GET /api/favorites") { request in
+            let ids: [String]
+            switch (self.query(request, "skip") ?? 0, tally.next) {
+            case (0, _): ids = ["a", "b"]
+            case (_, 2): ids = ["b", "c"]
+            default: ids = ["c", "d"]
+            }
+            return self.reply(["items": .array(ids.map { self.favorite($0, $0) }), "total": 4, "pending": false])
+        }
+        let rounds = Tally()
+        server.on("GET /api/lists") { _ in self.reply(["lists": [self.listSummary("lst_1", "List")], "available": true, "mdblist": false, "tmdb": false]) }
+        server.on("GET /api/lists/lst_1") { request in
+            let round = rounds.next, second = (self.query(request, "offset") ?? 0) > 0
+            let ids = second ? ["c", "d"] : round == 1 ? ["b", "a"] : ["a", "b"]
+            return self.reply(["list": self.listSummary("lst_1", "List").with("updatedAt", round == 1 ? "old" : "new"),
+                               "items": .array(ids.map { self.listItem("movie", $0, $0) }), "total": 4])
+        }
+        await PocketSnapshots(store, now: { [clock] in clock.now }).refresh(client, force: true)
+        XCTAssertEqual(store.read("copy-favorites")["items"].items.map { $0["id"] }, ["a", "b", "c", "d"])
+        XCTAssertEqual(store.read("copy-lists")["items"]["lst_1"]["items"].items.map { $0["id"] }, ["a", "b", "c", "d"],
+                       "a list changed between two pages is one list again")
+    }
+
+    func testASharedListWithoutItsOwnerStillHasAName() {
+        let row = listSummary("lst_1", "List").with("own", false).with("owner", .null)
+        XCTAssertEqual(PocketSnapshots.listSummary(row, store: store)?["owner"]["name"], "")
+    }
+
     func testDataDeletedDuringTheCopyingStayDeleted() async throws {
         let server = FakeServer()
         let client = makeClient(server)
@@ -452,6 +515,12 @@ final class PocketSnapshotTests: XCTestCase {
         store.write("copy-favorites", ["at": "now", "items": [star("Sintel (2010)").with("title", ["type": "movie", "id": "tt1"]), star("Trips"), star("Trip")]])
         XCTAssertEqual(read("/api/favorites")["items"].items.map { $0["here"] },
                        [["path": "Sintel (2010)/Sintel.mp4", "folder": false], ["path": "Trips", "folder": true], .null])
+        _ = try keep("Bonus/A bonus.mp4", type: "movie", id: "tt8")
+        _ = try keep("Bonus/Film.mp4", type: "movie", id: "tt7")
+        store.write("copy-favorites", ["at": "now", "items": [star("Bonus").with("title", ["type": "movie", "id": "tt7"]),
+                                                              star("Trips").with("title", ["type": "movie", "id": "tt6"])]])
+        XCTAssertEqual(read("/api/favorites")["items"].items.map { $0["here"] },
+                       [["path": "Bonus/Film.mp4", "folder": false], ["path": "Trips", "folder": true]])
     }
 
     func testASavedTitleHasTheDevicesOwnPicture() throws {

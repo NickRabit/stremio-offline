@@ -28,6 +28,7 @@ final class PocketSnapshots: @unchecked Sendable {
     private let now: @Sendable () -> Date
     private let lock = NSRecursiveLock()
     private var generation = 0
+    private var stops = 0
     private var running = false
     private var last: Date?
 
@@ -43,13 +44,28 @@ final class PocketSnapshots: @unchecked Sendable {
     }
 
     func cancel() {
-        lock.withLock { generation += 1 }
+        lock.withLock {
+            generation += 1
+            stops += 1
+        }
+    }
+
+    /// Whose copy was asked for. One that waited for another copy must not serve the account that came meanwhile.
+    struct Asked: Sendable {
+        fileprivate let turn: Int
+        fileprivate let stops: Int
+    }
+
+    func asked(_ client: Client) -> Asked {
+        lock.withLock { Asked(turn: client.cookiesTurn, stops: stops) }
     }
 
     @discardableResult
-    func refresh(_ client: Client, force: Bool = false) async -> Bool {
+    func refresh(_ client: Client, force: Bool = false, asked: Asked? = nil) async -> Bool {
+        let asked = asked ?? self.asked(client)
         while !Task.isCancelled {
             let start: Start = lock.withLock {
+                guard stops == asked.stops, client.cookiesTurn == asked.turn else { return .skip }
                 if running { return .wait }
                 if !force, let last, now().timeIntervalSince(last) < 15 * 60 { return .skip }
                 generation += 1
@@ -62,7 +78,7 @@ final class PocketSnapshots: @unchecked Sendable {
             case .wait:
                 do { try await Task.sleep(for: .milliseconds(10)) } catch { return false }
             case .run(let ticket):
-                let turn = client.cookiesTurn, wiped = store.wiped
+                let turn = asked.turn, wiped = store.wiped
                 let result = await update(client, turn: turn, ticket: ticket, wiped: wiped)
                 lock.withLock {
                     running = false
@@ -137,6 +153,10 @@ final class PocketSnapshots: @unchecked Sendable {
                 offset += rows.count
                 if offset >= total { break }
             }
+            if items.count < min(offset, 2_000), !restarted {
+                restarted = true
+                continue restart
+            }
             let clean = items.prefix(2_000).compactMap { Self.favorite($0, store: store) }
             let copy: JSON = ["at": .string(PocketServer.stamp(now())), "items": .array(clean)]
             return .ready(copy)
@@ -210,6 +230,7 @@ final class PocketSnapshots: @unchecked Sendable {
             var seen: Set<String> = []
             var offset = 0
             var count: Int?
+            var revision: JSON?
             while items.count < 1_000 {
                 let asked = id.addingPercentEncoding(withAllowedCharacters: CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")) ?? id
                 let answer: JSON
@@ -230,12 +251,13 @@ final class PocketSnapshots: @unchecked Sendable {
                 guard alive(client, turn, ticket) else { return .stopped }
                 guard let rows = answer["items"].list, let total = answer["total"].int, total >= 0,
                       !answer["partial"].isTrue else { return .keep }
-                if let count, count != total {
+                let edited = answer["list"]["updatedAt"]
+                if let count, count != total || revision != edited {
                     if restarted { return .keep }
                     restarted = true
                     continue restart
                 }
-                count = total
+                (count, revision) = (total, edited)
                 let fresh = rows.filter { seen.insert(Self.itemKey($0)).inserted }
                 // A page that brings nothing before the end is a cut answer, not the end.
                 guard !fresh.isEmpty else {
@@ -245,6 +267,10 @@ final class PocketSnapshots: @unchecked Sendable {
                 items += fresh
                 offset += rows.count
                 if offset >= total { break }
+            }
+            if items.count < min(offset, 1_000), !restarted {
+                restarted = true
+                continue restart
             }
             let clean = items.prefix(1_000).compactMap { Self.listItem($0, store: store) }
             return .complete(["at": .string(PocketServer.stamp(now())), "items": .array(clean)])
@@ -345,8 +371,8 @@ extension PocketSnapshots {
         guard fields["id"] != nil, fields["name"] != nil else { return nil }
         for name in ["own", "editable", "pinned"] where item[name].bool != nil { fields[name] = item[name] }
         if item["count"].int != nil { fields["count"] = item["count"] }
-        if let owner = item["owner"].fields {
-            var kept: [String: JSON] = [:]
+        if let owner = item["owner"].fields ?? (item["own"].isTrue ? nil : [:]) {
+            var kept: [String: JSON] = ["name": ""]
             for name in ["id", "name"] {
                 if let value = owner[name]?.text { kept[name] = .string(value) }
             }
@@ -447,7 +473,7 @@ struct PocketPlayable {
                     return film(title)
                 }
                 if let group = shows[Self.key(path)] { return series(group) }
-                if item["itemKind"].string == "folder", let inside = folder(Self.key(path), film: item["title"]["type"].string == "movie") { return inside }
+                if item["itemKind"].string == "folder", let inside = folder(Self.key(path), item["title"]) { return inside }
             }
             if let title = item["title"].fields, let type = title["type"]?.text, let id = title["id"]?.text {
                 return subject(type, id)
@@ -472,11 +498,13 @@ struct PocketPlayable {
         }
     }
 
-    /// A folder with one film is that film. Any other one, such as home videos, stays a folder.
-    private func folder(_ path: String, film isFilm: Bool) -> JSON? {
+    /// A starred film is found by its identity, or as the only one in its folder. Any other one, such as home videos, stays a folder.
+    private func folder(_ path: String, _ known: JSON) -> JSON? {
         let inside = files.values.filter { $0.path.hasPrefix(path + "/") }.sorted { $0.path < $1.path }
         guard let first = inside.first else { return nil }
-        return isFilm || inside.count == 1 ? film(first) : ["path": .string(path), "folder": true]
+        let same = inside.filter { $0.subject.map { $0.type == known["type"].string && $0.id == known["id"].string } ?? false }
+        if let one = same.first { return film(one) }
+        return inside.count == 1 ? film(first) : ["path": .string(path), "folder": true]
     }
 
     func item(_ item: JSON) -> JSON? {

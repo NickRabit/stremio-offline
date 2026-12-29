@@ -3,6 +3,7 @@ import { localeTag, t } from "./i18n";
 import type { PocketHere } from "./types";
 
 export function PocketCopyNotice({ syncedAt }: { syncedAt?: string }) {
+  if (syncedAt && Number.isNaN(Date.parse(syncedAt))) return null;
   const words = syncedAt
     ? t("pocket.asOf", {
       when: new Intl.DateTimeFormat(localeTag(), {
