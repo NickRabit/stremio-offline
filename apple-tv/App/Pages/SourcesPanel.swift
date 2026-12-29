@@ -24,13 +24,14 @@ struct SourcesPanel: View {
                     if model.asking { HStack(spacing: 8.dp) { Spinner(size: 14); Text(texts("tv_finding_sources")).type(11, .regular, .muted) }.padding(12.dp) }
                     ForEach(notices, id: \.self) { Text($0).type(10.5, .regular, .muted, line: 15).padding(.horizontal, 12.dp).padding(.vertical, 4.dp) }
                     if !model.silent.isEmpty { Text(silence).type(11, .regular, .muted).padding(12.dp) }
-                    if !model.asking, shown.isEmpty || !model.silent.isEmpty {
+                    if !model.asking, shown.isEmpty || model.serversFailed || !model.silent.isEmpty {
                         if model.sourcesFailed, model.silent.isEmpty { Text(texts("player_sources_failed")).type(12, .regular, .red).padding(12.dp) }
-                        if shown.isEmpty, !model.sourcesFailed { Text(texts("sources_none")).type(12, .regular, .muted).padding(12.dp) }
-                        if model.sourcesFailed || !model.silent.isEmpty { PanelOption(texts("tv_try_again")) { model.retrySources() }.focused($focus, equals: "retry") }
+                        if model.serversFailed { Text(texts("media_server_error")).type(12, .regular, .red).padding(12.dp) }
+                        if shown.isEmpty, !model.sourcesFailed, !model.serversFailed { Text(texts("sources_none")).type(12, .regular, .muted).padding(12.dp) }
+                        if model.sourcesFailed || model.serversFailed || !model.silent.isEmpty { PanelOption(texts("tv_try_again")) { model.retrySources() }.focused($focus, equals: "retry") }
                     }
                     // Something has to hold the remote until there are rows.
-                    if shown.isEmpty, !model.sourcesFailed, model.silent.isEmpty { Color.clear.frame(height: 1).focusable().focused($focus, equals: "waiting") }
+                    if shown.isEmpty, !model.sourcesFailed, !model.serversFailed, model.silent.isEmpty { Color.clear.frame(height: 1).focusable().focused($focus, equals: "waiting") }
                 }.padding(.bottom, 40.dp)
             }.scrollIndicators(.hidden).scrollClipDisabled().cutAbove()
         }
@@ -47,7 +48,7 @@ struct SourcesPanel: View {
 
     private func enter() {
         let shown = model.sources.filter(offers), start = playing.flatMap { one in shown.first { $0.id == one.id } } ?? model.current ?? shown.first
-        Task { focus = start?.id ?? (!model.asking && (model.sourcesFailed || !model.silent.isEmpty) ? "retry" : "waiting") }
+        Task { focus = start?.id ?? (!model.asking && (model.sourcesFailed || model.serversFailed || !model.silent.isEmpty) ? "retry" : "waiting") }
     }
 
     private func chip(_ one: SourceFilter.Menu) -> some View {

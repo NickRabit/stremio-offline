@@ -58,6 +58,7 @@ import cz.stremiooffline.tv.ui.catalog.VoiceLauncher
 import cz.stremiooffline.tv.ui.catalog.recentRemoveTag
 import cz.stremiooffline.tv.ui.catalog.recentSearchTag
 import cz.stremiooffline.tv.ui.catalog.scopeAddonTag
+import cz.stremiooffline.tv.ui.detail.DetailData
 import cz.stremiooffline.tv.ui.detail.RemoteDetailData
 import java.time.Duration
 import kotlinx.coroutines.CompletableDeferred
@@ -87,6 +88,7 @@ class GlobalSearchScreenTest {
   private var catalogOpened: cz.stremiooffline.tv.ui.catalog.CatalogDetailArgs? = null
   private var remoteOpened: RemoteDetailData? = null
   private var libraryOpened: String? = null
+  private val detailOpened = mutableListOf<DetailData>()
   private var personOpened: TitlePersonDto? = null
 
   private class Voice {
@@ -148,6 +150,7 @@ class GlobalSearchScreenTest {
           onOpenCatalog = { catalogOpened = it },
           onOpenRemote = { remoteOpened = it },
           onOpenLibrary = { libraryOpened = it },
+          onOpenDetail = { detailOpened += it },
           onOpenPerson = { personOpened = it },
           imageUrl = { null },
           overlayOpen = false,
@@ -1284,6 +1287,58 @@ class GlobalSearchScreenTest {
 
     compose.onNodeWithTag(TagGlobalSearchChooser).assertDoesNotExist()
     compose.onNodeWithTag(globalSearchCardTag("m1")).assertIsFocused()
+  }
+
+  @Test
+  fun `a library file in search opens its own title page instead of the Files browser`() {
+    val api = FakeTvApi()
+    val path = "lib/Films/Heat.mkv"
+    start(api, listOf(cluster("heat", "m1", title = "Heat")))
+    api.globalMembersHandler = { _, _, _ ->
+      GlobalSearchMemberPageDto(
+        clusterKey = "heat",
+        members = listOf(
+          member("m1", locator = GlobalSearchLocatorDto(kind = "local", key = path, libraryId = "lib", itemKind = "file"))
+            .copy(sourceClass = "local", sourceLabel = "Library", title = "Heat", poster = "/heat.jpg"),
+        ),
+      )
+    }
+    mount(api)
+    search()
+    focus(globalSearchCardTag("m1"))
+    press(Key.DirectionCenter)
+    compose.waitUntil(5_000) { detailOpened.isNotEmpty() }
+
+    assertNull(libraryOpened)
+    val detail = detailOpened.single()
+    assertEquals(path, detail.gridPath)
+    assertEquals("Heat", detail.title)
+    assertEquals(path, detail.files.single().path)
+    assertEquals("/heat.jpg", detail.files.single().poster)
+  }
+
+  @Test
+  fun `a library folder in search still opens in the Files browser`() {
+    val api = FakeTvApi()
+    val path = "lib/Films/Heat"
+    start(api, listOf(cluster("heat", "m1", title = "Heat")))
+    api.globalMembersHandler = { _, _, _ ->
+      GlobalSearchMemberPageDto(
+        clusterKey = "heat",
+        members = listOf(
+          member("m1", locator = GlobalSearchLocatorDto(kind = "local", key = path, libraryId = "lib", itemKind = "folder"))
+            .copy(sourceClass = "local", sourceLabel = "Library"),
+        ),
+      )
+    }
+    mount(api)
+    search()
+    focus(globalSearchCardTag("m1"))
+    press(Key.DirectionCenter)
+    compose.waitUntil(5_000) { libraryOpened != null }
+
+    assertEquals(path, libraryOpened)
+    assertTrue(detailOpened.isEmpty())
   }
 
   @Test

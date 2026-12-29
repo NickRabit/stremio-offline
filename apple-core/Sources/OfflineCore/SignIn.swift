@@ -162,7 +162,7 @@ public final class SignInModel {
             if mine == turn {
                 self.error = message(error)
                 if check == .checking { check = .failed(message(error)) }
-                code = ""
+                if let error = error as? ApiError, ["err.badCode", "err.challengeExpired"].contains(error.key) { code = "" }
             }
         }
         if mine == turn { busy = false }

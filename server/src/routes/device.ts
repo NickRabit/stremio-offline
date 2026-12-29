@@ -26,14 +26,17 @@ import { log } from "../logger.js";
 import { remoteDownloadKey } from "../media-server-download.js";
 import { isRemoteMediaStream, remoteSecretStamp, sealRemoteContent } from "../media-server-reference.js";
 import { capabilitiesOf, isMediaServerError } from "../media-server-types.js";
-import { mediaResources, ResourceError, safeSourceText, type DeviceDownloadTicket, type ResourceOwner } from "../media-resources.js";
+import { mediaResources, ResourceError, safeSourceText, stableSourceKey, streamKind, type DeviceDownloadTicket, type ResourceOwner } from "../media-resources.js";
 import type { MediaServerSources } from "../media-server-sources.js";
 import { defaultDownloadSettings, deviceFilename, type MediaInfo as DownloadMediaInfo } from "../naming.js";
 import type { MediaInfo as ProbeMediaInfo } from "../probe.js";
 import type { PlaybackManager } from "../playback.js";
+import { withListedSound } from "../ranking.js";
+import { withUnderstoodSound, type UnderstoodSoundStore } from "../understood-sound.js";
 import { contentOf, type AccessNeed } from "../revocation.js";
 import { safeFetch, validateRemoteUrl } from "../security.js";
 import { SourceAdmissionRejected, SourceAdmissionValidationError, type SourceAdmissionSnapshotV1 } from "../source-admission.js";
+import { inRange } from "../source-evidence.js";
 import type { StatsLog, TrafficMeta } from "../stats.js";
 import type { StreamItem } from "../types.js";
 import type { UserRecord } from "../users.js";
@@ -49,6 +52,7 @@ export interface DeviceDeps extends RouteContext {
   countBytes(res: express.Response, meta: TrafficMeta, session?: string | (() => string | undefined)): void;
   deviceDownloadTickets: Map<string, DeviceDownloadTicket>;
   deviceTransfers: DeviceTransfers;
+  understoodSounds: UnderstoodSoundStore;
   DEVICE_TICKET_TTL: number;
   httpSourceOf(req: express.Request): Promise<StreamItem>;
   libraryTarget(value: string, viewer: Viewer | undefined): Promise<string>;
@@ -138,7 +142,7 @@ const bare = (res: express.Response) => {
 
 export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps): void {
   const {
-    store, currentUser, stats, countBytes, deviceDownloadTickets, deviceTransfers,
+    store, currentUser, stats, countBytes, deviceDownloadTickets, deviceTransfers, understoodSounds,
     DEVICE_TICKET_TTL, httpSourceOf, libraryTarget, localCopyForDevice, mediaSource,
     mediaSources, playback, probeMedia, materializeDeviceSource, resolveDeviceSource,
     deviceSourceDeadlineMs, ownerOf, pruneDeviceDownloadTickets, requireAccess, statMeta, trackMedia,
@@ -156,12 +160,16 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
     throw new AppError("This account may not save to the device.", "err.downloadDeviceNotAllowed", 403);
   };
 
+  /** What a file says of its sounds, with what its listing and the viewer add. */
+  const named = async <T extends ProbeMediaInfo | undefined>(info: T, stream: StreamItem, userId: string): Promise<T> =>
+    withUnderstoodSound(withListedSound(info, stream), await understoodSounds.of(userId, stableSourceKey(stream, streamKind(stream))));
+
   /** What the phone would get. A media server's own original is read only through an entry bound to the account. */
   const looked = async (stream: StreamItem, owner: ResourceOwner, signal?: AbortSignal) => {
     const bound = isRemoteMediaStream(stream) ? mediaResources.mediaStream(stream, owner) : undefined;
     const subject = bound?.stream ?? stream;
     try {
-      const info = await playback.inspect(subject, signal).catch(() => undefined);
+      const info = await named(await playback.inspect(subject, signal).catch(() => undefined), stream, owner.userId);
       signal?.throwIfAborted();
       const layout = info ? await playback.layout(subject, signal).catch(() => "unknown" as const) : "unknown";
       signal?.throwIfAborted();
@@ -476,7 +484,7 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
         sourceSize = info.size;
         if (fit) {
           try {
-            copyInfo = await probeMedia(target, disconnect?.signal);
+            copyInfo = await named(await probeMedia(target, disconnect?.signal), stream, ownerOf(req).userId);
           } catch (error) {
             if (disconnect?.signal.aborted) return;
             copyInfo = undefined;
@@ -887,7 +895,12 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
           layout,
           playlist: isPlaylist(stream.url ?? ""),
         });
-        if (plan.fit === "no") {
+        // The size of a playlist is the length of its text.
+        const size = info.container.split(",").includes("hls") ? undefined : info.size;
+        const limits = snapshot.policy.constraints.bytes;
+        const wrongSize = size !== undefined && limits !== undefined && !inRange(size, limits);
+        if (wrongSize) log("INFO", "Source outside the rule's size range", { size, range: limits });
+        if (plan.fit === "no" || wrongSize) {
           unsuitable += 1;
           tried.push("remoteDownload" in outcome ? `remote:${remoteDownloadKey(outcome.remoteDownload)}` : stream.url ?? "");
           continue;

@@ -71,7 +71,7 @@ export function Home({ jobs, addons, admin, onShowDownloads, onAction, rows, ord
   /** A Continue watching card plays at once instead of opening its detail. */
   resumePlays?: boolean;
 }) {
-  const { child } = useChildMode();
+  const { child, pocket } = useChildMode();
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
   const queueStrip = useRef<HTMLDivElement>(null);
   const shuffleCount = useRef<Record<string, number>>({});
@@ -165,7 +165,7 @@ export function Home({ jobs, addons, admin, onShowDownloads, onAction, rows, ord
   return <>
     {heading}
     {confirmError}
-    {!child && spotlightRows.length > 0 && <HomeSpotlight rows={spotlightRows} states={rows} actions={actions}
+    {(!child || pocket) && spotlightRows.length > 0 && <HomeSpotlight rows={spotlightRows} states={rows} actions={actions}
       resumePlays={resumePlays} onVisible={onVisible}/>}
     {askedRows.filter((row) => row !== "confirm" && !(anyCards && failedWhileEmpty(rows[row]))).map((row) => <HomeShelf key={row} row={row} title={catalogTitles.get(row)} state={rows[row]} shape={shape} actions={actions} resumePlays={resumePlays && row === "resume"} visit={visit} onRetry={retry} onShowAll={showAll} onShuffle={row === "tonight" || isHomeCatalogRow(row) || shuffleRows.has(row) ? callbacksOf(row).shuffle : undefined} onVisible={onVisible && isHomeCatalogRow(row) ? callbacksOf(row).visible : undefined} onOpenCatalog={onOpenCatalog && isHomeCatalogRow(row) ? callbacksOf(row).open : undefined}/>)}
     {items.length > 0 && <section className="home-row">

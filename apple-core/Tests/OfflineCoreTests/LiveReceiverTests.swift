@@ -316,7 +316,7 @@ import XCTest
     func testStaysQuietAgainstAServerThatHasNoChannelForIt() async {
         for status in [401, 403, 404] {
             let server = FakeServer()
-            server.on("GET /api/live?receiver=1", [:], status: status)
+            server.on("GET /api/live?receiver=1", ["messageKey": "err.x"], status: status)
             await LiveReceiver(client(server), pace: time.pace).run()
             XCTAssertEqual(server.lines.count, 1)
         }

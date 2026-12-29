@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import { askConfirm } from "./confirm-dialog";
 import { insideApp, tellApp, type CatalogueKeepRequest, type KeepSource, type KeepRequest, type PocketList, type PocketShow } from "./embedded";
 import { deviceAnswers, isDeviceStream, serverPath } from "./device-library";
+import type { Trip, TripRequest } from "./trip";
 import type { Stream } from "./types";
 import { t, type Key } from "./i18n";
 
@@ -25,6 +26,8 @@ export interface PocketTitle {
   reason?: string;
   /** Brought by a show that keeps its next episodes, so nobody waits for word of it. */
   byItself?: boolean;
+  /** Here and played to its end. */
+  watched?: boolean;
   received: number;
   size?: number;
 }
@@ -56,6 +59,8 @@ export interface PocketNetwork {
   onMobile: boolean;
   /** Bytes films can still take. An older app does not say. */
   free?: number;
+  /** Whether the display stays on while a film comes. An older app does not say and cannot do it. */
+  staysLit?: boolean;
 }
 const NETWORK_EVENT = "stremio-offline-pocket-network";
 let network: PocketNetwork | null = null;
@@ -63,7 +68,7 @@ let network: PocketNetwork | null = null;
 const heardNetwork = (event: Event) => {
   const next = (event as CustomEvent<PocketNetwork | null>).detail;
   if (typeof next?.mobileAllowed !== "boolean" || typeof next.onMobile !== "boolean") return;
-  if (network?.mobileAllowed === next.mobileAllowed && network.onMobile === next.onMobile && network.free === next.free) return;
+  if (network?.mobileAllowed === next.mobileAllowed && network.onMobile === next.onMobile && network.free === next.free && network.staysLit === next.staysLit) return;
   network = next;
   for (const listener of listeners) listener();
 };
@@ -85,6 +90,16 @@ const heardLists = (event: Event) => {
   const next = (event as CustomEvent<unknown>).detail;
   if (!Array.isArray(next) || JSON.stringify(next) === JSON.stringify(lists)) return;
   lists = next as PocketList[];
+  for (const listener of listeners) listener();
+};
+
+const TRIP_EVENT = "stremio-offline-pocket-trip";
+let trip: Trip | null | undefined;
+
+const heardTrip = (event: Event) => {
+  const next = (event as CustomEvent<unknown>).detail as Trip | null;
+  if (next !== null && !Array.isArray(next?.items) || JSON.stringify(next) === JSON.stringify(trip)) return;
+  trip = next;
   for (const listener of listeners) listener();
 };
 
@@ -130,16 +145,19 @@ export function listenToPocket(): () => void {
   window.addEventListener(NETWORK_EVENT, heardNetwork);
   window.addEventListener(NEXT_EVENT, heardShows);
   window.addEventListener(LISTS_EVENT, heardLists);
+  window.addEventListener(TRIP_EVENT, heardTrip);
   tellApp({ type: "pocket" });
   return () => {
     window.removeEventListener(EVENT, heard);
     window.removeEventListener(NETWORK_EVENT, heardNetwork);
     window.removeEventListener(NEXT_EVENT, heardShows);
     window.removeEventListener(LISTS_EVENT, heardLists);
+    window.removeEventListener(TRIP_EVENT, heardTrip);
     titles = null;
     indexHere();
     shows = null;
     lists = null;
+    trip = undefined;
     network = null;
   };
 }
@@ -191,14 +209,40 @@ export function keepListInPocket(list: PocketList): void {
   tellApp({ type: "list", list });
 }
 
+/** What the two that are no lists are called, in the language of the page. */
+export const pocketListName = (list: Pick<PocketList, "id" | "title">): string =>
+  list.id === "favorites" ? t("favorites.title") : list.id === "resume" ? t("resume.title") : list.title;
+
 export async function stopListInPocket(list: Pick<PocketList, "id" | "title">): Promise<boolean> {
-  if (!await askConfirm(t("downloads.pocket.listOffConfirm", { title: list.title }), t("downloads.pocket.nextOff"), false)) return false;
+  if (!await askConfirm(t("downloads.pocket.listOffConfirm", { title: pocketListName(list) }), t("downloads.pocket.nextOff"), false)) return false;
   tellApp({ type: "listOff", id: list.id });
+  return true;
+}
+
+const pocketTrip = (): Trip | null | undefined => trip;
+
+/** The trip that is packed, null when there is none, undefined in an app that cannot pack one. */
+export function usePocketTrip(): Trip | null | undefined {
+  return useSyncExternalStore(onPocketChange, pocketTrip, pocketTrip);
+}
+
+/** Packs a trip, or adds to the one there is and replaces its limit and its day. */
+export function packTrip(packed: { bytes: number; until?: string; items: TripRequest[] }): void {
+  tellApp({ type: "trip", trip: packed });
+}
+
+export async function endTrip(keep: boolean): Promise<boolean> {
+  if (!await askConfirm(t(keep ? "trip.keepConfirm" : "trip.removeConfirm"), t(keep ? "trip.keep" : "trip.remove"), !keep)) return false;
+  tellApp({ type: "tripOff", keep });
   return true;
 }
 
 export function allowMobileData(allowed: boolean): void {
   tellApp({ type: "mobile", allowed });
+}
+
+export function keepDisplayLit(on: boolean): void {
+  tellApp({ type: "lit", on });
 }
 
 export function pocketTitleOf(
@@ -318,6 +362,10 @@ export function dropFromPocket(ids: string | readonly string[]): void {
 export async function cancelPocketTitles(titles: readonly PocketTitle[], confirmation?: { text: string; action: string }): Promise<void> {
   if (!titles.length || confirmation && !await askConfirm(confirmation.text, confirmation.action)) return;
   tellApp({ type: "drop", ids: titles.map((title) => title.id), unfinished: true });
+}
+
+export async function removeWatchedFromPocket(titles: readonly PocketTitle[], confirmation: { text: string; action: string }): Promise<void> {
+  if (await askConfirm(confirmation.text, confirmation.action)) tellApp({ type: "drop", ids: titles.map((title) => title.id), watched: true });
 }
 
 export function catalogueKeepRequest(

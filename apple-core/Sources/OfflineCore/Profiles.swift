@@ -70,6 +70,7 @@ public final class ProfilesModel {
     public private(set) var target: String?
     public private(set) var wait = 0
     private var said: String?
+    private var limited: Int?
     private var answer: JSON = .null
     @ObservationIgnored private var countdown: Task<Void, Never>?
     @ObservationIgnored public let client: Client
@@ -109,7 +110,9 @@ public final class ProfilesModel {
         case .choose, .busy: return false
         }
     }
-    public var error: String? { said }
+    public var error: String? {
+        limited.map { texts("err_too_many_attempts", wait > 0 ? wait : $0) } ?? said
+    }
 
     /// Where the focus belongs among the accounts.
     public var start: String? {
@@ -177,13 +180,16 @@ public final class ProfilesModel {
 
     private func clear() {
         countdown?.cancel()
-        (said, pin, password, code, wait) = (nil, "", "", "", 0)
+        (said, limited, pin, password, code, wait) = (nil, nil, "", "", "", 0)
     }
 
     public func press(_ digit: Int) {
         guard case .pin = step, pin.count < 8 else { return }
         pin += String(digit)
-        said = nil
+        if !waits {
+            said = nil
+            limited = nil
+        }
     }
     public func erase() { pin = String(pin.dropLast()) }
 
@@ -242,6 +248,7 @@ public final class ProfilesModel {
     private func failed(_ error: Error, _ one: Profile, _ removing: Bool, _ before: Step) {
         let error = error as? ApiError
         pin = ""
+        limited = nil
         switch (error?.status, error?.key) {
         case (401, "err.badPin"): (step, said) = (before, texts("err_bad_pin"))
         case (401, "err.badCredentials"): (password, step) = ("", before); said = texts("err_bad_credentials")
@@ -273,7 +280,7 @@ public final class ProfilesModel {
     private func count(from seconds: Int) {
         countdown?.cancel()
         wait = seconds
-        said = texts("err_too_many_attempts", seconds)
+        limited = seconds
         countdown = Task { [weak self, pause] in
             while (try? await pause(.seconds(1))) != nil, let self, !Task.isCancelled, self.wait > 0 { self.wait -= 1 }
         }

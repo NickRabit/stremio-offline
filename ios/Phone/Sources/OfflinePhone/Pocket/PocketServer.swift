@@ -98,6 +98,7 @@ public final class PocketServer: @unchecked Sendable {
         case ("GET", "meta") where rest.count == 2 || (rest.count == 3 && rest[2] == "extras"): return about(rest)
         case (_, "library"): return library(request, rest)
         case ("POST", "playback") where rest.isEmpty: return play(request)
+        case ("POST", "playback") where rest.count == 2 && rest[1] == "understood": return understand(request.body, rest[0])
         case (_, "playback"): return request.method == "GET" && rest.last != "preview" ? .missing : .done
         case ("GET", "media"): return media(rest)
         case ("GET", "subtitle"): return subtitle(rest)
@@ -120,8 +121,7 @@ public final class PocketServer: @unchecked Sendable {
         let ready = store.ready
         // One picture of each film or show, as the server chooses them.
         var units = Set<String>()
-        let pictures = ready.filter { ($0.showFolder ?? $0.item)["poster"].text != nil && units.insert($0.unit).inserted }
-            .prefix(4).compactMap { ($0.showFolder ?? $0.item)["poster"].text }
+        let pictures = ready.filter { $0.picture("poster").text != nil && units.insert($0.unit).inserted }.prefix(4).compactMap { $0.picture("poster").text }
         return ["kind": "library", "fileCount": .number(Double(ready.count)), "titles": .number(Double(Set(ready.map(\.unit)).count)),
                 "size": .number(Double(ready.reduce(0) { $0 + $1.size })), "posters": .array(pictures.map(JSON.string))]
     }
@@ -341,6 +341,19 @@ public final class PocketServer: @unchecked Sendable {
             .with("subtitleIds", .object(Dictionary(ids.map { ($0, .string($0)) }, uniquingKeysWith: { $1 }))), status: 201)
     }
 
+    /// The viewer understands a sound the file does not name, or takes it back. Kept with the film, like the rest of its sound.
+    private func understand(_ said: JSON, _ playback: String) -> PocketAnswer {
+        guard playback.hasPrefix("pocket-"), var title = store.title(String(playback.dropFirst("pocket-".count))) else { return .missing }
+        var sounds = title["playback"]["audioTracks"].items
+        guard let at = said["audioTrack"].int, sounds.indices.contains(at), let understood = said["understood"].bool, var sound = sounds[at].fields,
+              sounds[at]["language"].text == nil else { return .refused(400, "err.invalidRequest", "The request was not understood.") }
+        sound["said"] = understood ? true : nil
+        sounds[at] = .object(sound)
+        title["playback"] = title["playback"].with("audioTracks", .array(sounds))
+        store.put(title)
+        return .json(["understood": .bool(understood)])
+    }
+
     private func media(_ rest: [String]) -> PocketAnswer {
         guard let title = store.ready.first(where: { $0.id == rest.first }) else { return .missing }
         return .file(store.file(title), title.fileName.hasSuffix(".mov") ? "video/quicktime" : "video/mp4")
@@ -515,11 +528,19 @@ public final class PocketServer: @unchecked Sendable {
             }
             rows[row] = ["status": "ok", "items": .array(Array(cards.prefix(20))), "hasMore": .bool(cards.count > 20)]
         }
-        return ["generatedAt": .string(time), "order": .array(Self.rows.map { ["id": .string($0)] }), "rows": .object(rows)]
+        let banner = hasBanner(ready)
+        return ["generatedAt": .string(time), "order": .array(Self.rows.map { banner ? ["id": .string($0), "spotlight": true] : ["id": .string($0)] }), "rows": .object(rows)]
+    }
+
+    /// The banner of Home, when the account has one on the server. It changes pictures, so it needs two titles with one.
+    private func hasBanner(_ ready: [PocketTitle]) -> Bool {
+        guard !store.read("account")["child"].isTrue, !store.read("settings")["homeLayout"]["spotlight"].items.isEmpty else { return false }
+        return Set(ready.filter { !card($0, "recent")["wide"].isNull }.map(\.unit)).count > 1
     }
 
     private func card(_ title: PocketTitle, _ kind: String) -> JSON {
         var card: JSON = ["kind": .string(kind), "key": .string(title.progressKey), "path": .string(title.path), "poster": title.item["poster"], "wide": title.still ?? title.item["wide"]]
+        if title.showFolder == nil { for name in ["poster", "wide"] where card[name].isNull { card = card.with(name, title.picture(name)) } }
         for name in ["season", "episode"] where !title.item[name].isNull { card = card.with(name, title.item[name]) }
         if let show = title.showFolder {
             card = card.with("seriesPath", show["path"]).with("series", .string(label(show))).with("episodeName", .string(title.item["episodeName"].text ?? title.name))
@@ -571,8 +592,10 @@ public final class PocketServer: @unchecked Sendable {
         let fresh = ready.filter { $0.episode == nil && positions[$0.progressKey].isNull }
         // With a film or two the row would only repeat the one above it.
         guard fresh.count > 3 else { return [] }
-        return fresh.sorted { PocketStore.name(shuffle + $0.id) < PocketStore.name(shuffle + $1.id) }.map {
-            card($0, "tonight").with("label", .string(label($0.item))).with("itemKind", "file").with("libraryId", $0["libraryId"]).with("year", $0.item["year"])
+        return fresh.sorted { PocketStore.name(shuffle + $0.id) < PocketStore.name(shuffle + $1.id) }.map { title -> JSON in
+            let card = card(title, "tonight")
+            // Named as on the server, the card opens the film instead of playing it.
+            return card.with("title", card["identity"]).with("label", .string(label(title.item))).with("itemKind", "file").with("libraryId", title["libraryId"]).with("year", title.item["year"])
         }
     }
 }
@@ -580,6 +603,11 @@ public final class PocketServer: @unchecked Sendable {
 extension PocketTitle {
     /// What counts as one title: a film, or the whole show.
     var unit: String { showFolder?["path"].text ?? path }
+    /// The picture of the show; that of a film is its own, or lies with the folder it is in.
+    func picture(_ name: String) -> JSON {
+        if let showFolder { return showFolder[name] }
+        return item[name].isNull ? trail.dropLast().last?[name] ?? .null : item[name]
+    }
     /// The folder it stands in where the device is one library: that of its show, or the topmost one of a file no catalogue knows.
     var shelfFolder: String? {
         if let showFolder { return showFolder["path"].text }

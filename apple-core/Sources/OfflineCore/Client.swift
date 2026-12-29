@@ -256,6 +256,8 @@ public final class Client: @unchecked Sendable {
         if (200..<300).contains(reply.status) || allowed.contains(reply.status) { return reply }
         let said = (try? JSON(data: reply.body)) ?? .null
         note(request, path, "answered \(reply.status)", ["key": said["messageKey"].text ?? ""])
+        // The sign-in page of a hotel or a proxy says nothing about our session.
+        if reply.status == 401, said["messageKey"].text == nil, said["error"].text == nil { throw ApiError.notTheApp }
         if reply.status == 401, !path.hasPrefix("/api/auth/login"), !path.hasPrefix("/api/auth/pair"), !path.hasPrefix("/api/profiles") {
             lock.withLock { asked == epoch ? left : nil }?()
         }

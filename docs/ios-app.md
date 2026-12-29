@@ -86,7 +86,7 @@ whole show say how much room is left for films.
   picture stays the same and the sound is converted when needed. Such a copy has the
   sound in your language, in your second language and in English, whichever the film has. You switch
   between them in the player. The other languages stay on the server.
-- Films are saved over Wi-Fi only. **Save over mobile data too** in **Downloads** changes that.
+- Films are saved over Wi-Fi only. **Save over mobile data too** in **Downloads** or in **Settings → General** changes that.
 - A broken connection does not matter: the film goes on where it stopped, repacked ones too. It
   starts again when the source changed in the meantime or can't say how long it is, and when the film
   is put together from an online stream.
@@ -94,6 +94,8 @@ whole show say how much room is left for films.
   in the queue are ready at once. When there are more, iOS decides when the rest gets its turn, so with a whole
   long show open the app now and then. If you throw the app out of the app switcher, it stops
   and goes on when you open the app again.
+- If you would rather watch it, **Keep the display on while saving** in **Settings → General** stops the display
+  from turning off by itself. New in 0.9.30.
 - A torrent has to be downloaded into the server's library first.
 
 **Downloads** shows only what is still on its way. **Remove unfinished** clears that and leaves
@@ -129,7 +131,26 @@ brings it when you next open the app.
 - A film you take out of the device does not come back while it is on the list.
 - **Downloads** and the page of the list turn it off. What is already in the device then stays.
 
-Favourites and Continue watching cannot be kept this way yet.
+### Favourites and Continue watching
+
+New in 0.9.30. Both pages have a button with a phone, next to the one that changes the shape of the pictures.
+
+- **Favourites** behave like a list: star a film on the television and the phone brings it.
+- **Continue watching** brings the five titles you started last. What you finish, or what newer titles
+  push out, goes a day later.
+- A home video no catalogue knows does not come by itself. Save it by hand.
+- While a media server is away, nothing goes. The phone only adds what it learns.
+
+### A trip
+
+New in 0.9.30. Open **Downloads** and choose **Pack for a trip**. Say how many hours you will be away and how much space
+the films may take, and the app offers what you have begun, your favourites and your lists until the hours are full.
+
+- Tick or untick any title before you confirm. What is in the device already counts, too.
+- **Downloads** then shows how much of the trip is ready. Say the day of your return, and it also checks that the app
+  itself will open until then.
+- Nothing goes by itself. After you return, **Remove the trip** clears it in one step, or **Keep in this device** leaves
+  it. What you saved by hand stays either way.
 
 ## Watching without the server
 
@@ -147,7 +168,7 @@ Offline you see the same pages with only the saved titles in them. Stars, rating
 need the server, so they are not there. The app remembers where you stopped and tells the
 server as soon as it can reach it.
 
-To free some space, choose **Remove from this device** on the title, or select more of them in the
+To free some space, open **Downloads** and choose **Remove watched**. For single titles choose **Remove from this device** on the title, or select more of them in the
 library **In this device**. The files are deleted from the iPhone right away. Nothing changes on
 the server.
 
@@ -159,7 +180,6 @@ the server.
 
 ## What it does not do yet
 
-- Keep a whole list or Continue watching in the device by itself.
 - Save a smaller version of a film.
 - Notifications. The [web on the Home Screen](notifications.md) has them.
 - Styled subtitles and switching quality in a saved film. It plays the way it was saved.

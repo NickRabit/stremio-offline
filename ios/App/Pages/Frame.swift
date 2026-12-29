@@ -46,6 +46,7 @@ struct InsideFrame: View {
             let navigation = Navigation(account: session.account, preferences: session.preferences,
                                         restricted: session.server.restricted, pocket: session.pocket)
             ZStack(alignment: .topLeading) {
+                WindowButtons { browser.windowButtons = $0 }.ignoresSafeArea().accessibilityHidden(true)
                 WebSurface(browser: browser)
                     .opacity(browser.offline || !browser.shown ? 0 : 1)
                     .allowsHitTesting(!browser.offline)
@@ -84,7 +85,14 @@ struct InsideFrame: View {
             await readProfiles()
             while !Task.isCancelled {
                 await session.watchServer()
-                do { try await Task.sleep(for: session.pocket ? .seconds(10) : Session.serverEvery) } catch { return }
+                do { try await Task.sleep(for: session.pocket || session.server.away ? .seconds(10) : Session.serverEvery) } catch { return }
+            }
+        }
+        .task(id: phase) {
+            defer { UIApplication.shared.isIdleTimerDisabled = false }
+            while phase == .active, !Task.isCancelled {
+                UIApplication.shared.isIdleTimerDisabled = session.keeper?.lightsDisplay == true
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
             }
         }
         // Airplane mode, a lost Wi-Fi and their end are known at once, not at the next question.
@@ -231,7 +239,7 @@ struct InsideFrame: View {
                 .accessibilityValue(session.account.name)
             }
         }
-        .padding(.leading, max(inset - safe.leading, 0))
+        .padding(.leading, max(inset - safe.leading, browser.windowButtons / browser.bars.scale, 0))
         .padding(.trailing, max(inset - safe.trailing, 0))
         .frame(height: mode.top)
         .background(Color(rgb: 0x0b0e13, alpha: 0.91))

@@ -70,7 +70,7 @@ public struct PocketRule: Equatable, Sendable {
 
     /// The episodes of this show a title stands for, whoever brought it.
     func parts(of title: PocketTitle) -> Set<Part> {
-        if let own = title.rule, own.id == id { return own.parts }
+        if let own = title.rule, own.id == id || own.id == PocketTrip.owner && ids.contains(title["rule"]["show"].words) { return own.parts }
         guard let subject = title.subject, ids.contains(subject.id), let season = title.season, let episode = title.episode else { return [] }
         return [Part(season, episode)]
     }

@@ -98,7 +98,10 @@ final class FollowModel: ChoiceModel {
 
     // Steps
 
-    private func show(_ next: Step, on row: String? = nil) { (at, opening, failure) = (next, row, nil) }
+    private func show(_ next: Step, on row: String? = nil) {
+        (at, opening, failure) = (next, row, nil)
+        if next == .setup { count() }
+    }
 
     func back() -> Bool {
         if busy { return true }
@@ -117,13 +120,11 @@ final class FollowModel: ChoiceModel {
     private func setUp(from row: String) {
         (start, grace, library, picked, opener) = (Start(auto), auto.isObject ? auto["graceDays"].int ?? 0 : 2, auto["selection"]["targetSettings"]["libraryId"].text, nil, row)
         show(.setup, on: "start")
-        count()
     }
 
     private func choose(_ start: Start, _ next: Step, on row: String) {
         self.start = start
         show(next, on: row)
-        count()
     }
 
     /// Asks how many episodes would be downloaded at once. Before the series is followed the app counts them itself.

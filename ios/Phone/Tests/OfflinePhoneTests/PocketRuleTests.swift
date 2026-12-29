@@ -761,6 +761,32 @@ final class PocketRuleTests: XCTestCase {
         XCTAssertEqual(films, ["tt101"])
     }
 
+    func testAnAnswerWithoutAMediaServerOnlyAdds() async {
+        answers([row(1)])
+        holds([film(1), film(2), showRow])
+        await keepList()
+        finish()
+        let short: JSON = ["name": "Weekend", "partial": true, "titles": [film(2, watched: true), film(3)], "profile": ["profileId": "best", "revision": 7]]
+        server.on("GET /api/device-list/lst_1", short)
+        await later(Self.hour)
+        await later(25 * Self.hour)
+        XCTAssertEqual(films, ["tt101", "tt103"])
+        XCTAssertEqual(episodes, [1])
+    }
+
+    func testAFilmTakenOutStaysOutWhenAMediaServerIsSilent() async {
+        holds([film(1)])
+        await keepList()
+        finish()
+        keeper.drop(store.titles.map(\.id))
+        server.on("GET /api/device-list/lst_1", ["partial": true, "titles": []])
+        await later(Self.hour)
+        holds([film(1)])
+        await later(Self.hour)
+        XCTAssertEqual(films, [])
+        XCTAssertEqual(keeper.keptLists.items.first?["title"], "Weekend")
+    }
+
     func testAnOddAnswerAboutAListTakesNothingAway() async {
         holds([film(1)])
         await keepList()
@@ -772,5 +798,224 @@ final class PocketRuleTests: XCTestCase {
             XCTAssertEqual(films, ["tt101"])
             XCTAssertEqual(keeper.keptLists.items.count, 1)
         }
+    }
+
+    // MARK: A trip
+
+    private func packed(_ rows: [JSON], bytes: Int = 10_000, until: String? = nil) -> JSON {
+        ["bytes": .number(Double(bytes)), "until": until.map(JSON.string) ?? .null, "items": .array(rows)]
+    }
+
+    private func take(_ number: Int, path: String? = nil) -> JSON {
+        let id = "tt\(100 + number)"
+        let request: JSON = path.map { ["kind": "library", "path": .string($0)] } ?? [
+            "kind": "catalogue", "type": "movie", "id": .string(id), "videoId": .string(id), "title": .string("Film \(number)"), "profile": ["profileId": "best", "revision": 7],
+        ]
+        return ["type": "movie", "id": .string(id), "ids": [.string(id), .string("tmdb:\(number)")], "title": .string("Film \(number)"), "minutes": 90, "request": request]
+    }
+
+    private func takeEpisode(_ episode: Int, path: String? = nil) -> JSON {
+        let request: JSON = path.map { ["kind": "library", "path": .string($0)] } ?? [
+            "kind": "catalogue", "type": "series", "id": "tt5", "videoId": .string("tt5:1:\(episode)"), "title": "Show", "season": 1, "episode": .number(Double(episode)),
+            "profile": ["profileId": "best", "revision": 7],
+        ]
+        return ["type": "series", "id": "tt5", "ids": ["tt5"], "title": "Show", "season": 1, "episode": .number(Double(episode)), "request": request]
+    }
+
+    private func pack(_ trip: JSON) async {
+        keeper.pack(trip)
+        await settle()
+    }
+
+    private var told: [JSON] { keeper.tripTold["items"].items }
+    private var owners: [String?] { store.titles.map { $0.rule?.id } }
+
+    func testATripComesInItsOrderAndGoesWhole() async {
+        await pack(packed([take(2), take(1), takeEpisode(1)]))
+
+        XCTAssertEqual(store.titles.sorted { $0.addedAt < $1.addedAt }.map { $0.subject?.id }, ["tt102", "tt101", "tt5"])
+        XCTAssertEqual(owners, ["trip", "trip", "trip"])
+        XCTAssertEqual(server.bodies("POST /api/device-source").map { $0["videoId"] }, ["tt102", "tt101", "tt5:1:1"])
+        finish()
+        open()
+        XCTAssertEqual(told.map { $0["state"] }, ["ready", "ready", "ready"])
+        XCTAssertEqual(told.first?["download"].text, store.titles.first { $0.subject?.id == "tt102" }?.id)
+        keeper.endTrip(keep: false)
+        XCTAssertTrue(store.titles.isEmpty)
+        XCTAssertEqual(keeper.tripTold, .null)
+        XCTAssertEqual(store.read("trip"), .null)
+    }
+
+    func testKeepingATripLeavesWhatIsReadyAsSavedByHand() async {
+        await pack(packed([take(1), take(2)]))
+        finish()
+        var title = store.titles.first { $0.subject?.id == "tt102" }!
+        title.state = .loading
+        store.put(title)
+
+        keeper.endTrip(keep: true)
+        XCTAssertEqual(films, ["tt101"])
+        XCTAssertEqual(owners, [nil])
+    }
+
+    func testWhatWasHereBeforeTheTripStaysAfterIt() async {
+        keeper.keep([take(1)["request"]])
+        await settle()
+        finish()
+        holds([film(2)])
+        await keepList()
+        finish()
+        await pack(packed([take(1), take(2), take(3)]))
+        finish()
+
+        XCTAssertEqual(told.map { $0["own"] }, [false, false, true])
+        XCTAssertEqual(films, ["tt101", "tt102", "tt103"])
+        keeper.endTrip(keep: false)
+        XCTAssertEqual(films, ["tt101", "tt102"])
+    }
+
+    func testATitleOfTheTripStaysWhenItsListLetsItGo() async {
+        holds([film(1)])
+        await keepList()
+        finish()
+        await pack(packed([take(1)]))
+        holds([film(1, watched: true)])
+        await later(Self.hour)
+        await later(25 * Self.hour)
+        await later(25 * Self.hour)
+        XCTAssertEqual(films, ["tt101"])
+        XCTAssertEqual(owners, ["trip"])
+
+        keeper.endTrip(keep: false)
+        XCTAssertTrue(films.isEmpty)
+    }
+
+    func testAListAndAShowTakeOverWhatTheTripHas() async {
+        await pack(packed([take(1), takeEpisode(1), takeEpisode(2)]))
+        finish()
+        answers([row(1)])
+        holds([film(1), showRow])
+        await keepList()
+
+        XCTAssertEqual(store.titles.count, 3)
+        keeper.endTrip(keep: false)
+        XCTAssertEqual(films, ["tt101"])
+        XCTAssertEqual(episodes, [1])
+    }
+
+    func testStoppingAListGivesWhatIsOnItsWayToTheTrip() async {
+        holds([film(1), film(2)])
+        await keepList()
+        await pack(packed([take(1)]))
+        keeper.dropList("lst_1")
+
+        XCTAssertEqual(films, ["tt101"])
+        XCTAssertEqual(owners, ["trip"])
+    }
+
+    func testWhatIsAskedForByHandIsNoLongerTheTrips() async {
+        await pack(packed([take(1)]))
+        keeper.keep([take(1)["request"]])
+        finish()
+
+        keeper.endTrip(keep: false)
+        XCTAssertEqual(films, ["tt101"])
+    }
+
+    func testTheTripKeepsToItsLimit() async {
+        await pack(packed([take(1), take(2), take(3)], bytes: 250))
+        await until { self.told.last?["state"] == "failed" }
+        XCTAssertEqual(told.map { $0["state"] }, ["loading", "loading", "failed"])
+        XCTAssertEqual(told.last?["reason"], "err.tripFull")
+
+        // Taking one out makes room for the one that did not fit.
+        keeper.drop([store.titles.first { $0.subject?.id == "tt101" }!.id])
+        await settle()
+        await until { self.told.last?["state"] == "loading" }
+        XCTAssertEqual(told.map { $0["id"] }, ["tt102", "tt103"])
+        XCTAssertEqual(told.map { $0["state"] }, ["loading", "loading"])
+    }
+
+    func testAListFetchesAFileTheTripHadNoRoomFor() async {
+        await pack(packed([take(1), take(2, path: "films/2.mkv")], bytes: 100))
+        await until { self.told.last?["reason"] == "err.tripFull" }
+        holds([film(2, path: "films/2.mkv")])
+        await keepList()
+        await until { self.told.last?["state"] == "loading" }
+        XCTAssertEqual(store.titles.first { $0.path == "films/2.mkv" }?.rule?.id == "trip", false)
+    }
+
+    func testWhatWasWatchedElsewhereGoesAndAMarkTakenBackKeepsTheFilm() async {
+        await pack(packed([take(1), take(2)]))
+        finish()
+        let ids = store.titles.map(\.id), second = store.titles.first { $0.subject?.id == "tt102" }!
+        store.write("progress", .object([second.progressKey: ["finished": true, "updatedAt": "2026-12-28T10:00:00.000Z"]]))
+        server.on("GET /api/watched/title/movie/tt101", ["enabled": true, "watched": true])
+        server.on("GET /api/watched/title/movie/tt102", ["enabled": true, "watched": false])
+        await keeper.dropWatched(ids)
+        XCTAssertEqual(films, ["tt102"])
+
+        // Watched once more here.
+        store.write("progress", .object([second.progressKey: ["finished": true, "updatedAt": "2026-12-29T10:00:00.000Z"]]))
+        XCTAssertEqual(keeper.listed.items.map { $0["watched"].isTrue }, [true])
+    }
+
+    func testABiggerLimitFetchesWhatDidNotFit() async {
+        await pack(packed([take(1), take(2)], bytes: 100, until: "2027-02-01"))
+        await until { self.told.last?["state"] == "failed" }
+        await pack(packed([], bytes: 200))
+        await until { self.told.last?["state"] == "loading" }
+
+        XCTAssertEqual(told.map { $0["state"] }, ["loading", "loading"])
+        XCTAssertEqual(keeper.tripTold["until"], .null)
+    }
+
+    func testTheSameTitleIsNotPackedTwice() async {
+        await pack(packed([take(1)]))
+        var other = take(1)
+        other = other.with("id", "tmdb:1").with("request", other["request"].with("id", "tmdb:1"))
+        await pack(packed([other, takeEpisode(1)]))
+
+        XCTAssertEqual(told.count, 2)
+        XCTAssertEqual(store.titles.count, 2)
+    }
+
+    func testATripThatWasCutOffGoesOnAfterAStart() async {
+        await pack(packed([take(1), take(2)]))
+        store.remove(store.titles.first { $0.subject?.id == "tt102" }!.id)
+        open()
+        await keeper.resume()
+        await settle()
+        XCTAssertEqual(films, ["tt101", "tt102"])
+
+        store.write("trip", store.read("trip").with("ending", "remove"))
+        open()
+        await keeper.resume()
+        XCTAssertTrue(store.titles.isEmpty)
+        XCTAssertEqual(store.read("trip"), .null)
+    }
+
+    func testAFilmTheLibraryHasMeanwhileIsStillTheTrips() async {
+        server.on("POST /api/device-source", ["kind": "library", "path": "lib/Film.mkv"])
+        await pack(packed([take(1)]))
+        await until { self.store.titles.first?.path == "lib/Film.mkv" }
+
+        XCTAssertEqual(told.map { $0["file"] }, ["lib/Film.mkv"])
+        XCTAssertEqual(keeper.trip?.items.first?.path, "lib/Film.mkv")
+        keeper.endTrip(keep: false)
+        XCTAssertTrue(store.titles.isEmpty)
+    }
+
+    func testTheLastTitleTakenOutEndsTheTrip() async {
+        await pack(packed([take(1)]))
+        keeper.drop(store.titles.map(\.id))
+
+        XCTAssertEqual(keeper.tripTold, .null)
+        keeper.pack(packed([]))
+        XCTAssertNil(keeper.trip)
+    }
+
+    private func until(_ done: () -> Bool) async {
+        for _ in 0..<2000 where !done() { try? await Task.sleep(for: .milliseconds(1)) }
     }
 }

@@ -1651,6 +1651,9 @@ test("an MP4 split into many media boxes starts as a copy for a browser, at once
   assert.equal(started.mode, "remux");
   assert.deepEqual(spawned, [120]);
   assert.deepEqual(checked, ["https://cdn.example/episode.mp4"]);
+  await manager.start({ url: "https://cdn.example/episode.mp4" }, playCaps, { startTime: 1799 });
+  await manager.start({ url: "https://cdn.example/episode.mp4" }, playCaps, { startTime: 2400 });
+  assert.deepEqual(spawned, [120, 1798, 0], "a place past the end of this version starts it from the beginning");
   // A track change must not hand the broken file over after all.
   assert.equal(manager.directAllowed(manager.sessions.get(started.id)).ok, false);
 });
@@ -2082,6 +2085,68 @@ test("a chosen quality forces a conversion for a native client too", async () =>
   const started = await manager.start({ url: "https://cdn.example/movie.mkv" }, nativeCaps, { quality: 720 });
 
   assert.notEqual(started.mode, "direct");
+});
+
+test("a film whose listing says it speaks the viewer's language starts without subtitles", async () => {
+  const manager = new PlaybackManager(tmp("test-listed-sound")) as any;
+  manager.inspect = async () => nativeInfo({
+    audioTracks: [{ index: 0, codec: "aac" }],
+    subtitleTracks: [{ index: 0, codec: "subrip", language: "cs" }],
+  });
+  const start = (title: string) => manager.start({ url: "https://cdn.example/movie.mkv", title }, nativeCaps, { audioLanguage: "cs", subtitleLanguage: "cs" });
+  const dubbed = await start("🔊 CZ");
+  assert.equal(dubbed.audioTracks[0].language, "cs");
+  assert.equal(dubbed.subtitleTrack, null);
+  assert.equal((await start("🔊 EN")).subtitleTrack, 0);
+  assert.equal((await start("Film")).subtitleTrack, 0);
+});
+
+test("a film whose sound the viewer said they understand starts without subtitles", async () => {
+  const manager = new PlaybackManager(tmp("test-understood-sound")) as any;
+  manager.inspect = async () => nativeInfo({
+    audioTracks: [{ index: 0, codec: "aac" }, { index: 1, codec: "aac" }],
+    subtitleTracks: [{ index: 0, codec: "subrip", language: "cs" }],
+  });
+  const start = (said?: number[], options: object = {}) => manager.start({ url: "https://cdn.example/movie.mkv" }, nativeCaps, {
+    audioLanguage: "cs", subtitleLanguage: "cs", ...(said ? { understoodSounds: new Set(said) } : {}), ...options,
+  });
+  const unsaid = await start();
+  assert.equal(unsaid.subtitleTrack, 0);
+  const said = await start([0]);
+  assert.equal(said.subtitleTrack, null);
+  assert.deepEqual(said.audioTracks.map(({ language, said: by }: any) => [language, by]), [[undefined, true], [undefined, undefined]]);
+  assert.equal((await start([1])).subtitleTrack, 0, "the first sound plays, and nobody said they understand that one");
+  assert.equal((await start([1], { audioTrack: 1 })).subtitleTrack, null);
+  for (const audioLanguage of ["en", undefined]) {
+    assert.equal((await start([0], { audioLanguage })).subtitleTrack, null, `understood with the audio language ${audioLanguage}`);
+  }
+  assert.equal((await start([0], { subtitleAsked: true })).subtitleTrack, 0, "a television brings back what its viewer was reading");
+  manager.spawnAt = async () => "/hls";
+  const browser = await manager.start({ url: "https://cdn.example/movie.mkv" }, { h264: true }, {
+    audioLanguage: "cs", subtitleLanguage: "cs", subtitleAsked: true, understoodSounds: new Set([0]),
+  });
+  assert.equal(browser.subtitleTrack, null, "a browser names its language every time");
+});
+
+test("saying one sound is understood does not take the place of the dub in the viewer's language", async () => {
+  const manager = new PlaybackManager(tmp("test-understood-dub")) as any;
+  manager.inspect = async () => nativeInfo({
+    audioTracks: [{ index: 0, codec: "aac" }, { index: 1, codec: "aac", language: "cs" }], subtitleTracks: [],
+  });
+  const started = await manager.start({ url: "https://cdn.example/movie.mkv" }, nativeCaps, { audioLanguage: "cs", understoodSounds: new Set([0]) });
+  assert.equal(started.audioTrack, 1);
+});
+
+test("a viewer answers only for a sound that nothing names, and takes only their own word back", async () => {
+  const manager = new PlaybackManager(tmp("test-understand")) as any;
+  manager.inspect = async () => nativeInfo({ audioTracks: [{ index: 0, codec: "aac" }, { index: 1, codec: "aac", language: "en" }] });
+  const { id } = await manager.start({ url: "https://cdn.example/movie.mkv" }, nativeCaps, {});
+  assert.deepEqual(manager.understand(id, 0, true)[0], { index: 0, codec: "aac", said: true });
+  assert.equal((await manager.track(id, { audio: 1 })).audioTracks[0].said, true, "a later answer keeps it");
+  assert.equal(manager.understand(id, 1, true), undefined);
+  assert.equal(manager.understand(id, 2, true), undefined);
+  assert.equal(manager.understand("gone", 0, true), undefined);
+  assert.deepEqual(manager.understand(id, 0, false)[0], { index: 0, codec: "aac" });
 });
 
 test("a native direct session switches to another playable audio track without restarting", async () => {
@@ -4260,10 +4325,10 @@ test("a direct play started from a resume point starts its subtitle reader there
     started = await manager.start(
       { url: "https://cdn.example/resume.mp4" },
       playCaps,
-      { startTime: Number.POSITIVE_INFINITY, subtitleLanguage: "en" },
+      { startTime: 4_000, subtitleLanguage: "en" },
     );
     while (!starts.length) await pause(5);
-    assert.deepEqual(starts, [3_598], "an infinite start is clamped to the probed duration");
+    assert.deepEqual(starts, [0], "a place past the end of this version starts it from the beginning");
   } finally {
     if (started) await manager.sidecars.stop(started.id);
   }

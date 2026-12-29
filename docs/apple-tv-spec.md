@@ -119,9 +119,16 @@ headers (2026-12-27). Every file started within 1.5 s and went on from a seek to
 | MKV, AV1 + Opus | Native on the Mac | Re-encoded |
 | WebM VP9 and AVI Xvid | Decoded by the engine | Decoded by the engine |
 
-What speaks against adding it now: it asks for Xcode 27, and with Xcode 26.6 one of its files has to
-be patched. It needs tvOS 17.4 where the app needs 17.0, and its frameworks add about 27 MB. Real
-Dolby Vision, ASS and PGS files, long films and a real Apple TV have not been tried.
+On 2026-12-28 it was built into the app itself on a branch of its own, behind the engine protocol,
+with files going to it and converted streams staying with Apple's player. Xcode 27.3 builds it
+without a patch. On the Mac ten kinds of files (MKV, WebM, AVI, TS and MP4, `hev1` and DTS among
+them) started, paused, moved, saved their place and went on from it, all straight from the server.
+When the engine gives up, the server converts the film and it goes on from the same place. In the
+simulator, which has no hardware decoder, eight of the files played too.
+
+What speaks against adding it now: it needs tvOS 17.4 where the app needs 17.0, and its frameworks
+add about 27 MB. Real Dolby Vision, HDR switching of the television, ASS and PGS files, long films
+with a high bitrate and a real Apple TV have not been tried.
 
 AetherEngine is the candidate for the second engine. Adding it is a decision of the owner, and it
 needs a trial on a real Apple TV plus an entry in [licensing.md](licensing.md). The engine

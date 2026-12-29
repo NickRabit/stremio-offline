@@ -156,6 +156,7 @@ const audioFor = (track: Track): DeviceCopyAudio => ({
   codec: "aac",
   ...(copiedAudio(track) ? { channels: track.channels } : { channels: track.channels !== undefined && track.channels >= 1 && track.channels <= 2 ? 2 : 6 }),
   ...(track.language ? { language: track.language } : {}),
+  ...(track.said ? { said: track.said } : {}),
   ...(track.title ? { title: track.title } : {}),
 });
 
@@ -227,7 +228,7 @@ const conversionArgs = (
 
 export function deviceCopyPlan(info: MediaInfo, options: DeviceCopyOptions = {}): DeviceCopyPlan {
   const container = containerOf(info);
-  if (!container || container === "hls" && !options.playlist || !playableVideo(info)) return { fit: "no" };
+  if (info.excerpt || !container || container === "hls" && !options.playlist || !playableVideo(info)) return { fit: "no" };
 
   const tracks = wantedAudio(info, options);
   const [track] = tracks;
@@ -301,6 +302,8 @@ export function deviceCopyBound(info: MediaInfo, plan: DeviceCopyPlan, loose = f
 export function deviceCopySize(info: MediaInfo, plan: DeviceCopyPlan, sourceSize?: number): number | undefined {
   const bound = deviceCopyBound(info, plan);
   if (bound !== undefined) return bound;
+  // What the file itself says goes before the word of an add-on. The size of a playlist is not that of the film.
+  if (plan.fit === "original" && info.size && containerOf(info) !== "hls") return info.size;
   if (typeof sourceSize === "number" && Number.isFinite(sourceSize) && sourceSize > 0) return Math.round(sourceSize);
   if (info.duration && info.bitrate) return Math.round(info.duration * info.bitrate / 8);
   return undefined;
@@ -313,6 +316,7 @@ export function deviceCopyPlayback(info: MediaInfo, plan: Exclude<DeviceCopyPlan
     codec: sound.codec,
     ...(sound.channels !== undefined ? { channels: sound.channels } : {}),
     ...(sound.language ? { language: sound.language } : {}),
+    ...(sound.said ? { said: sound.said } : {}),
     ...(sound.title ? { title: sound.title } : {}),
   }));
   return {

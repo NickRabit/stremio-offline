@@ -76,7 +76,7 @@ afterEach(() => {
 
 type Overrides = Partial<Parameters<typeof Home>[0]>;
 
-const render = async (over: Overrides = {}, child = false) => {
+const render = async (over: Overrides = {}, child = false, pocket = false) => {
   const props: Parameters<typeof Home>[0] = {
     jobs: [], libraries: [], addons: [], admin: false, rows: allEmpty(), shape: "wide" as TileShape,
     onShowDownloads: vi.fn(), onAction: vi.fn(async () => undefined),
@@ -84,7 +84,7 @@ const render = async (over: Overrides = {}, child = false) => {
     onPlay: vi.fn(), onOpenCatalogue: vi.fn(), onReveal: vi.fn(), onForgotten: vi.fn(), onError: vi.fn(),
     ...over,
   };
-  await act(async () => { root.render(<ChildModeProvider child={child} catalogue><Home {...props}/></ChildModeProvider>); });
+  await act(async () => { root.render(<ChildModeProvider child={child} catalogue pocket={pocket}><Home {...props}/></ChildModeProvider>); });
   return props;
 };
 
@@ -188,6 +188,9 @@ describe("Home", () => {
 
     await render({ ...props, order: catalogOrder.map((entry) => entry.id === catalogRow ? { ...entry, spotlight: true as const } : entry) }, true);
     expect(host.querySelector(".home-spotlight")).toBeNull();
+    // The phone without its server is as narrow, and says itself whether it has one.
+    await render({ ...props, order: catalogOrder.map((entry) => entry.id === catalogRow ? { ...entry, spotlight: true as const } : entry) }, true, true);
+    expect(host.querySelector(".home-spotlight")).not.toBeNull();
   });
 
   it("keeps the title and the action as sibling buttons", async () => {

@@ -26,4 +26,11 @@ class ResumeTest {
     assertEquals(listOf("series:tt1:1:2"), catalogue.forgetKeys)
     assertTrue(page.partial.not())
   }
+
+  @Test
+  fun `a partial resume answer keeps that state for the page to show`() {
+    val page = json.decodeFromString<ResumePageDto>("""{"items":[],"total":0,"pending":false,"partial":true}""")
+
+    assertTrue(page.partial)
+  }
 }

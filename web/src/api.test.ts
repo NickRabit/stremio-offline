@@ -200,11 +200,52 @@ describe("request", () => {
     expect(describeError(error)).toBe("The server cannot be reached. Check that it is running and try again.");
   });
 
+  it("tells the phone app that a request found no server, and nothing after an answer", async () => {
+    const postMessage = vi.fn();
+    vi.stubGlobal("navigator", { userAgent: "StremioOfflinePhone/0.9.25" });
+    vi.stubGlobal("window", Object.assign(Object.create(globalThis.window ?? null), { webkit: { messageHandlers: { stremioOffline: { postMessage } } } }));
+    try {
+      fetchMock.mockResolvedValueOnce(json({ error: "No" }, 500));
+      await api.addons().catch(() => undefined);
+      expect(postMessage).not.toHaveBeenCalled();
+      fetchMock.mockRejectedValueOnce(new TypeError("Load failed"));
+      await api.addons().catch(() => undefined);
+      expect(postMessage).toHaveBeenCalledExactlyOnceWith({ type: "unreachable" });
+      // A proxy whose server is gone, and the page of a hotel in its place.
+      fetchMock.mockResolvedValueOnce(new Response("<html>gateway</html>", { status: 502 }));
+      await api.addons().catch(() => undefined);
+      expect(postMessage).toHaveBeenCalledTimes(2);
+      fetchMock.mockResolvedValueOnce(new Response("<!doctype html>", { status: 200 }));
+      await api.addons().catch(() => undefined);
+      expect(postMessage).toHaveBeenCalledTimes(3);
+      fetchMock.mockResolvedValueOnce(new Response("<html>Welcome to our Wi-Fi</html>", { status: 401 }));
+      expect(await api.addons().catch((error: unknown) => error)).toMatchObject({ status: 502, code: "BAD_RESPONSE" });
+      expect(postMessage).toHaveBeenCalledTimes(4);
+      fetchMock.mockResolvedValueOnce(json({ error: "The addon failed" }, 502));
+      await api.addons().catch(() => undefined);
+      expect(postMessage).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("says the answer could not be read when a success is not JSON, such as a proxy's sign-in page", async () => {
     fetchMock.mockResolvedValue(new Response("<!doctype html><title>Sign in</title>", { status: 200, headers: { "content-type": "text/html" } }));
     const error = await api.addons().catch((value: unknown) => value);
     expect(error).toMatchObject({ status: 200, code: "BAD_RESPONSE" });
     expect(describeError(error)).not.toMatch(/Unexpected token|JSON/);
+  });
+
+  it("reads Safari's own error for an answer that is not JSON, and tells our older server from a foreign page", async () => {
+    const page = (headers?: HeadersInit) => Object.assign(new Response("<!doctype html>", { headers }), {
+      json: () => Promise.reject(new DOMException("The string did not match the expected pattern.", "SyntaxError")),
+    });
+    fetchMock.mockResolvedValueOnce(page());
+    expect(await api.addons().catch((value: unknown) => value)).toMatchObject({ status: 200, code: "BAD_RESPONSE" });
+    fetchMock.mockResolvedValueOnce(page({ "x-app-version": "0.9.21" }));
+    const error = await api.addons().catch((value: unknown) => value);
+    expect(error).toMatchObject({ status: 404, code: "OLDER_SERVER" });
+    expect(describeError(error)).toBe("The server cannot do this yet. Update it to a newer version.");
   });
 
   it("leaves a caller's own abort as it was", async () => {

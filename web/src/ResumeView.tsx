@@ -3,6 +3,7 @@ import { Empty, LoadMore, ShapeToggle } from "./app-chrome";
 import { FilterTabs } from "./FilterTabs";
 import { HomeCard, type HomeCardActions } from "./HomeCard";
 import { t } from "./i18n";
+import type { ReactNode } from "react";
 import type { ResumeCard, ResumeFilter, TileShape } from "./types";
 
 const FILTERS = [
@@ -20,13 +21,15 @@ const EMPTY = {
 /** The one Continue watching section: the same merged cards Home's resume row draws, paged past
  *  that row's bound and filtered by the kind of title. A card opens or plays as the account chose,
  *  and the menu forgets the progress behind the card. */
-export function ResumeView({ filter, onFilter, items, busy, shape, onToggleShape, actions, resumePlays, hasMore, loadingMore, onLoadMore, failed, onRetry }: {
+export function ResumeView({ filter, onFilter, items, busy, shape, onToggleShape, keep, actions, resumePlays, hasMore, loadingMore, onLoadMore, failed, onRetry }: {
   filter: ResumeFilter;
   onFilter: (filter: ResumeFilter) => void;
   items: ResumeCard[];
   busy: boolean;
   shape: TileShape;
   onToggleShape: () => void;
+  /** The button a phone app offers to keep these titles in itself. */
+  keep?: ReactNode;
   actions: HomeCardActions;
   resumePlays?: boolean;
   hasMore: boolean;
@@ -42,6 +45,7 @@ export function ResumeView({ filter, onFilter, items, busy, shape, onToggleShape
       <FilterTabs label={t("resume.title")} value={filter} onChange={onFilter}
         tabs={FILTERS.map((entry) => ({ value: entry.value, label: t(entry.label) }))}/>
       <ShapeToggle shape={shape} onToggle={onToggleShape}/>
+      {keep}
     </div>
     {busy && !items.length
       ? <div className="loading">{t("common.loading")}</div>

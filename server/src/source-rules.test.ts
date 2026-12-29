@@ -363,6 +363,19 @@ test("a temporary failure keeps an unknown-height row in the search and preserve
   }
 });
 
+test("the opening of a film that says the length of the whole one is passed over", async () => {
+  const opening = stream("English 2160p", { size: 144_248_197 });
+  const whole = stream("English 1080p", { size: 2_000_000_000 });
+  const result = await verifyRulesAddonStreams({
+    snapshot: snapshot({ resolution: { min: 720, max: 2160 }, preference: ["resolutionHigher", "larger"] }),
+    streams: [opening, whole], externalSubtitles: [], episode: true,
+    inspect: async (item) => item === opening ? { ...media(2160), excerpt: true } : media(1080),
+    shouldContinue: () => true, scopeStamp: "opening", hasRealDebrid: false,
+  });
+  assert.equal(result.status, "selected");
+  if (result.status === "selected") assert.equal(result.stream.url, whole.url);
+});
+
 test("a worse size hint is not probed after the verified height reaches the maximum", async () => {
   const best = candidate(stream("English 1080p", { size: 100 }));
   const unknown = candidate(stream("English episode", { size: 200 }));

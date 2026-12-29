@@ -6,7 +6,7 @@ import Observation
 public protocol Engine: AnyObject {
     var happened: (EngineEvent) -> Void { get set }
     /// Opens a stream and stands at `at`, playing when `playing`. `sound` is the wanted sound of a file with more of them.
-    func open(_ url: URL, cookies: [HTTPCookie], at: Double, sound: Int?, playing: Bool)
+    func open(_ url: URL, cookies: [HTTPCookie], at: Double, sound: Int?, playing: Bool, picture: Bool)
     /// Opens a protected film under the protection of this device. It then names its tracks.
     func open(online url: URL, cookies: [HTTPCookie], _ licence: OnlineLicence, at: Double, playing: Bool)
     func play()
@@ -222,6 +222,9 @@ public final class PlayerModel {
 
     private var id: String { descriptor["id"].words }
     private var isStream: Bool { descriptor["playlist"].isTrue }
+    private var hasPicture: Bool {
+        descriptor["playing"]["videoCodec"].text != nil || descriptor["playing"]["resolution"].int != nil || descriptor["video"].text != nil
+    }
 
     // Starting
 
@@ -255,6 +258,8 @@ public final class PlayerModel {
             }
         }
         guard let made else { return }
+        // The place comes from a longer version. At the very end this one would only count as seen.
+        let place = place < (made["duration"].double.flatMap { $0 > 0 ? $0 : nil } ?? .infinity) ? place : 0
         await order.keeper.describe(title: order.name, poster: order.poster, path: order.source.path, addonKey: order.source.addonKey)
         await order.keeper.begin(made["id"].words, at: place, now: clock())
         guard mine == turn, !closed else { return }
@@ -357,8 +362,9 @@ public final class PlayerModel {
     private func addonTrack(_ languages: [String]) -> String? {
         languages.lazy.compactMap { code in self.addonTracks.first { Words.code($0["lang"].text) == code }?["subtitleId"].text }.first
     }
-    /// The film is in the language of the account, so nothing is written on the screen by itself.
+    /// The film is in the language of the account, or the viewer said they understand it, so nothing is written on the screen by itself.
     private var understood: Bool {
+        if carried["subtitleLanguage"]?.text == nil, descriptor["audioTracks"].items.dropFirst(sound).first?["said"].isTrue == true { return true }
         guard carried.isEmpty, let known = Words.code(preferences.raw["audioLanguage"].text) else { return false }
         return Words.code(heard) == known
     }
@@ -416,7 +422,7 @@ public final class PlayerModel {
         if seat?.party != nil { wants = false }
         seat?.opened()
         if isOnline { engine.open(online: url, cookies: client.playerCookies, client.licence(made), at: max(0, place), playing: wants) } else {
-            engine.open(url, cookies: client.playerCookies, at: max(0, place - streamStart), sound: !isStream && descriptor["audioTracks"].items.count > 1 ? sound : nil, playing: wants)
+            engine.open(url, cookies: client.playerCookies, at: max(0, place - streamStart), sound: !isStream && descriptor["audioTracks"].items.count > 1 ? sound : nil, playing: wants, picture: hasPicture)
         }
         readSubtitles()
     }
@@ -510,10 +516,15 @@ public final class PlayerModel {
         case .playing(let now):
             guard now != playing else { return }
             // Something else than the person paused it.
-            if !now, wants, shown, moving == nil, position < duration - 2 { wants = false }
+            if !now, wants, shown, moving == nil, position < duration - 2, !loading { wants = false }
             playing = now
             report()
-        case .waiting(let now): loading = now
+        case .waiting(let now):
+            loading = now || !shown
+            if now, playing {
+                playing = false
+                report()
+            }
         case .ended:
             let mine = turn
             Task { await ended(mine) }
@@ -612,6 +623,8 @@ public final class PlayerModel {
         }
         hasEnded = true
         playing = false
+        await order.keeper.reached(last)
+        guard mine == turn, !closed else { return }
         if sleep == .atEnd {
             sleep = .off
             leave()
@@ -644,6 +657,8 @@ public final class PlayerModel {
     public var isMeantToPlay: Bool { seat.map { !$0.paused(!wants) } ?? wants }
     /// The place the controls show: where the viewer is moving to, before the others hear of it.
     public var onScreen: Double { seat?.shown(position) ?? position }
+    /// Whether a move is still waiting for the server or its new stream.
+    public var isMoving: Bool { moves != nil }
 
     /// Also the answer to the question whether anybody watches.
     public func resume() {
@@ -869,8 +884,8 @@ public final class PlayerModel {
             apply(made, at: made["offset"].double ?? reached)
         } catch {
             guard mine == turn, !Task.isCancelled, !closed else { return }
+            (moves, again) = (nil, nil)
             if let known = error as? ApiError, [403, 404, 410].contains(known.status) {
-                moves = nil
                 await recover()
             } else {
                 await stay(place)
@@ -881,6 +896,7 @@ public final class PlayerModel {
     /// The server refused the move: the film goes on where it was, unless there is nothing left of it to play.
     private func stay(_ place: Double) async {
         moves = nil
+        again = nil
         if stranded != nil {
             stranded = nil
             return await recover()
@@ -956,7 +972,27 @@ public final class PlayerModel {
         switches += 1
         let which = switches, mine = turn
         let tracks = Self.named(order.source.raw["subtitles"].items) + addonTracks.filter { one in !self.order.source.raw["subtitles"].items.contains { $0["subtitleId"] == one["subtitleId"] } }
-        let made = try? await client.play(order.source.id, capabilities, at: order.start, subtitles: tracks.map { $0["subtitleId"].words }, asked)
+        var wanted = order
+        func attempt() async throws -> JSON {
+            try await client.play(wanted.source.id, capabilities, at: wanted.start, subtitles: tracks.map { $0["subtitleId"].words }, asked)
+        }
+        var made: JSON?
+        do {
+            made = try await attempt()
+        } catch let known as ApiError where [404, 410].contains(known.status) {
+            guard which == switches, mine == turn, !closed else { return false }
+            guard let fresh = await renewed(wanted, heard ?? carried["audioLanguage"]?.text, false) else {
+                guard which == switches, mine == turn, !closed else { return false }
+                carried = before
+                say(texts("player_source_kept"))
+                return false
+            }
+            wanted = fresh
+            guard which == switches, mine == turn, !closed else { return false }
+            made = try? await attempt()
+        } catch {
+            made = nil
+        }
         guard which == switches, mine == turn, !closed else {
             if let made { try? await client.stop(made["id"].words) }
             return false
@@ -966,7 +1002,7 @@ public final class PlayerModel {
             say(texts("player_source_kept"))
             return false
         }
-        await take(order, prepared: made, keeping: true, tracks: tracks)
+        await take(wanted, prepared: made, keeping: true, tracks: tracks)
         return true
     }
 

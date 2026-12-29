@@ -15,6 +15,10 @@ public final class PersonModel {
         public let name: String
         public let titles: [Title]
     }
+    public struct OpenedTitle: Equatable, Sendable {
+        public let card: Card
+        public let notice: String?
+    }
 
     public private(set) var phase = CardGrid.Phase.loading
     public private(set) var name: String
@@ -63,30 +67,34 @@ public final class PersonModel {
         guard let title = TitleRef(raw), title.id.hasPrefix("tt") || title.id.hasPrefix("tmdb:") && !tmdb.isEmpty else { return nil }
         let jobs = raw["jobs"].items.compactMap(\.string).filter { ["director", "writer", "creator", "novel"].contains($0) }.map { texts("detail_role_" + $0) }.joined(separator: " · ")
         let captions = [raw["year"].words, texts(title.isSeries ? "person_series" : "person_movie"), jobs, raw["character"].words, raw["inLibrary"].isTrue ? texts("person_in_library") : ""].filter { !$0.isEmpty }
-        return Title(id: "\(section):\(title.kind):\(tmdb.isEmpty ? title.id : tmdb)", captions: captions,
-                     card: Card(id: title.id, kind: title.kind, name: raw["name"].words, poster: raw["poster"].text ?? raw["background"].text, way: .title(title, nil, Origin())), tmdb: tmdb)
+        var card = Card(id: title.id, kind: title.kind, name: raw["name"].words, poster: raw["poster"].text ?? raw["background"].text, way: .title(title, nil, Origin()))
+        card.wide = raw["background"].text ?? raw["poster"].text
+        return Title(id: "\(section):\(title.kind):\(tmdb.isEmpty ? title.id : tmdb)", captions: captions, card: card, tmdb: tmdb)
     }
 
     public func captions(_ title: Title) -> [String] { opening == title.id ? [texts("person_opening")] : title.captions }
 
-    /// The card to open. A title without its catalogue id is looked up first.
-    public func open(_ title: Title) async -> Card? {
+    /// The card to open and what belongs over it. A title without its catalogue id is looked up first.
+    public func openTitle(_ title: Title) async -> OpenedTitle? {
         guard opening == nil else { return nil }
         notice = nil
-        if title.card.id.hasPrefix("tt") { return title.card }
+        if title.card.id.hasPrefix("tt") { return OpenedTitle(card: title.card, notice: nil) }
         guard title.card.id.hasPrefix("tmdb:") else { return nil }
         opening = title.id
         defer { opening = nil }
         do {
             let found = try await client.personTitle(title.card.kind, title.tmdb)
             guard let id = found["id"].text else { throw ApiError(0, "err.personLookupFailed") }
-            if found["imdb"].string == "none" { notice = texts("person_no_imdb") }
             var card = title.card
             (card.id, card.way) = (id, .title(TitleRef(card.kind, id), nil, Origin()))
-            return card
+            return OpenedTitle(card: card, notice: found["imdb"].string == "none" ? texts("person_no_imdb") : nil)
         } catch {
             notice = words(error)
             return nil
         }
+    }
+
+    public func open(_ title: Title) async -> Card? {
+        await openTitle(title)?.card
     }
 }

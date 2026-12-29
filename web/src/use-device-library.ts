@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { HomeCard, HomeOrderEntry } from "../../server/src/home";
 import { deviceAnswers, deviceCards, deviceShelf, type DeviceShelf } from "./device-library";
+import { holdPicture } from "./held-pictures";
 import { DEVICE_ROW } from "./home-cards";
 import { homeRowsFor, type HomeRows } from "./home-state";
 import { t } from "./i18n";
@@ -34,6 +35,7 @@ export function useDeviceLibrary(kept: readonly PocketTitle[] | null, visit: str
     let live = true;
     void Promise.all([deviceShelf(), deviceCards()]).then(([nextShelf, nextCards]) => {
       if (!live) return;
+      nextShelf?.posters.forEach((url) => holdPicture(url));
       setShelf(nextShelf);
       setCards(nextCards);
       setExpected(false);

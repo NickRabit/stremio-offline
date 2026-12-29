@@ -89,6 +89,16 @@ import XCTest
         XCTAssertFalse(session.server.away)
     }
 
+    func testTheSignInPageOfAHotelDoesNotSignOut() async {
+        saved("a")
+        server.on("GET /api/status") { _ in Reply(status: 401, body: Data("<html>Welcome</html>".utf8)) }
+        server.on("GET /api/auth/me") { _ in Reply(status: 401, body: Data("<html>Welcome</html>".utf8)) }
+        let (made, _) = entrance(server: base)
+        await made.open()
+        guard case .offline = made.place else { return XCTFail("not the offline page") }
+        XCTAssertEqual(store.kept[base]?[Client.sessionCookie], "a", "back at home the session goes on")
+    }
+
     func testAnExpiredSessionOffersRememberedAccountsOrTheSignedOutNotice() async {
         saved("expired")
         server.on("GET /api/auth/me", ["messageKey": "err.notSignedIn"], status: 401)
@@ -323,7 +333,7 @@ import XCTest
         let ben = answerAccount("Ben", ["mustChangePassword": true])
         server.on("GET /api/auth/me") { request in
             request.value(forHTTPHeaderField: "Cookie")?.contains("stremio_offline_session=b") == true
-                ? Reply(body: ben.data) : Reply(status: 401)
+                ? Reply(body: ben.data) : Reply(status: 401, body: Data(#"{"messageKey":"err.notSignedIn"}"#.utf8))
         }
         server.on("POST /api/auth/logout", ["remaining": 1])
         server.on("GET /api/profiles", ["profiles": [["id": "a", "username": "Ada"]], "canAdd": true, "canSignOut": true, "canRemove": true])

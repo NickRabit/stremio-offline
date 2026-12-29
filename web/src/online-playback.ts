@@ -72,7 +72,7 @@ export function pickOnlineTracks(audio: readonly Track[], active: number, subtit
   const inLanguage = (language: string, forced: boolean) =>
     language ? subtitles.find((track) => code(track.language) === language && Boolean(track.forced) === forced)?.index : undefined;
   const first = code(wanted.subtitles), second = wanted.secondSubtitles === "none" ? "" : code(wanted.secondSubtitles);
-  if (wanted.understood && code(audio[audioTrack]?.language) === code(wanted.understood)) {
+  if (audio[audioTrack]?.said || wanted.understood && code(audio[audioTrack]?.language) === code(wanted.understood)) {
     return { audioTrack, subtitleTrack: inLanguage(first, true) ?? null };
   }
   for (const language of [first, second]) {

@@ -19,6 +19,7 @@ import { label } from "./languages";
 import { mediaServerLabel } from "./media-server-kinds";
 import { usePocket } from "./pocket";
 import { PocketSection } from "./PocketSection";
+import type { SourceProfile } from "./types";
 import { queueDestination } from "./queue-target";
 import { Heading } from "./settings-ui";
 import { localeTag, serverText, t } from "./i18n";
@@ -49,7 +50,7 @@ const PAGED_SECTIONS = ["attention", "queued", "paused", "completed"] as const;
 type PagedSection = (typeof PAGED_SECTIONS)[number];
 type MenuState = { kind: "row"; id: string } | { kind: "bar" } | null;
 
-export function Downloads({ jobs, known = true, failed = false, deviceTransfers: allTransfers, libraries, halt, queueWindow, speedLimitMbps, admin, userId, refresh, onError, onReveal, onOpenDevice = () => undefined, prefs, onPrefs, onOpenSettings }: { jobs: DownloadJob[]; /** False until the queue was read once: nothing is known about it yet. */ known?: boolean; /** The last read did not arrive. */ failed?: boolean; deviceTransfers: DeviceTransfer[]; libraries: LibraryView[]; halt: QueueHalt | null; queueWindow: DownloadWindowState | null; speedLimitMbps: number | null; admin: boolean; userId?: string; refresh: () => Promise<void>; onError: (e: unknown) => void; onReveal: (target: string) => void; /** The library of what this phone or tablet keeps. */ onOpenDevice?: () => void; prefs: DownloadsViewPrefs; onPrefs: (prefs: DownloadsViewPrefs) => void; onOpenSettings?: () => void }) {
+export function Downloads({ jobs, known = true, failed = false, deviceTransfers: allTransfers, libraries, halt, queueWindow, speedLimitMbps, admin, userId, refresh, onError, onReveal, onOpenDevice = () => undefined, sourceProfiles = null, preferredProfileId, prefs, onPrefs, onOpenSettings }: { jobs: DownloadJob[]; /** False until the queue was read once: nothing is known about it yet. */ known?: boolean; /** The last read did not arrive. */ failed?: boolean; deviceTransfers: DeviceTransfer[]; libraries: LibraryView[]; halt: QueueHalt | null; queueWindow: DownloadWindowState | null; speedLimitMbps: number | null; admin: boolean; userId?: string; refresh: () => Promise<void>; onError: (e: unknown) => void; onReveal: (target: string) => void; /** The library of what this phone or tablet keeps. */ onOpenDevice?: () => void; /** The rules a trip chooses its sources by. */ sourceProfiles?: readonly SourceProfile[] | null; preferredProfileId?: string; prefs: DownloadsViewPrefs; onPrefs: (prefs: DownloadsViewPrefs) => void; onOpenSettings?: () => void }) {
   const pocket = usePocket();
   // The app lists its own films itself; the server's record of the same transfer would be a second row.
   const deviceTransfers = pocket ? allTransfers.filter((item) => !item.app || item.userId !== userId) : allTransfers;
@@ -573,7 +574,7 @@ export function Downloads({ jobs, known = true, failed = false, deviceTransfers:
     {known && failed && <div className="dl-banner stop" role="status">{t("tv.downloads.loadError")} <button type="button" className="link-button dl-link" onClick={() => void refresh()}>{t("common.retry")}</button></div>}
     {halt && <div className="dl-banner stop" role="status">{serverText(halt.messageKey, halt.message)} {t("downloads.haltResumes")}</div>}
     {queueWindow && !queueWindow.open && <div className="dl-banner info" role="status">{t("downloads.windowClosed", { start: queueWindow.start, end: queueWindow.end, zone: queueWindow.timeZone })} {changeSettings}</div>}
-    {pocket && <PocketSection titles={pocket} onOpen={onOpenDevice}/>}
+    {pocket && <PocketSection titles={pocket} onOpen={onOpenDevice} profiles={sourceProfiles} preferredProfileId={preferredProfileId}/>}
     {(jobs.length > 0 || deviceTransfers.length > 0) && <>
       <div className="dl-toolbar">
         <label className="dl-search">

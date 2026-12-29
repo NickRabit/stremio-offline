@@ -27,6 +27,8 @@ data class ResumeState(
   val loading: Boolean = true,
   val loadingMore: Boolean = false,
   val error: Boolean = false,
+  /** A media server that could not be read: the entries that did arrive stay. */
+  val partial: Boolean = false,
 )
 
 /** The one Continue watching grid: the merged list, its filter and its pages. Held in a view
@@ -74,6 +76,7 @@ class ResumeViewModel(private val api: ResumeApi) : ViewModel() {
         total = pages.last().total,
         loaded = pages.sumOf { it.received },
         error = false,
+        partial = pages.any { it.partial },
       )
     }
   }
@@ -88,7 +91,13 @@ class ResumeViewModel(private val api: ResumeApi) : ViewModel() {
     job = viewModelScope.launch {
       try {
         val page = api.resume(state.filter, limit = PAGE, skip = state.loaded)
-        state = state.copy(items = (state.items + page.items).distinctBy { it.key }, loaded = state.loaded + page.received, total = page.total.coerceAtLeast(state.total), loadingMore = false)
+        state = state.copy(
+          items = (state.items + page.items).distinctBy { it.key },
+          loaded = state.loaded + page.received,
+          total = page.total.coerceAtLeast(state.total),
+          loadingMore = false,
+          partial = state.partial || page.partial,
+        )
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (_: ApiError) {
@@ -100,13 +109,13 @@ class ResumeViewModel(private val api: ResumeApi) : ViewModel() {
   private fun load(filter: ResumeFilter) {
     job?.cancel()
     refreshJob?.cancel()
-    state = state.copy(filter = filter, items = emptyList(), total = 0, loaded = 0, loading = true, loadingMore = false, error = false)
+    state = state.copy(filter = filter, items = emptyList(), total = 0, loaded = 0, loading = true, loadingMore = false, error = false, partial = false)
     job = viewModelScope.launch {
       val page = pageOrNull(filter, 0)
       state = if (page == null) {
         state.copy(loading = false, error = true)
       } else {
-        state.copy(items = page.items, total = page.total, loaded = page.received, loading = false, error = false)
+        state.copy(items = page.items, total = page.total, loaded = page.received, loading = false, error = false, partial = page.partial)
       }
     }
   }

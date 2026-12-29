@@ -232,6 +232,9 @@ class Client:
                 retry_after = int(retry_after) if retry_after is not None else None
             except ValueError:
                 retry_after = None
+            if error.code == 401 and not said.get("messageKey") and not said.get("error"):
+                # The sign-in page of a hotel or a proxy says nothing about our session.
+                raise ApiError(0, "not-the-app", "The answer is not from Stremio Offline.") from None
             raise ApiError(error.code, str(said.get("messageKey") or ""), str(said.get("error") or ""),
                            said.get("vars"), retry_after, said.get("challenge")) from None
         except (OSError, ValueError, http.client.HTTPException) as error:

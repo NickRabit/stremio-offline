@@ -80,6 +80,8 @@ public final class TitleModel {
     var follow: JSON?
     /// The source that has just gone to the queue.
     var queued: String?
+    /// A queue request for the title is still on its way.
+    public internal(set) var queueBusy = false
     /// The side panel that is open.
     public var choices: (any ChoiceModel)?
     public private(set) var play = Playing.idle
@@ -88,6 +90,8 @@ public final class TitleModel {
     public private(set) var raws: [JSON] = []
     public private(set) var asking = false
     public private(set) var sourcesFailed = false
+    /// The media servers themselves could not be read.
+    public private(set) var serversFailed = false
     /// The server did not answer for the title, or for its sources.
     private var titleAway = false
     private var sourcesAway = false
@@ -163,7 +167,10 @@ public final class TitleModel {
     public var facts: String { Labels.facts(meta, texts, known: card?.year ?? "", rated: extras.raw["ratings"]["imdb"].words.isEmpty && meta["imdbRating"].words.isEmpty) }
     public var pills: [Extras.Pill] { extras.pills(imdb: meta["imdbRating"].words, texts) }
     public var titleLanguage: String? { Words.titleLanguage(meta["language"]) }
-    public var canStar: Bool { backend.map { $0.canStar && account.seesCatalogue } ?? false }
+    public var canStar: Bool {
+        let ownLibrary = backend is FileBackend || backend is LocalFolderBackend
+        return backend.map { $0.canStar && (account.seesCatalogue || ownLibrary) } ?? false
+    }
     public var episodes: [EpisodeInfo] { season.map(series.episodes) ?? [] }
     private var target: EpisodeInfo? { series[episode] }
 
@@ -175,6 +182,8 @@ public final class TitleModel {
         guard let at = known["position"].double, resumable(at, known["duration"].double ?? 0) else { return nil }
         return (at, known["duration"].double ?? 0)
     }
+    /// There is a stored place to start over from, even when Play would not resume there.
+    public var canStartOver: Bool { (known["position"].double ?? 0) > 0 }
 
     /// Whether there is anything to take back: a stored position or a mark.
     public var canForget: Bool { (known["position"].double ?? 0) > 0 || (episode.map { watched[$0] } ?? watched.all) }
@@ -487,6 +496,7 @@ public final class TitleModel {
         silent = search.silent
         sourcesAway = search.done && search.isAway
         sourcesFailed = search.done && everySource.isEmpty && (search.failure != nil || !silent.isEmpty)
+        serversFailed = search.serversFailed
         if phase == .ready, !readingPosition { readVersion() }
         proceed()
     }
@@ -610,6 +620,7 @@ public final class TitleModel {
         let chosen = picked?.kind == .addon ? picked : nil
         pick(next.at)
         (before, season) = (chosen, next.at.season)
+        Task { await rate() }
         start(beginning: false)
     }
 

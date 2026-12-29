@@ -14,7 +14,7 @@ import { addonInstallationSid, readAddonInstallation } from "./addon-installatio
 import { CatalogPageCache } from "./catalog-page-cache.js";
 import { StreamListingCache } from "./stream-listing-cache.js";
 import { autoRefreshEnabled, refreshDue, refreshManifests, type RefreshOutcome } from "./addon-refresh.js";
-import { defaultDownloadLibrary, DownloadQueue, mayDownloadToLibrary, ownerMayDownload, volumeSpace, type DownloadJob, type RemoteDownloadBackend } from "./downloads.js";
+import { defaultDownloadLibrary, DownloadQueue, mayDownloadToDevice, mayDownloadToLibrary, ownerMayDownload, volumeSpace, type DownloadJob, type RemoteDownloadBackend } from "./downloads.js";
 import { serverTimeZone } from "./download-window.js";
 import { applyAddonManifestRefreshes } from "./addon-identity.js";
 import { createCachedMeta } from "./cached-meta.js";
@@ -87,6 +87,7 @@ import { applyPendingRestore } from "./restore-swap.js";
 import { createMaintenance } from "./maintenance.js";
 import { SignInPolicy } from "./sign-in-policy.js";
 import { createShutdown, installSignalHandlers } from "./server-shutdown.js";
+import { saveDeviceTickets, takeDeviceTickets } from "./device-tickets.js";
 import { saveHandover, takeHandover } from "./playback-handover.js";
 import { switchRerootedRoot } from "./library-admin.js";
 import { starredPath, titleOfPath } from "./favorite-identity.js";
@@ -192,6 +193,7 @@ import { registerShuffleRoutes } from "./routes/shuffle.js";
 import { registerSourceProfilesRoutes } from "./routes/source-profiles.js";
 import { SubtitleSyncRunner } from "./subtitle-sync-runner.js";
 import { SUBTITLE_SYNC_CACHE_MS, SubtitleSyncStore } from "./subtitle-sync-store.js";
+import { UnderstoodSoundStore } from "./understood-sound.js";
 import { IntroSegmentsCache } from "./intro-segments.js";
 import { materializeOwnerSourceAdmission, materializeOwnerSourceProfileAdmission } from "./routes/source-profile-selection.js";
 import { orderedEpisodeRefs } from "./next-episode.js";
@@ -332,6 +334,7 @@ const filmSeriesMembers = new FilmSeriesMembers();
 const titleFacts = new TitleFactsStore();
 const listStore = new ListStore();
 const subtitleSyncStore = new SubtitleSyncStore(Date.now);
+const understoodSounds = new UnderstoodSoundStore();
 const listSync = new ListSync(listStore, () => store.settings().mdblistApiKey, guardedFetch);
 try {
   database = await chooseStorageMode(DATA_DIR, (dataDir) => openAppDatabase({ dataDir }));
@@ -354,6 +357,7 @@ try {
     signInPolicy.attachDatabase(database);
     await devices.attachDatabase(database);
     await addonUse.attachDatabase(database);
+    understoodSounds.attachDatabase(database);
     await subtitleSyncStore.attachDatabase(database);
     await subtitleSyncStore.pruneOlderThan(SUBTITLE_SYNC_CACHE_MS);
   }
@@ -604,7 +608,7 @@ reportProgress();
 void images.preheat();
 void preheatFileSnaps(fileSnaps, () => artworks.hotFiles());
 void remoteImages.preheat();
-const playbackOwners = new Map<string, { owner: ResourceOwner; resourceId: string; sourceId?: string }>();
+const playbackOwners = new Map<string, { owner: ResourceOwner; resourceId: string; sourceId?: string; soundKey?: string }>();
 const airplayAccess = new AirPlayAccess(mediaResources);
 const libraryProbe = createLibraryProbe();
 const libraryHealth = new Map<string, LibraryHealth>();
@@ -1255,6 +1259,7 @@ const deleteUserAccess = async (userId: string, avatar?: UserRecord["avatar"]) =
   await trackerService.forgetAccount(userId, { listsGoToo: true });
   await deleteListAccount(userId);
   await subtitleSyncStore.deleteUser(userId);
+  await understoodSounds.deleteUser(userId);
   // The account's uploaded picture goes with it; a failure here must not keep the account.
   if (avatar && "custom" in avatar) void avatarStore.remove(userId, avatar.custom).catch(() => undefined);
   return revocations.deleteUser(userId);
@@ -4480,13 +4485,14 @@ const homeBuilder = registerHomeRoutes(app, { ...routeContext, rights: libraryRi
   },
 });
 
-registerDeviceNextRoutes(app, { ...routeContext, cachedMeta, dataOf, filmIds, listTitles: listRoutes.titlesOf, localCopyForDevice, prefsOf, seriesIds });
+registerDeviceNextRoutes(app, { ...routeContext, cachedMeta, dataOf, favoriteTitles: personal.favoriteTitles, filmIds, learnTitleIdentity, listTitles: listRoutes.titlesOf, listsOf: listRoutes.listsOf, localCopyForDevice, localTitles: listLocalTitles, sizeOf: async (path) => (await describeLibraryPath(libraryKey(path), { stale: true }))?.size, startedTitles: homeBuilder.startedTitles, prefsOf, proxied: (url) => images.proxied(url), seriesIds });
 registerDeviceRoutes(app, {
   ...routeContext,
   stats,
   countBytes,
   deviceDownloadTickets,
   deviceTransfers,
+  understoodSounds,
   DEVICE_TICKET_TTL,
   httpSourceOf,
   libraryTarget,
@@ -4548,7 +4554,7 @@ registerMediaServerRoutes(app, {
   libraryCandidates,
   language: () => prefsOf().uiLanguage,
 });
-registerPlaybackRoutes(app, { ...routeContext, mediaSources: mediaServerSources, mediaServerGuard, airplayAccess, airplayRequest, answerHeaders, countBytes, httpSourceOf, internalMediaRequest, libraryTarget, noteSourceQuiet, ownerOf, playback, playbackMeta, playbackOwners, playbackResponse, prefsOf, quietSources, rangeCache, remoteReadAhead, sharedReads, safeInspection, sleep, sourceIsQuiet, stats, subtitleDelay, subtitleSync, trackMedia, addonPlaybacks, SOURCE_ATTEMPTS, SOURCE_RETRY_MS, SOURCE_RESUMES, SOURCE_HEADER_MS, SOURCE_SILENT_MS, SOURCE_QUIET_HEADER_MS });
+registerPlaybackRoutes(app, { ...routeContext, understoodSounds, mediaSources: mediaServerSources, mediaServerGuard, airplayAccess, airplayRequest, answerHeaders, countBytes, httpSourceOf, internalMediaRequest, libraryTarget, noteSourceQuiet, ownerOf, playback, playbackMeta, playbackOwners, playbackResponse, prefsOf, quietSources, rangeCache, remoteReadAhead, sharedReads, safeInspection, sleep, sourceIsQuiet, stats, subtitleDelay, subtitleSync, trackMedia, addonPlaybacks, SOURCE_ATTEMPTS, SOURCE_RETRY_MS, SOURCE_RESUMES, SOURCE_HEADER_MS, SOURCE_SILENT_MS, SOURCE_QUIET_HEADER_MS });
 registerOnlineRoutes(app, { ...routeContext, online, ownerOf, sourceOf, playbackOwners, trackMedia, countBytes, playbackMeta, stats });
 registerTvAddonRoutes(app, {
   ...routeContext,
@@ -4754,6 +4760,16 @@ try {
 } catch (error) {
   log("WARN", "Sources of running playback could not be read back", { reason: error instanceof Error ? error.message : String(error) });
 }
+// A phone in the middle of a film asks for the rest under the link it was given.
+try {
+  const kept = await takeDeviceTickets(DATA_DIR, deviceDownloadTickets, Date.now(), (owner) => {
+    const user = store.users().find((candidate) => candidate.id === owner.userId);
+    return Boolean(user && !user.disabled && mayDownloadToDevice(user));
+  });
+  if (kept) log("INFO", "Links of downloads to devices kept across the restart", { kept });
+} catch (error) {
+  log("WARN", "Links of downloads to devices could not be read back", { reason: error instanceof Error ? error.message : String(error) });
+}
 // Every store has loaded, so what follows can no longer be the backup's fault.
 await orEnd(unconfirmedRestore?.confirm());
 try {
@@ -4826,10 +4842,15 @@ const shutdown = createShutdown({
   followService,
   killRunningMedia,
   handOverPlayback: async () => {
+    // On its own: neither may take the other down with it.
+    const links = saveDeviceTickets(DATA_DIR, deviceDownloadTickets, Date.now()).then((kept) => {
+      if (kept) log("INFO", "Links of downloads to devices kept for the restart", { kept });
+    }, (error) => log("WARN", "Links of downloads to devices could not be kept for the restart", { reason: error instanceof Error ? error.message : String(error) }));
     const sids = new Set([...playbackOwners.values()].map((owned) => owned.owner.sid));
     if (await saveHandover(DATA_DIR, mediaResources.snapshot(sids), Date.now())) {
       log("INFO", "Sources of running playback kept for the restart", { sessions: sids.size });
     }
+    await links;
   },
   flushes: [() => nfoWriter.stop(), () => instanceBackups.stop(), () => filmSeriesBackfill.stop(), () => notificationSender.stop(), () => trackerShutdown(), flushDatabaseStores, () => libraryOps.flush(), () => libraryScan.flush(), () => mediaServerGuard.close(), () => closePlaybackReporting(playbackReports, mediaServers)],
   lateFlushes: [flushDatabaseStores],

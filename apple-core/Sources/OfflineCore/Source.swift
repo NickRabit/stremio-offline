@@ -254,10 +254,12 @@ public enum Sources {
 
     /// The first that fits `rule`, then the first of unknown quality, then what `home` would start, or a copy we have. Nothing when every one breaks the rule.
     static func pick(_ sources: [Source], _ rule: String?, stableKey: String? = nil, home: (() -> Source?)? = nil) -> Source? {
-        sources.first { stableKey != nil && $0.stableKey == stableKey }
-            ?? sources.first { [.meets, nil].contains($0.verdict(rule)) }
-            ?? sources.first { $0.verdict(rule) == .unverified }
-            ?? (home.map { $0() } ?? sources.first { $0.kind == .local })
+        if let stable = sources.first(where: { stableKey != nil && $0.stableKey == stableKey }) { return stable }
+        let judged = sources.filter { $0.verdict(rule) != nil }
+        if judged.isEmpty { return sources.first }
+        return judged.first { $0.verdict(rule) == .meets }
+            ?? judged.first { $0.verdict(rule) == .unverified }
+            ?? home.map { $0() } ?? sources.first { $0.kind == .local }
     }
 
     /// What Play starts when nobody chose: the version watched before, the one the title was opened from, else the best one.

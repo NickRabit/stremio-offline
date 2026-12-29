@@ -14,7 +14,7 @@ import XCTest
     private func rest() { (base, since) = (here, time.now) }
     var place: Double? { isOpen ? here : nil }
     var isReady: Bool { isOpen }
-    func open(_ url: URL, cookies: [HTTPCookie], at: Double, sound: Int?, playing: Bool) {
+    func open(_ url: URL, cookies: [HTTPCookie], at: Double, sound: Int?, playing: Bool, picture: Bool) {
         (base, since, plays, over, isOpen) = (at, time.now, playing, false, false)
         file += 1
         let mine = file

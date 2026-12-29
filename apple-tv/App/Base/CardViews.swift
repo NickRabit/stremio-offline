@@ -42,6 +42,7 @@ struct SeenMark: View {
 struct PosterCard: View {
     let name: String
     let picture: String?
+    var fallback: String? = nil
     var caption = ""
     /// Leaves the line of the caption free, for the sake of the cards beside this one.
     var roomy = false
@@ -57,7 +58,7 @@ struct PosterCard: View {
             .drawn { _, focused in
                 VStack(alignment: .leading, spacing: 6.dp) {
                     CardFrame(focused: focused) {
-                        Artwork(path: picture, side: 500) { NoPicture(glyph: glyph) }
+                        Artwork(path: picture, side: 500, fallback: fallback) { NoPicture(glyph: glyph) }
                             .overlay(alignment: .bottom) { if let progress { ProgressLine(share: progress) } }
                             .overlay(alignment: .topTrailing) { if seen { SeenMark() } }
                             .frame(width: 110.dp, height: 165.dp)
@@ -81,6 +82,7 @@ struct PosterCard: View {
 struct WideCard: View {
     let name: String
     let picture: String?
+    var fallback: String? = nil
     var caption = ""
     var roomy = false
     var progress: Double?
@@ -98,7 +100,7 @@ struct WideCard: View {
                 let bright = focused || selected
                 VStack(alignment: .leading, spacing: 6.dp) {
                     CardFrame(focused: focused, grow: 1.06, selected: selected) {
-                        Artwork(path: picture, side: 640) { NoPicture(size: 28) }
+                        Artwork(path: picture, side: 640, fallback: fallback) { NoPicture(size: 28) }
                             .blur(radius: hidden ? 40 : 0).overlay { if hidden { Tone.bg.color.opacity(0.35) } }
                             .overlay(alignment: .bottom) { if let progress { ProgressLine(share: progress, height: 3) } }
                             .overlay(alignment: .topTrailing) { if seen { SeenMark() } }
@@ -136,7 +138,7 @@ struct RelatedCard: View {
             .drawn { _, focused in
                 VStack(alignment: .leading, spacing: 14.dp) {
                     CardFrame(focused: focused, grow: 1.06, from: .top) {
-                        Artwork(path: wide ? card.wide : card.poster, side: 500) {
+                        Artwork(path: wide ? card.wide : card.poster, side: 500, fallback: wide ? card.poster : card.wide) {
                             Tone.panel2.color.overlay(alignment: .bottomLeading) { Text(card.name).type(11, .bold).multilineTextAlignment(.leading).padding(8.dp) }
                         }.frame(width: Self.width(wide), height: Self.height(wide))
                     }

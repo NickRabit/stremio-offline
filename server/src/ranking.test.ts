@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { rankStreams, streamLanguages, streamSize, titleLanguage } from "./ranking.js";
+import { rankStreams, streamLanguages, streamSize, titleLanguage, withListedSound } from "./ranking.js";
 import type { StreamItem } from "./types.js";
 
 const stream = (parts: Partial<StreamItem>): StreamItem => ({ url: "https://a.test/x.mkv", ...parts });
@@ -60,4 +60,22 @@ test("the size Luna abbreviates is read, and the bitrate beside it is not", () =
   assert.equal(streamSize(stream({ title: "2 Mb/s" })), undefined);
   assert.equal(streamSize(stream({ title: "1500 kbps" })), undefined);
   assert.equal(streamSize(stream({ name: "4K", title: "HDR" })), undefined);
+});
+
+test("a file that does not name its sound takes the one language of its listing", () => {
+  const info = (...languages: Array<string | undefined>) => ({
+    container: "mp4", subtitleTracks: [],
+    audioTracks: languages.map((language, index) => ({ index, codec: "aac", ...(language ? { language } : {}) })),
+  });
+  const spoken = (title: string, ...languages: Array<string | undefined>) =>
+    withListedSound(info(...languages), { title }).audioTracks.map(({ language }) => language);
+  assert.deepEqual(spoken("🔊 CZ\n💬 Titulky slovenské", undefined, undefined), ["cs", undefined]);
+  assert.deepEqual(spoken("🔊 CZ", "en"), ["en"], "the file knows better");
+  assert.deepEqual(spoken("🔊 CZ", undefined, "en"), [undefined, "en"]);
+  assert.deepEqual(spoken("CZ, EN", undefined, undefined), [undefined, undefined], "which is which is not known");
+  assert.deepEqual(spoken("Film", undefined), [undefined]);
+  assert.equal(withListedSound(undefined, { title: "CZ" }), undefined);
+  const read = info(undefined);
+  withListedSound(read, { title: "CZ" });
+  assert.equal(read.audioTracks[0]!.language, undefined, "what was read stays as it was read");
 });

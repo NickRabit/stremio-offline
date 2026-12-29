@@ -60,9 +60,9 @@ final class PocketKeeperTests: XCTestCase {
     }
 
     private func keeper(_ store: PocketStore, _ server: FakeServer, _ carrier: Carrier,
-                        room: (() -> Int)? = nil,
+                        room: (() -> Int)? = nil, now: @escaping () -> Date = { Date() },
                         look: @escaping (URL) async -> PocketLook? = { _ in PocketLook(playable: true, duration: 100, texts: []) }) -> PocketKeeper {
-        PocketKeeper(makeClient(server), store, carrier: carrier, look: look, room: room ?? { PocketKeeper.spare + 10_000 })
+        PocketKeeper(makeClient(server), store, carrier: carrier, look: look, room: room ?? { PocketKeeper.spare + 10_000 }, now: now)
     }
 
     private func json(_ answer: PocketAnswer) -> JSON {
@@ -766,6 +766,38 @@ final class PocketKeeperTests: XCTestCase {
         XCTAssertEqual(keeper.titles.first?.size, 144)
     }
 
+    func testWhatCameOfAFilmThatGaveUpIsLetGo() async {
+        let server = FakeServer(), carrier = Carrier(), store = store()
+        libraryHandlers(server, rows: ["Film.mp4": libraryVideo("Film.mp4")])
+        server.on("POST /api/device-download", ["url": "/ticket", "filename": "film.mp4", "converted": true, "size": 700, "duration": 100, "texts": [], "playback": [:]], status: 201)
+        let keeper = keeper(store, server, carrier)
+        keeper.keep([["kind": "library", "path": "Film.mp4"]])
+        for step in 1...6 {
+            await until("transfer \(step)") { carrier.handed.count == step }
+            XCTAssertTrue(carrier.stopped.isEmpty)
+            carrier.told?(carrier.handed[0].id, .failed(offline: false, resuming: true))
+        }
+        await until("it gave up") { keeper.titles.first?.state == .failed }
+        XCTAssertEqual(carrier.stopped, [carrier.handed[0].id])
+    }
+
+    func testTheTransferCorrectsAGuessedSize() async {
+        let server = FakeServer(), carrier = Carrier(), store = store()
+        libraryHandlers(server, rows: ["Film.mp4": libraryVideo("Film.mp4")])
+        server.on("POST /api/device-download", ["url": "/ticket", "filename": "film.mp4", "converted": true, "size": 700, "duration": 100, "texts": [], "playback": [:]], status: 201)
+        let keeper = keeper(store, server, carrier)
+        keeper.keep([["kind": "library", "path": "Film.mp4"]])
+        await until("the transfer") { carrier.handed.count == 1 }
+        let id = carrier.handed[0].id
+        func told() -> [Double?] { keeper.listed.items.flatMap { [$0["received"].double, $0["size"].double] } }
+        carrier.told?(id, .received(500, of: nil))
+        XCTAssertEqual(told(), [500, 700])
+        carrier.told?(id, .received(800, of: nil))
+        XCTAssertEqual(told(), [800, nil], "more came than was promised")
+        carrier.told?(id, .received(900, of: 2_000))
+        XCTAssertEqual(told(), [900, 2_000])
+    }
+
     func testTheSystemHearsThatTheQueueIsAtWorkUntilEverythingIsHandedOver() async {
         let server = FakeServer(), carrier = Carrier(), store = store()
         libraryHandlers(server, rows: ["Film.mp4": libraryVideo("Film.mp4")])
@@ -977,6 +1009,27 @@ final class PocketKeeperTests: XCTestCase {
         XCTAssertEqual(Set(facts["episodeNumbers"].items.compactMap(\.int)), [1, 2])
         XCTAssertEqual(device.answer(PocketRequest("GET", URL(string: "http://x/api/meta/series/tt9/seasons/2/ratings")!)).status, 503)
         XCTAssertEqual(device.answer(PocketRequest("GET", URL(string: "http://x/api/meta/series/other")!)).status, 503)
+    }
+
+    func testTheDisplayStaysOnOnlyWhenAskedAndWhileSomethingComes() async {
+        let server = FakeServer(), carrier = Carrier(), store = store(), clock = Box(Date())
+        libraryHandlers(server, rows: ["Film.mp4": libraryVideo("Film.mp4")])
+        let keeper = keeper(store, server, carrier, now: { clock.value })
+        keeper.keep([["kind": "library", "path": "Film.mp4"]])
+        await until("the transfer") { carrier.handed.count == 1 }
+        XCTAssertEqual(keeper.network["staysLit"].bool, false)
+        XCTAssertFalse(keeper.lightsDisplay, "off until the person asks")
+        keeper.stayLit(true)
+        XCTAssertEqual(keeper.network["staysLit"].bool, true)
+        XCTAssertTrue(keeper.lightsDisplay)
+        clock.value += PocketKeeper.litFor + 1
+        XCTAssertFalse(keeper.lightsDisplay, "nothing comes")
+        let id = carrier.handed[0].id
+        carrier.told?(id, .received(10, of: nil))
+        XCTAssertTrue(keeper.lightsDisplay)
+        XCTAssertTrue(self.keeper(store, server, Carrier()).staysLit, "kept for the next start")
+        keeper.remove(id)
+        XCTAssertFalse(keeper.lightsDisplay)
     }
 
     func testFilmsWaitForWiFiUntilMobileDataAreAllowed() async {
@@ -1515,6 +1568,19 @@ final class PocketKeeperTests: XCTestCase {
         server.on("GET /api/progress/movie:tt1", .null)
         await keeper.refreshPlace("movie:tt1")
         XCTAssertTrue(place().isNull, "it was cleared elsewhere")
+    }
+
+    func testListedSaysWhatWasWatchedToItsEnd() {
+        let store = store()
+        for (name, state) in [("Seen", PocketTitle.State.ready), ("Half", .ready), ("Coming", .loading)] {
+            var title = PocketTitle(path: name + ".mp4", addedAt: "2026-01-01T00:00:00.000Z")
+            title["trail"] = [["kind": "file", "path": .string(title.path), "label": .string(name)]]
+            title.state = state
+            store.put(title)
+        }
+        store.write("progress", .object(Dictionary(uniqueKeysWithValues: store.titles.map { ($0.progressKey, ["finished": .bool($0.path != "Half.mp4")]) })))
+        let rows = keeper(store, FakeServer(), Carrier()).listed.items
+        XCTAssertEqual(rows.filter { $0["watched"].isTrue }.map { $0["path"] }, ["Seen.mp4"])
     }
 
     func testListedCarriesTheCatalogueAndEpisodeFieldsThePocketPageReads() {

@@ -21,6 +21,7 @@ public final class SystemEngine: Engine {
     private var seeks = 0
     private var speed = 1.0
     private var wanted = false
+    private var expectsPicture = false
     private var sounds: AVMediaSelectionGroup?
     /// The subtitles of a protected film, and what gets its licences.
     private var written: (group: AVMediaSelectionGroup, options: [AVMediaSelectionOption])?
@@ -28,6 +29,8 @@ public final class SystemEngine: Engine {
     /// The film lists its tracks to the app, because the server cannot.
     private var names = false
     private var opening: Task<Void, Never>?
+    private var pictureCheck: Task<Void, Never>?
+    private var checkedPicture = false
     private var watches: [NSKeyValueObservation] = []
     private var notes: [NSObjectProtocol] = []
     private var ticks: Any?
@@ -50,8 +53,8 @@ public final class SystemEngine: Engine {
                 "audioDecode": ["aac", "mp3", "ac3", "eac3", "flac"], "audioPassthrough": [], "subtitles": [], "deepColor": ["hevc"], "startsInside": true, "surroundAac": true]
     }
 
-    public func open(_ url: URL, cookies: [HTTPCookie], at: Double, sound: Int?, playing: Bool) { open(url, cookies, at, sound, playing, tries: 12) }
-    public func open(online url: URL, cookies: [HTTPCookie], _ licence: OnlineLicence, at: Double, playing: Bool) { open(url, cookies, at, nil, playing, tries: 0, licence) }
+    public func open(_ url: URL, cookies: [HTTPCookie], at: Double, sound: Int?, playing: Bool, picture: Bool) { open(url, cookies, at, sound, playing, picture, tries: 12) }
+    public func open(online url: URL, cookies: [HTTPCookie], _ licence: OnlineLicence, at: Double, playing: Bool) { open(url, cookies, at, nil, playing, false, tries: 0, licence) }
 
     /// Whether this device can show a film under Apple's protection. A simulator cannot; a test there says so itself and plays an open film in its place.
     public nonisolated static var playsProtected: Bool {
@@ -63,9 +66,9 @@ public final class SystemEngine: Engine {
     }
 
     /// The server announces a stream a moment before its list is written, so one that is not there yet is asked for again.
-    private func open(_ url: URL, _ cookies: [HTTPCookie], _ at: Double, _ sound: Int?, _ playing: Bool, tries: Int, _ licence: OnlineLicence? = nil) {
+    private func open(_ url: URL, _ cookies: [HTTPCookie], _ at: Double, _ sound: Int?, _ playing: Bool, _ picture: Bool, tries: Int, _ licence: OnlineLicence? = nil) {
         clear()
-        (wanted, ready) = (playing, false)
+        (wanted, ready, expectsPicture) = (playing, false, picture)
         let mine = turn
         // The master list says nothing about HDR, and Apple's player then refuses the film. The list behind it plays.
         let plain = url.lastPathComponent == "master.m3u8" ? url.deletingLastPathComponent().appending(path: "index-0.m3u8") : url
@@ -84,7 +87,7 @@ public final class SystemEngine: Engine {
                 if item.status == .failed {
                     if Self.code(item.error) == -12938, plain.pathExtension == "m3u8", tries > 0 {
                         try? await Task.sleep(for: .milliseconds(400))
-                        if mine == self.turn { self.open(url, cookies, at, sound, self.wanted, tries: tries - 1) }
+                        if mine == self.turn { self.open(url, cookies, at, sound, self.wanted, picture, tries: tries - 1) }
                     } else {
                         self.fail(item.error)
                     }
@@ -163,12 +166,50 @@ public final class SystemEngine: Engine {
         return CMFormatDescriptionGetMediaSubType(format) == 0x6865_7631
     }
 
-    private func ticked(_ seconds: Double) { if ready, seconds.isFinite, player.rate != 0 { happened(.time(seconds)) } }
+    private func ticked(_ seconds: Double) {
+        guard ready, seconds.isFinite, player.rate != 0 else { return }
+        happened(.time(seconds))
+        checkPictureSoon()
+    }
 
     private func turned() {
         guard ready else { return }
-        happened(.playing(player.timeControlStatus != .paused))
-        happened(.waiting(player.timeControlStatus == .waitingToPlayAtSpecifiedRate))
+        let status = player.timeControlStatus
+        happened(.waiting(status == .waitingToPlayAtSpecifiedRate))
+        happened(.playing(status == .playing))
+        if status == .playing { checkPictureSoon() }
+    }
+
+    /// Sound can run for a converted stream whose picture never arrives, with no error at all.
+    private func checkPictureSoon() {
+        guard ready, expectsPicture, !checkedPicture, player.timeControlStatus == .playing, let item = player.currentItem,
+              let asset = item.asset as? AVURLAsset, asset.url.pathExtension == "m3u8" else { return }
+        checkedPicture = true
+        let mine = turn
+        pictureCheck?.cancel()
+        pictureCheck = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard let self, !Task.isCancelled, mine == self.turn, self.ready else { return }
+            // Another screen draws it, and says nothing about the picture here.
+            guard self.player.timeControlStatus == .playing, !self.player.isExternalPlaybackActive else {
+                self.checkedPicture = false
+                return
+            }
+            let seen = await Self.hasPicture(item)
+            if !seen, !Task.isCancelled, mine == self.turn, self.player.currentItem === item { self.happened(.unreadable) }
+        }
+    }
+
+    private static func hasPicture(_ item: AVPlayerItem) async -> Bool {
+        let size = item.presentationSize
+        if size.width > 0, size.height > 0 { return true }
+        for track in item.tracks {
+            guard let film = track.assetTrack, film.mediaType == .video,
+                  let format = try? await film.load(.formatDescriptions).first else { continue }
+            let size = CMVideoFormatDescriptionGetDimensions(format)
+            if size.width > 0, size.height > 0 { return true }
+        }
+        return false
     }
 
     private func fail(_ error: Error?) {
@@ -207,6 +248,10 @@ public final class SystemEngine: Engine {
     private func clear() {
         turn += 1
         opening?.cancel()
+        pictureCheck?.cancel()
+        pictureCheck = nil
+        checkedPicture = false
+        expectsPicture = false
         keys?.close()
         (opening, sounds, written, keys, ready, opened, aim) = (nil, nil, nil, nil, false, false, nil)
         watches.removeLast(watches.count - 1)

@@ -66,7 +66,7 @@ class CatalogViewModel(private val api: CatalogApi) : ViewModel() {
       } catch (error: ApiError) {
         state = state.copy(loading = false, error = true, away = error.serverAway)
         return@launch
-      }
+      }.filter { it.isBrowsable }
       val requested = pendingOpen
       pendingOpen = null
       val index = requested?.let(catalogs::placeOf) ?: 0
@@ -74,7 +74,7 @@ class CatalogViewModel(private val api: CatalogApi) : ViewModel() {
         state = state.copy(catalogs = catalogs, catalogIndex = index, items = emptyList(), loading = false, hasMore = false, error = true, away = false)
         return@launch
       }
-      state = state.copy(catalogs = catalogs, catalogIndex = index, genre = if (requested == null) "" else catalogs[index].homeGenre)
+      state = state.copy(catalogs = catalogs, catalogIndex = index, genre = if (catalogs.isEmpty()) "" else catalogs[index].homeGenre)
       if (catalogs.isNotEmpty()) load(reset = true) else state = state.copy(loading = false, hasMore = false)
     }
   }
@@ -83,7 +83,7 @@ class CatalogViewModel(private val api: CatalogApi) : ViewModel() {
    *  that does not know the catalogue is read again. */
   fun open(ref: CatalogRef) {
     val index = state.catalogs.placeOf(ref)
-    if (index >= 0) return select(index, reset = true, genre = state.catalogs[index].homeGenre)
+    if (index >= 0) return select(index, reset = true)
     pendingOpen = ref
     if (state.catalogs.isEmpty() && state.loading) return
     job?.cancel()
@@ -96,13 +96,12 @@ class CatalogViewModel(private val api: CatalogApi) : ViewModel() {
     select(index, reset = false)
   }
 
-  private fun select(index: Int, reset: Boolean, genre: String = "") {
+  private fun select(index: Int, reset: Boolean, genre: String? = null) {
     if (index !in state.catalogs.indices || (!reset && index == state.catalogIndex)) return
     job?.cancel()
-    // A genre belongs to one catalogue; a different one starts on the web's "All".
     state = state.copy(
       catalogIndex = index,
-      genre = genre,
+      genre = genre ?: state.catalogs[index].homeGenre,
       items = emptyList(),
       skip = 0,
       hasMore = true,
@@ -115,6 +114,7 @@ class CatalogViewModel(private val api: CatalogApi) : ViewModel() {
   }
 
   fun setGenre(genre: String) {
+    if (state.current?.needsGenre == true && genre.isEmpty()) return
     if (genre == state.genre) return
     job?.cancel()
     state = state.copy(genre = genre, items = emptyList(), skip = 0, hasMore = true, loading = true, loadingMore = false, error = false, appendFailed = false)

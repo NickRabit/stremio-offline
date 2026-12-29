@@ -8,9 +8,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import express from "express";
+import { saveDeviceTickets, takeDeviceTickets } from "../device-tickets.js";
 import { DeviceTransfers } from "../device-transfers.js";
 import { HLS_STALL_MS } from "../downloads.js";
 import { messageKeyOf } from "../errors.js";
+import { remoteDownloadKey } from "../media-server-download.js";
 import { remoteSecretStamp, sealRemoteContent } from "../media-server-reference.js";
 import { MediaServerError } from "../media-server-types.js";
 import { mediaResources, ResourceError, type ResourceOwner } from "../media-resources.js";
@@ -63,13 +65,16 @@ const mount = async (options: {
   }) => Promise<RulesProfileResolution>;
   sourceDeadlineMs?: number;
   deviceInput?: (stream: StreamItem) => string;
+  understood?: (userId: string) => Set<number>;
   remoteLibraries?: Array<{ id: string; remoteUuid?: string }>;
+  /** The links a server that ended left behind. */
+  tickets?: DeviceDeps["deviceDownloadTickets"];
 } = {}): Promise<Harness> => {
   const dir = await mkdtemp(path.join(tmpdir(), "routes-device-"));
   const file = path.join(dir, "Some Movie.mkv");
   await writeFile(file, "movie bytes");
   const activities: Array<Record<string, unknown>> = [];
-  const tickets: DeviceDeps["deviceDownloadTickets"] = new Map();
+  const tickets: DeviceDeps["deviceDownloadTickets"] = options.tickets ?? new Map();
   const transfers = new DeviceTransfers();
   const resolverCalls: Array<{ tried: string[]; cursor?: unknown }> = [];
   let libraryCalls = 0;
@@ -104,6 +109,7 @@ const mount = async (options: {
     stats: { activity: { record: (entry: Record<string, unknown>) => activities.push(entry) } } as unknown as DeviceDeps["stats"],
     deviceDownloadTickets: tickets,
     deviceTransfers: transfers,
+    understoodSounds: { of: async (userId: string) => options.understood?.(userId) ?? new Set() } as unknown as DeviceDeps["understoodSounds"],
     DEVICE_TICKET_TTL: TTL,
     httpSourceOf: async () => options.source ?? ({ url: `file://${SOURCE}` } as StreamItem),
     libraryTarget: async (value: string) => {
@@ -212,7 +218,7 @@ const rulesSnapshot = (): SourceAdmissionSnapshotV1 => ({
   profile: { id: "balanced", revision: 1, template: "rules" },
   operation: "downloadToDevice",
   providerKeys: ["addon:one"],
-  policy: {} as SourceAdmissionSnapshotV1["policy"],
+  policy: { constraints: {} } as SourceAdmissionSnapshotV1["policy"],
 });
 
 const selected = (
@@ -528,6 +534,47 @@ test("fit apple describes an unchanged phone-compatible file and keeps its plan 
   const ticket = harness.tickets.get(String(body.url).replace("/api/device-download/", ""));
   assert.deepEqual(ticket?.copyPlan, { fit: "original" });
 });
+
+const sealed = () => sealRemoteContent({
+  provider: "jellyfin", serverId: "server-1", accountId: "account-1", itemId: "item-1",
+  connectionId: "mconn_00000000000000000000000000000000", libraryId: "rlib_00000000000000000000000000000000",
+  generation: 1, mediaSourceId: "v1",
+  owner: { userId: ADA_ID, sid: "sid-ada", expiresAt: Date.now() + 60_000, secretStamp: remoteSecretStamp("secret") },
+});
+
+for (const away of [false, true]) {
+  test(`the phone learns what ${away ? "a remote" : "a library"} film speaks when only its listing says so`, async (t) => {
+    const media = phoneMedia({ audioTracks: [{ index: 0, codec: "aac", channels: 2 }] });
+    const harness = await mount({
+      media,
+      inspect: async () => media,
+      source: { url: away ? sealed() : `file://${SOURCE}`, addonKey: "addon", title: "🔊 CZ", behaviorHints: { videoSize: 11 } },
+    });
+    t.after(harness.close);
+    const response = await api(harness.base, "/api/device-download", { method: "POST", user: "ada", body: { title: "Film", fit: "apple" } });
+    assert.equal(response.status, 201, await response.clone().text());
+    const body = await response.json() as { converted: boolean; playback: { audioTracks: unknown[] } };
+    assert.equal(body.converted, false);
+    assert.deepEqual(body.playback.audioTracks, [{ index: 0, codec: "aac", channels: 2, language: "cs" }]);
+  });
+}
+
+for (const away of [false, true]) {
+  test(`the phone learns that its viewer understands ${away ? "a remote" : "a library"} film nothing else names`, async (t) => {
+    const media = phoneMedia({ audioTracks: [{ index: 0, codec: "aac", channels: 2 }] });
+    const harness = await mount({
+      media,
+      inspect: async () => media,
+      source: { url: away ? sealed() : `file://${SOURCE}`, addonKey: "addon", title: "Film", behaviorHints: { videoSize: 11 } },
+      understood: (userId) => new Set(userId === ADA_ID ? [0] : []),
+    });
+    t.after(harness.close);
+    const response = await api(harness.base, "/api/device-download", { method: "POST", user: "ada", body: { title: "Film", fit: "apple" } });
+    assert.equal(response.status, 201, await response.clone().text());
+    const body = await response.json() as { playback: { audioTracks: unknown[] } };
+    assert.deepEqual(body.playback.audioTracks, [{ index: 0, codec: "aac", channels: 2, said: true }]);
+  });
+}
 
 test("fit apple refuses a source that an iPhone cannot play", async (t) => {
   const harness = await mount({
@@ -1188,6 +1235,51 @@ test("POST /api/device-source skips a source that will not fit and publishes the
   assert.equal(mediaResources.get(body.subtitles[0]!.subtitleId, ADA.sid, "subtitle").stream.url, subtitle.url);
 });
 
+test("POST /api/device-source passes over a source whose real size breaks the rule", async (t) => {
+  const GB = 1_000_000_000;
+  const ask = async (bytes: { min?: number; max?: number }, found: MediaInfo[], address = (index: number) => `https://media.example/${index}.mp4`) => {
+    let calls = 0;
+    const looked: string[] = [];
+    const harness = await mount({
+      admission: () => ({ ...rulesSnapshot(), policy: { constraints: { bytes } } as SourceAdmissionSnapshotV1["policy"] }),
+      resolveSource: async () => calls < found.length
+        ? selected({ addonKey: "one", url: address(++calls) })
+        : { status: "noMatch" } as unknown as RulesProfileResolution,
+      inspect: async (stream) => { looked.push(stream.url!); return found[calls - 1]!; },
+    });
+    t.after(harness.close);
+    const response = await api(harness.base, "/api/device-source", {
+      method: "POST",
+      user: "ada",
+      body: { type: "series", videoId: "tt0903747:1:1", profile: { profileId: "balanced", revision: 1 } },
+    });
+    const body = await response.json() as { stream?: { sourceId: string }; messageKey?: string };
+    const chosen = body.stream && mediaResources.get(body.stream.sourceId, ADA.sid, "source").stream.url;
+    return { status: response.status, chosen, messageKey: body.messageKey, looked, tried: harness.resolverCalls.at(-1)?.tried };
+  };
+
+  const large = await ask({ max: 4 * GB }, [phoneMedia({ size: 4.4 * GB }), phoneMedia({ size: 3 * GB })]);
+  assert.equal(large.chosen, "https://media.example/2.mp4");
+  assert.deepEqual(large.tried, ["https://media.example/1.mp4"]);
+
+  const small = await ask({ min: 2 * GB }, [phoneMedia({ size: 1 * GB }), phoneMedia({ size: 3 * GB })]);
+  assert.equal(small.chosen, "https://media.example/2.mp4");
+
+  const none = await ask({ max: 4 * GB }, [phoneMedia({ size: 5 * GB })]);
+  assert.equal(none.status, 404);
+  assert.equal(none.messageKey, "err.noMatchingSource");
+
+  for (const size of [4 * GB, undefined]) {
+    const fits = await ask({ max: 4 * GB }, [phoneMedia(size === undefined ? {} : { size })]);
+    assert.equal(fits.chosen, "https://media.example/1.mp4");
+    assert.equal(fits.looked.length, 1, "a source that fits is looked at once and no other is asked");
+  }
+
+  // The size of a playlist is the length of a text, not of the film.
+  const playlist = await ask({ min: 2 * GB }, [phoneMedia({ container: "hls", size: 1_200 })], () => "https://media.example/film.m3u8");
+  assert.equal(playlist.chosen, "https://media.example/film.m3u8");
+});
+
 test("POST /api/device-source can publish a media-server copy selected by the rules", async (t) => {
   const remoteDownload = {
     schemaVersion: 1 as const,
@@ -1201,13 +1293,14 @@ test("POST /api/device-source can publish a media-server copy selected by the ru
     itemId: "item-1",
     mediaSourceId: "v1",
   };
+  const large = { ...remoteDownload, itemId: "item-0" };
   let inspected: StreamItem | undefined;
   const harness = await mount({
-    admission: rulesSnapshot,
+    admission: () => ({ ...rulesSnapshot(), policy: { constraints: { bytes: { max: 4_000_000_000 } } } as SourceAdmissionSnapshotV1["policy"] }),
     remoteLibraries: [{ id: remoteDownload.libraryId, remoteUuid: "remote-uuid" }],
-    resolveSource: async () => ({
+    resolveSource: async ({ tried }) => ({
       status: "selected",
-      remoteDownload,
+      remoteDownload: tried.length ? remoteDownload : large,
       stream: { name: "Remote copy", behaviorHints: { filename: "Remote.copy.mkv" } },
       resolution: { checkedCandidates: 1 },
       observations: {},
@@ -1215,8 +1308,9 @@ test("POST /api/device-source can publish a media-server copy selected by the ru
       retryable: false,
     } as unknown as RulesProfileResolution),
     inspect: async (stream) => {
+      const first = inspected === undefined;
       inspected = stream;
-      return phoneMedia();
+      return phoneMedia({ size: first ? 5_000_000_000 : 3_000_000_000 });
     },
   });
   t.after(harness.close);
@@ -1235,7 +1329,8 @@ test("POST /api/device-source can publish a media-server copy selected by the ru
   };
   assert.equal(body.kind, "stream");
   assert.equal(body.stream.provider, "jellyfin");
-  assert.equal(body.stream.remoteItem?.itemId, "item-1");
+  assert.equal(body.stream.remoteItem?.itemId, "item-1", "the copy that is too large is passed over");
+  assert.deepEqual(harness.resolverCalls.map((call) => call.tried), [[], [`remote:${remoteDownloadKey(large)}`]]);
   assert.deepEqual(body.subtitles, []);
   assert.match(inspected?.url ?? "", /^media-server:/);
   const stored = mediaResources.get(body.stream.sourceId, ADA.sid, "source").stream;
@@ -1303,4 +1398,27 @@ test("POST /api/device-source stops probing after its deadline", async (t) => {
   });
   assert.equal(response.status, 404);
   assert.equal(stopped, true);
+});
+
+test("a phone goes on with a film where it stopped after the server was started again", async (t) => {
+  const { at, url: source } = await sourceServer(t);
+  at.film = Buffer.from("0123456789".repeat(100));
+  at.headers = { etag: '"one"' };
+  const dataDir = await mkdtemp(path.join(tmpdir(), "device-restart-"));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  const before = await mount({ source: { url: source, addonKey: "addon" } });
+  const { url } = await (await api(before.base, "/api/device-download", { method: "POST", user: "ada", body: { title: "Film" } })).json() as { url: string };
+  const first = await fetch(`${before.base}${url}`, { headers: { "x-user": "ada" } });
+  await first.text();
+  await saveDeviceTickets(dataDir, before.tickets, Date.now());
+  await before.close();
+
+  const tickets: Harness["tickets"] = new Map();
+  await takeDeviceTickets(dataDir, tickets, Date.now(), () => true);
+  const after = await mount({ source: { url: source, addonKey: "addon" }, tickets });
+  t.after(after.close);
+  const rest = await fetch(`${after.base}${url}`, { headers: { "x-user": "ada", range: "bytes=400-", "if-range": first.headers.get("etag")! } });
+  assert.equal(rest.status, 206);
+  assert.equal(await rest.text(), "0123456789".repeat(60));
+  assert.equal((await api(after.base, url, { user: "bob" })).status, 404, "the link still belongs to one sign-in");
 });

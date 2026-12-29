@@ -12,13 +12,13 @@ let root: Root;
 let host: HTMLDivElement;
 let latest: LibraryBrowse;
 
-interface HarnessProps { groupSeries?: boolean; series?: number; status?: "dropped"; query?: string }
-function Harness({ groupSeries = false, series, status, query = "heat" }: HarnessProps) {
+interface HarnessProps { ready?: boolean; active?: boolean; path?: string; groupSeries?: boolean; series?: number; status?: "dropped"; query?: string }
+function Harness({ ready = true, active = true, path = "Films", groupSeries = false, series, status, query = "heat" }: HarnessProps) {
   latest = useLibraryBrowse({
-    ready: true,
-    active: true,
+    ready,
+    active,
     applied: true,
-    path: "Films",
+    path,
     query,
     sort: "size",
     desc: true,
@@ -55,6 +55,50 @@ afterEach(async () => {
   await act(async () => { root.unmount(); });
   host.remove();
   vi.restoreAllMocks();
+});
+
+describe("libraries read ahead", () => {
+  const library = (name: string) => ({ kind: "library", path: name, name }) as unknown as BrowseResult["items"][number];
+  const page = (...items: BrowseResult["items"]): BrowseResult => ({ path: "", items, total: items.length, pending: false });
+  const shown = () => latest.browse?.items.map((item) => item.path);
+  const away = { active: false, path: "", query: "" }, there = { path: "", query: "" };
+
+  it("stand in until the first listing answers", async () => {
+    let answer!: (page: BrowseResult) => void;
+    vi.mocked(api.browse).mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    await render(away);
+    await act(async () => { latest.prime(page(library("Old"))); });
+    await render(there);
+    expect(shown()).toEqual(["Old"]);
+    await act(async () => { answer(page(library("New"))); });
+    expect(shown()).toEqual(["New"]);
+  });
+
+  it("are not drawn for another place, a filter, another account or after a failure", async () => {
+    vi.mocked(api.browse).mockReturnValue(new Promise(() => undefined));
+    await render(away);
+    await act(async () => { latest.prime(page(library("Films"))); });
+    await render({ path: "Films", query: "" });
+    expect(shown()).toBeUndefined();
+    await render({ path: "", query: "heat" });
+    expect(shown()).toBeUndefined();
+    vi.mocked(api.browse).mockRejectedValue(new Error("away"));
+    await render(there);
+    expect(latest.failed).toBe(true);
+    expect(shown()).toBeUndefined();
+    vi.mocked(api.browse).mockReturnValue(new Promise(() => undefined));
+    await render({ ...there, ready: false });
+    await render(there);
+    expect(shown()).toBeUndefined();
+  });
+
+  it("are left out when the listing could come in another order or length", async () => {
+    await render(away);
+    await act(async () => { latest.prime(page({ ...library("A"), kind: "folder" } as BrowseResult["items"][number])); });
+    expect(shown()).toBeUndefined();
+    await act(async () => { latest.prime({ ...page(library("A")), total: 30 }); });
+    expect(shown()).toBeUndefined();
+  });
 });
 
 describe("useLibraryBrowse grouping", () => {

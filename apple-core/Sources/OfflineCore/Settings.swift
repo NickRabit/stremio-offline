@@ -354,7 +354,7 @@ public final class SettingsModel {
         guard journalSays != texts("common_loading") else { return }
         journalSays = texts("common_loading")
         Task {
-            do { journalSays = texts("tv_diagnostics_sent", try await client.sendJournal(app: about.version, device: about.device)) } catch { journalSays = texts.failed(error) }
+            do { journalSays = texts("tv_diagnostics_sent", try await client.sendJournal(app: about.version, device: about.device)) } catch { journalSays = texts.failed(error, said: true) }
         }
     }
 }

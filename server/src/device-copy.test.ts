@@ -45,6 +45,10 @@ test("an ordinary MP4 with its wanted sound first is handed over unchanged", () 
   assert.deepEqual(plan, { fit: "original" });
 });
 
+test("the opening of a film is never taken for the whole", () => {
+  assert.equal(deviceCopyPlan(info({ excerpt: true })).fit, "no");
+});
+
 test("an H.264 source must be an eight-bit 4:2:0 picture in a supported profile", () => {
   for (const profile of ["Baseline", "Constrained Baseline", "Main", "High"]) {
     assert.equal(deviceCopyPlan(info({ video: { ...info().video!, profile } }), {}).fit, "original", profile);
@@ -246,6 +250,8 @@ test("a conversion takes today's filename with an MP4 extension", () => {
 test("size is exact for an original and an estimate for a conversion", () => {
   const conversion = convert(deviceCopyPlan(info({ container: "matroska,webm" }), {}));
   assert.equal(deviceCopySize(info({ container: "matroska,webm" }), { fit: "original" }, 123), 123);
+  assert.equal(deviceCopySize(info({ size: 456 }), { fit: "original" }, 123), 456);
+  assert.equal(deviceCopySize(info({ container: "hls", size: 456 }), { fit: "original" }, 123), 123);
   assert.equal(deviceCopySize(info({ container: "matroska,webm" }), conversion, 123), 123);
   assert.equal(deviceCopySize(info({ container: "matroska,webm" }), conversion), 7_200_000_000);
   assert.equal(deviceCopySize(info({ duration: undefined, bitrate: undefined }), conversion), undefined);
