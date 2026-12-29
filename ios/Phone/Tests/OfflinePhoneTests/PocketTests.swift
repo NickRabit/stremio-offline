@@ -319,7 +319,9 @@ final class PocketTests: XCTestCase {
         XCTAssertTrue(home("tonight").isEmpty)
         try film("D/D.mp4")
         XCTAssertEqual(home("tonight").count, 4)
-        XCTAssertEqual(home("recent").map { $0["label"] }, ["D", "C", "B", "A"])
+        try film("E/E.mp4", id: "tt5")
+        XCTAssertEqual(home("tonight").compactMap { $0["title"]["id"].text }, ["tt5"])
+        XCTAssertEqual(home("recent").map { $0["label"] }, ["E", "D", "C", "B", "A"])
     }
 
     func testWhatOnlyTheServerCanDoIsRefusedAndNoPathLeadsOut() throws {

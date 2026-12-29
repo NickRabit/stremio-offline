@@ -4257,28 +4257,20 @@ export function App() {
       return;
     }
     // A catalogue card opens the shared detail: the same body the libraries use, over this page.
-    if (card.kind === "resume-file" && card.identity) {
-      openCatalogueDetail({ type: card.identity.type, id: card.identity.id, name: card.title,
-        ...(card.poster ? { poster: card.poster } : {}),
-        ...(card.season != null && card.episode != null ? { season: card.season, episode: card.episode } : {}) });
-      return;
-    }
-    if (card.kind === "favorite") {
-      if (!card.title) return;
-      openCatalogueDetail({ type: card.title.type, id: card.title.id, name: card.label, ...(card.poster ? { poster: card.poster } : {}) });
-      return;
-    }
-    if (card.kind === "tonight") {
-      if (!card.title) return;
-      openCatalogueDetail({ type: card.title.type, id: card.title.id, name: card.label, ...(card.poster ? { poster: card.poster } : {}) });
-      return;
+    // Without a catalogue, as in a child's account or the phone without its server, the file opens in its library.
+    if (card.kind === "resume-file" && card.identity && openCatalogueDetail({ type: card.identity.type, id: card.identity.id, name: card.title,
+      ...(card.poster ? { poster: card.poster } : {}),
+      ...(card.season != null && card.episode != null ? { season: card.season, episode: card.episode } : {}) })) return;
+    if (card.kind === "favorite" || card.kind === "tonight") {
+      if (!card.title || openCatalogueDetail({ type: card.title.type, id: card.title.id, name: card.label, ...(card.poster ? { poster: card.poster } : {}) })) return;
+      if (card.itemKind === "folder") { revealInLibrary(card.path); return; }
     }
     if (card.kind === "episode") { openCatalogueDetail({ type: card.type, id: card.metaId, name: card.name, ...(card.poster ? { poster: card.poster } : {}), season: card.season, episode: card.episode }); return; }
     if (card.kind === "discovery") { openCatalogueDetail({ type: card.type, id: card.id, name: card.name, ...(card.poster ? { poster: card.poster } : {}), ...(card.wide ? { background: card.wide } : {}) }); return; }
     if (card.kind === "confirm") { setSuggestionsOpen(true); return; }
     if (card.kind === "favorite-catalogue") { openCatalogueDetail({ type: card.type, id: card.id, name: card.name, ...(card.poster ? { poster: card.poster } : {}) }); return; }
-    if (card.kind === "completed" || card.kind === "recent" || card.kind === "resume-file") {
-      const slash = card.path.lastIndexOf("/");
+    if (card.kind === "completed" || card.kind === "recent" || card.kind === "resume-file" || card.kind === "favorite" || card.kind === "tonight") {
+      const numbers = card.kind === "favorite" || card.kind === "tonight" ? undefined : card;
       navigated.current = true;
       setMenuFor(null);
       setFromFavorites(false);
@@ -4288,9 +4280,9 @@ export function App() {
       openLocalDetail({
         kind: "file",
         path: card.path,
-        label: card.kind === "recent" ? card.label : card.title,
-        season: card.season ?? null,
-        episode: card.episode ?? null,
+        label: "label" in card ? card.label : card.title,
+        season: numbers?.season ?? null,
+        episode: numbers?.episode ?? null,
         size: 0,
         modified: "",
         ...(card.poster ? { poster: card.poster } : {}),

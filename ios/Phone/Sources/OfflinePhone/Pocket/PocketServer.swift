@@ -578,8 +578,10 @@ public final class PocketServer: @unchecked Sendable {
         let fresh = ready.filter { $0.episode == nil && positions[$0.progressKey].isNull }
         // With a film or two the row would only repeat the one above it.
         guard fresh.count > 3 else { return [] }
-        return fresh.sorted { PocketStore.name(shuffle + $0.id) < PocketStore.name(shuffle + $1.id) }.map {
-            card($0, "tonight").with("label", .string(label($0.item))).with("itemKind", "file").with("libraryId", $0["libraryId"]).with("year", $0.item["year"])
+        return fresh.sorted { PocketStore.name(shuffle + $0.id) < PocketStore.name(shuffle + $1.id) }.map { title -> JSON in
+            let card = card(title, "tonight")
+            // Named as on the server, the card opens the film instead of playing it.
+            return card.with("title", card["identity"]).with("label", .string(label(title.item))).with("itemKind", "file").with("libraryId", title["libraryId"]).with("year", title.item["year"])
         }
     }
 }

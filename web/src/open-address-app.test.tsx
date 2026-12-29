@@ -18,11 +18,17 @@ const state = vi.hoisted(() => ({
 
 vi.mock("./diagnostics", () => ({ report: state.report }));
 
+const homeCards = vi.hoisted(() => ["resume-file", "tonight", "favorite"].map((kind) => ({
+  kind, key: "films/Heat/Heat.mkv", path: "films/Heat/Heat.mkv", itemKind: "file", title: kind === "resume-file" ? "Heat" : { type: "movie", id: "tt1" }, label: "Heat",
+  identity: { type: "movie", id: "tt1" },
+})));
+
 vi.mock("./Home", () => ({
-  Home: ({ onPlay }: { onPlay: (card: unknown) => void }) => <div data-testid="home">
+  Home: ({ onPlay, onOpenCatalogue }: { onPlay: (card: unknown) => void; onOpenCatalogue: (card: unknown) => void }) => <div data-testid="home">
     <button onClick={() => onPlay({
       kind: "completed", key: "played", title: "Played", path: "/media/played.mkv", completedAt: "",
     })}>Play</button>
+    {homeCards.map((card) => <button key={card.kind} data-testid={card.kind} onClick={() => onOpenCatalogue(card)}/>)}
   </div>,
 }));
 
@@ -608,6 +614,16 @@ describe("opening web addresses", () => {
     expect(host.querySelector("[data-testid=title]")).toBeNull();
     expect(host.querySelector("[data-testid=settings]")).toBeNull();
     expect(location.search).toBe("");
+  });
+
+  it.each(homeCards.map((card) => card.kind))("opens the file of a card without a catalogue: %s", async (kind) => {
+    state.account = { ...state.account!, username: "kid", role: "user", child: true, catalogue: false };
+    await render("/");
+    await until(() => host.querySelector("[data-testid=home]") !== null, "home view");
+    await act(async () => { host.querySelector<HTMLElement>(`[data-testid=${kind}]`)!.click(); });
+    await until(() => host.querySelector("[data-testid=local-detail]") !== null, "the film in its library");
+    expect(host.querySelector("[data-testid=local-detail]")?.getAttribute("data-path")).toBe("films/Heat/Heat.mkv");
+    expect(host.querySelector("[data-testid=title]")).toBeNull();
   });
 
   it("opens the ordinary start page for an unknown address", async () => {
