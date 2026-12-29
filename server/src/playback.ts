@@ -138,6 +138,8 @@ export interface PlaybackOptions {
   audioLanguage?: string;
   secondAudioLanguage?: string;
   subtitleLanguage?: string;
+  /** The request names the language itself. A native client does so only for subtitles its viewer was reading. */
+  subtitleAsked?: boolean;
   secondSubtitleLanguage?: string;
   addonSubtitleLanguages?: string[];
   understoodSounds?: UnderstoodSounds;
@@ -1033,7 +1035,7 @@ export class PlaybackManager {
         second: options.secondSubtitleLanguage,
         spoken: audioTracks[audioTrack]?.language,
         understood: options.audioLanguage,
-        said: audioTracks[audioTrack]?.said,
+        said: audioTracks[audioTrack]?.said && !(options.subtitleAsked && native(capabilities)),
         addonLanguages: options.addonSubtitleLanguages,
       });
 

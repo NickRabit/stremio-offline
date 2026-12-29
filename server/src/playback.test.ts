@@ -2120,6 +2120,11 @@ test("a film whose sound the viewer said they understand starts without subtitle
   for (const audioLanguage of ["en", undefined]) {
     assert.equal((await start([0], { audioLanguage })).subtitleTrack, null, `understood with the audio language ${audioLanguage}`);
   }
+  assert.equal((await start([0], { subtitleAsked: true })).subtitleTrack, 0, "a television brings back what its viewer was reading");
+  const browser = await manager.start({ url: "https://cdn.example/movie.mkv" }, { h264: true }, {
+    audioLanguage: "cs", subtitleLanguage: "cs", subtitleAsked: true, understoodSounds: new Set([0]),
+  });
+  assert.equal(browser.subtitleTrack, null, "a browser names its language every time");
 });
 
 test("saying one sound is understood does not take the place of the dub in the viewer's language", async () => {

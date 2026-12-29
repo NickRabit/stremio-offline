@@ -558,6 +558,15 @@ private actor Waits {
         XCTAssertEqual(off.subtitle, .off)
         let said = await player(Self.direct.with("audioTracks", [["index": 0, "codec": "aac", "said": true]]), preferences: ["audioLanguage": "sk", "subtitleLanguage": "de"], subtitles: german)
         XCTAssertEqual(said.subtitle, .off, "the viewer said they understand it")
+        func moved(_ carried: [String: JSON]) async -> PlayerModel {
+            let player = PlayerModel(client(server), engine, said.order.with(start: 0, tracks: carried), preferences: Preferences(["audioLanguage": "sk", "subtitleLanguage": "de"]), english, capabilities: [:])
+            await player.start()
+            return player
+        }
+        let quiet = await moved(["audioLanguage": "cs"])
+        XCTAssertEqual(quiet.subtitle, .off, "sent from the web without subtitles")
+        let read = await moved(["audioLanguage": "cs", "subtitleLanguage": "de"])
+        XCTAssertEqual(read.subtitle, .addon("a1"), "the ones the viewer was reading stay")
     }
 
     func testSubtitlesOfAddonsJoinAFileOfOursLater() async {

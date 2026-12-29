@@ -343,9 +343,8 @@ public final class PlayerModel {
     }
     /// The film is in the language of the account, or the viewer said they understand it, so nothing is written on the screen by itself.
     private var understood: Bool {
-        guard carried.isEmpty else { return false }
-        if descriptor["audioTracks"].items.dropFirst(sound).first?["said"].isTrue == true { return true }
-        guard let known = Words.code(preferences.raw["audioLanguage"].text) else { return false }
+        if carried["subtitleLanguage"]?.text == nil, descriptor["audioTracks"].items.dropFirst(sound).first?["said"].isTrue == true { return true }
+        guard carried.isEmpty, let known = Words.code(preferences.raw["audioLanguage"].text) else { return false }
         return Words.code(heard) == known
     }
 

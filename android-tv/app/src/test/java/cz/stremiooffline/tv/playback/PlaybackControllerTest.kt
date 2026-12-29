@@ -2207,8 +2207,9 @@ class PlaybackControllerTest {
         audioTrack = 0,
       )
       val czech = AddonSubtitleDto(subtitleId = "cs", lang = "cs", addonName = "OpenSubtitles")
-      val expected = if (said) SubtitleChoice.Off else SubtitleChoice.Addon("cs")
-      for (late in listOf(false, true)) {
+      val choices = listOf(null, TrackPreferences("en", null, subtitleOff = false), TrackPreferences("en", "cs", subtitleOff = false))
+      for ((late, choice) in listOf(false, true).flatMap { late -> choices.map { late to it } }) {
+        val expected = if (said && choice?.subtitle == null) SubtitleChoice.Off else SubtitleChoice.Addon("cs")
         val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
         controller.start(
           "src",
@@ -2219,11 +2220,12 @@ class PlaybackControllerTest {
           subtitles = if (late) emptyList() else listOf(czech),
           audioPreference = "cs",
           subtitlePreference = "cs",
+          trackChoice = choice,
         )
         runCurrent()
         if (late) controller.offerSubtitles("file:a", listOf(czech))
         runCurrent()
-        assertEquals("said $said, late $late", expected, controller.state.value.subtitle)
+        assertEquals("said $said, late $late, carried $choice", expected, controller.state.value.subtitle)
       }
     }
   }

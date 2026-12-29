@@ -519,7 +519,7 @@ class PlaybackController(
     }
     val heard = audioTracks.getOrNull(snapshot.audioTrackIndex)
     val canUpgrade = autoSubtitle &&
-      heard?.said != true &&
+      !(heard?.said == true && current.trackChoice?.subtitle == null) &&
       current.trackChoice?.subtitleOff != true &&
       !(subtitle == SubtitleChoice.Off && snapshot.sidecarUrl != null)
     val upgrade = if (canUpgrade) {
@@ -1850,7 +1850,7 @@ class PlaybackController(
    *  one and by the account's language otherwise, the way the web does. */
   private fun defaultAddon(plan: StartPlan, descriptor: PlaybackDescriptorDto, addons: List<AddonSubtitleDto>): AddonSubtitleDto? {
     val heard = audioTracks.getOrNull(descriptor.audioTrack.coerceIn(0, maxOf(0, audioTracks.size - 1)))
-    if (heard?.said == true && plan.trackChoice == null) return null
+    if (heard?.said == true && plan.trackChoice?.subtitle == null) return null
     return addonFor(plan, heard?.language, addons)
   }
 

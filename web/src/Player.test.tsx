@@ -570,6 +570,22 @@ describe("Player subtitle appearance", () => {
     expect(subtitles.children).toHaveLength(0);
   });
 
+  it("clears the line when its track goes away with the line on screen", async () => {
+    const listeners = new Map<string, () => void>();
+    const tracks = [{ mode: "showing", activeCues: [{ text: "Last line" }], addEventListener() {}, removeEventListener() {} }];
+    Object.defineProperty(HTMLMediaElement.prototype, "textTracks", {
+      configurable: true,
+      get: () => Object.assign([...tracks], {
+        addEventListener(event: string, listener: () => void) { listeners.set(event, listener); }, removeEventListener() {}, item: () => null,
+      }),
+    });
+    await render();
+    expect(host.querySelector(".player-subtitles")?.textContent).toBe("Last line");
+    tracks.length = 0;
+    await act(async () => { listeners.get("removetrack")?.(); });
+    expect(host.querySelector(".player-subtitles")).toBeNull();
+  });
+
   it("puts the chosen style variables on the overlay", async () => {
     Object.defineProperty(HTMLMediaElement.prototype, "textTracks", {
       configurable: true,

@@ -892,7 +892,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     : addonSubtitle ? `addon:${addonSubtitles.indexOf(addonSubtitle)}` : "off";
   const playingSound = session && !session.online ? session.audioTracks[session.audioTrack] : undefined;
   const soundUnnamed = Boolean(playingSound && !playingSound.language);
-  const soundKey = `${stream?.sourceId ?? ""}:${session?.audioTrack ?? 0}`;
+  const soundKey = `${stream?.stableKey ?? stream?.sourceId ?? ""}:${session?.audioTrack ?? 0}`;
   const replaySubtitle = pickReplaySubtitle(addonSubtitles, subtitleLanguage, session?.audioTracks[session.audioTrack]?.language, secondSubtitleLanguage);
   const filterSubtitleMenu = subtitleMenuPreferredOnly && !allSubtitleLanguages;
   const keepsEmbeddedSubtitle = (track: Track) => {
@@ -1094,6 +1094,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     bindTracks();
     applySubtitleVisibilityRef.current = () => { syncTrackModes(); showActiveCues(); };
     video.textTracks.addEventListener("addtrack", bindTracks);
+    // A track taken away with a line on screen never says that the line ended.
+    video.textTracks.addEventListener("removetrack", showActiveCues);
     video.textTracks.addEventListener("change", bindTracks);
     video.addEventListener("loadedmetadata", bindTracks);
     document.addEventListener("fullscreenchange", updatePresentationMode);
@@ -1107,6 +1109,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       cancelAnimationFrame(fullscreenSync);
       applySubtitleVisibilityRef.current = null;
       video.textTracks.removeEventListener("addtrack", bindTracks);
+      video.textTracks.removeEventListener("removetrack", showActiveCues);
       video.textTracks.removeEventListener("change", bindTracks);
       video.removeEventListener("loadedmetadata", bindTracks);
       document.removeEventListener("fullscreenchange", updatePresentationMode);
