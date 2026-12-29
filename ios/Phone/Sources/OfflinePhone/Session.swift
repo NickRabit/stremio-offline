@@ -77,7 +77,7 @@ public enum ServerProbe: Equatable, Sendable {
     @ObservationIgnored var againNeedsPage = false
     @ObservationIgnored var verifiedTurn: Int?
     var isProbingServer: Bool { readingServer }
-    private var inDoubt = false
+    public private(set) var inDoubt = false
     @ObservationIgnored private var webMemory = WebCookieMemory()
     private var reading = false
     private var pendingRead = false

@@ -45,9 +45,25 @@ import XCTest
             .name: Client.sessionCookie, .value: "renewed", .domain: "tv.test", .path: "/",
         ])!])
         XCTAssertTrue(made.arriving === coming)
+        XCTAssertTrue(coming.inDoubt)
+        await coming.webSaid(coming.account.name, id: "1")
+        XCTAssertFalse(coming.inDoubt)
         made.arrived(coming)
         guard case .inside(let shown) = made.place else { return XCTFail("lost the page") }
         XCTAssertTrue(shown === coming)
+    }
+
+    func testAComingPageWithAnUnconfirmedCookieIsNotShown() async throws {
+        let (made, device) = try await handDevice()
+        await made.leavePocket()
+        guard let coming = made.arriving else { return XCTFail("no arrival") }
+        coming.take(webCookies: [HTTPCookie(properties: [
+            .name: Client.sessionCookie, .value: "whose", .domain: "tv.test", .path: "/",
+        ])!])
+        made.arrived(coming)
+        guard case .inside(let shown) = made.place else { return XCTFail("lost the page") }
+        XCTAssertTrue(shown === device)
+        XCTAssertNil(made.arriving)
     }
 
     func testACookieChangeDuringMakeServerSessionCancelsTheReturn() async throws {
@@ -332,6 +348,26 @@ import XCTest
         await until("the way back is offered") { device.serverIsBack }
         await made.leavePocket()
         XCTAssertEqual(made.arrivingQuery, WebAddress.query(left))
+    }
+
+    func testAMovementWhileTheReturnIsBeingPreparedIsKept() async throws {
+        let (made, _, original, pocketStore) = try await serverDevice()
+        try addFilm(to: pocketStore)
+        made.moved(to: PagePlace(view: .favorites), in: original)
+        await made.openPocket()
+        guard let device = made.arriving else { return XCTFail("no arrival") }
+        made.moved(to: PagePlace(view: .home), in: device)
+        made.arrived(device)
+        made.network(isThere: true)
+        await until("the way back is offered") { device.serverIsBack }
+        server.forgetLog()
+        server.hold("GET /api/settings")
+        let leaving = Task { await made.leavePocket() }
+        await until("the server's page is being prepared") { self.server.lines.contains("GET /api/settings") }
+        made.moved(to: PagePlace(view: .library), in: device)
+        server.release("GET /api/settings")
+        await leaving.value
+        XCTAssertEqual(made.arrivingQuery, "?open=library")
     }
 
     func testAPatientStartAlsoFallsBackToTheDeviceOnFailure() async throws {

@@ -429,7 +429,10 @@ final class WebBrowser: NSObject, ObservableObject {
                 } else {
                     self.sessionHandled = true
                     self.finishArrivalIfReady()
-                    Task { await self.session.webSaid(account, id: id, again: again) }
+                    Task {
+                        await self.session.webSaid(account, id: id, again: again)
+                        self.finishArrivalIfReady()
+                    }
                 }
             }
         case "place":
@@ -474,7 +477,7 @@ final class WebBrowser: NSObject, ObservableObject {
     }
 
     private func finishArrivalIfReady() {
-        guard namedRight, sessionHandled, saidPlaced || fallbackElapsed else { return }
+        guard namedRight, sessionHandled, saidPlaced || fallbackElapsed, !session.inDoubt else { return }
         pageArrived()
     }
 

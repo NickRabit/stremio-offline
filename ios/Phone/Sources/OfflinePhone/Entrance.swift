@@ -269,7 +269,7 @@ public protocol Choices {
             return
         }
         lastPlace = place
-        if transition == nil, case .inside(let session) = self.place, session.pocket {
+        if case .inside(let session) = self.place, session.pocket {
             // A page that opens a film says its library first, and the film a moment later.
             movedSinceChange = place != openedPlace
         }
@@ -739,7 +739,7 @@ public protocol Choices {
         session.doubted = { [weak self, weak session] in
             guard let self, let session, self.contains(session) else { return }
             self.choices["pocket"] = nil
-            // The coming page only had its cookie renewed. It is shown after it names the right account.
+            // The coming page may only have had its cookie renewed. It is not shown before that is confirmed.
             if self.arriving === session { return }
             self.dropArrival()
             self.clearHeldActions()
@@ -969,6 +969,7 @@ public protocol Choices {
 
     public func arrived(_ session: Session) {
         guard arriving === session, let transition else { return }
+        guard !session.inDoubt else { return failed(session) }
         arrivedByItself = transition.automatic
         arrivalTask?.cancel()
         arrivalTask = nil
