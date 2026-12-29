@@ -191,7 +191,10 @@ public final class PocketStore: @unchecked Sendable {
     public func write(_ name: String, _ value: JSON) -> Bool {
         lock.withLock {
             let file = folder.appending(path: name + ".json")
-            if lists[name] == value, FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) {
+            var directory: ObjCBool = false
+            if lists[name] == value,
+               FileManager.default.fileExists(atPath: file.path(percentEncoded: false), isDirectory: &directory),
+               !directory.boolValue {
                 return true
             }
             guard write(value, to: file) else { return false }

@@ -56,7 +56,10 @@ struct Crossing {
     }
 
     mutating func network(isThere: Bool, at now: ContinuousClock.Instant) {
-        path(isThere: isThere, at: now)
+        guard pathIsThere == isThere else { return path(isThere: isThere, at: now) }
+        serverVerified = false
+        serverRefused = false
+        settle(at: now)
     }
 
     mutating func probeFailed(at now: ContinuousClock.Instant) {

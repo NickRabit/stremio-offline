@@ -476,6 +476,75 @@ import XCTest
         XCTAssertEqual(server.lines.filter { $0 == "GET /api/auth/me" }.count, 2)
     }
 
+    func testACookieRenewedDuringVerificationKeepsTheVerifiedAnswer() async {
+        store.kept["http://tv.test:8090"] = [Client.sessionCookie: "old"]
+        let session = Session(makeClient(server, store: store), Account(["id": "1", "username": "Ada"]), phoneTexts(), pocket: true)
+        server.on("GET /api/status", ["status": "ok", "version": "1"], cookies: ["stremio_offline_session=renewed"])
+        server.on("GET /api/auth/me", ["id": "1", "username": "Ada"])
+        let answer = await session.readServer()
+        guard case .verified(let info, let account) = answer else { return XCTFail("not verified: \(answer)") }
+        XCTAssertEqual(info, ServerInfo(version: "1"))
+        XCTAssertEqual(account, Account(["id": "1", "username": "Ada"]))
+        XCTAssertTrue(session.serverIsBack)
+    }
+
+    func testA401ThatAlsoClearsTheCookieIsARefusal() async {
+        store.kept["http://tv.test:8090"] = [Client.sessionCookie: "old"]
+        let session = Session(makeClient(server, store: store), Account(["id": "1", "username": "Ada"]), phoneTexts(), pocket: true)
+        server.on("GET /api/status", ["status": "ok", "version": "1"])
+        server.on("GET /api/auth/me", ["messageKey": "err.notSignedIn"], status: 401,
+                  cookies: ["stremio_offline_session=; Max-Age=0"])
+        let answer = await session.readServer()
+        XCTAssertEqual(answer, .refused(ServerInfo(version: "1")))
+        XCTAssertFalse(session.serverIsBack)
+    }
+
+    func testAProbeStopsAtItsLimitWhenTheStatusDoesNotAnswer() async {
+        let session = Session(makeClient(server), Account(["id": "1", "username": "Ada"]), phoneTexts(), pocket: true)
+        session.probeWait = .milliseconds(20)
+        server.hold("GET /api/status")
+        let answer = await session.readServer()
+        XCTAssertEqual(answer, .failed)
+        XCTAssertFalse(session.serverIsBack)
+        server.release("GET /api/status")
+    }
+
+    func testTheFirstServerAnswerAfterAnOutageVerifiesTheAccountBeforeSync() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let pocketStore = PocketStore(folder, server: "http://tv.test:8090", account: "1")
+        var title = PocketTitle(path: "Film.mp4", addedAt: "2026-01-01T00:00:00.000Z")
+        title.state = .ready
+        _ = try pocketStore.prepare(title.id)
+        try Data([1]).write(to: pocketStore.file(title))
+        pocketStore.put(title)
+        let client = makeClient(server)
+        let keeper = PocketKeeper(client, pocketStore, carrier: IdleCarrier(), look: { _ in nil }, room: { 0 })
+        let session = Session(client, Account(["id": "1", "username": "Ada"]), phoneTexts(), keeper: keeper)
+        await session.readServer()
+        server.fail("GET /api/status")
+        await session.readServer()
+        await session.readServer()
+
+        server.on("GET /api/status", ["status": "ok", "version": "1"])
+        server.on("GET /api/auth/me", ["id": "1", "username": "Ada"])
+        server.on("GET /api/settings", ["uiLanguage": "en"])
+        server.on("GET /api/libraries", [])
+        server.hold("GET /api/auth/me")
+        server.forgetLog()
+        let reading = Task { await session.readServer() }
+        await until("account verified") { self.server.lines.contains("GET /api/auth/me") }
+        XCTAssertFalse(server.lines.contains("GET /api/libraries"), "no sync before the account answers")
+        server.release("GET /api/auth/me")
+        _ = await reading.value
+        await until("sync starts") { self.server.lines.contains("GET /api/libraries") }
+        let me = server.lines.firstIndex(of: "GET /api/auth/me")
+        let sync = server.lines.firstIndex(of: "GET /api/libraries")
+        XCTAssertNotNil(me)
+        XCTAssertNotNil(sync)
+        if let me, let sync { XCTAssertLessThan(me, sync) }
+    }
+
     private func connection(_ value: String) -> HTTPCookie {
         HTTPCookie(properties: [.name: Client.sessionCookie, .value: value, .domain: "tv.test", .path: "/"])!
     }

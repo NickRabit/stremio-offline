@@ -52,11 +52,12 @@ public protocol Choices {
     private var pageHeld = false
     private var networkGeneration = 0
     private var transition: Transition?
+    private var changeSequence = 0
+    private var activeAction: Int?
     private var returningByHand = false
     private var pendingRestart: Session?
-    private var pendingRefusal = false
+    private var pendingRefusal: Session?
     private var refusing = false
-    private var acting = false
     private var waitingForChange = false
     private var lastPlace: PagePlace?
     private var returnPlace: PagePlace?
@@ -71,8 +72,23 @@ public protocol Choices {
 
         let direction: Direction
         let source: Session?
+        let id: Int
         let generation: Int
         let automatic: Bool
+        let verifiedTurn: Int?
+    }
+
+    private struct Verified {
+        let account: Account
+        let turn: Int
+        let client: Client
+    }
+
+    private struct ServerPreparation {
+        let session: Session
+        let keeper: PocketKeeper?
+        let keeperKey: (server: String, account: String)?
+        let owner: String
     }
 
     public init(store: SessionStore, choices: any Choices, language: String, pockets: ((Client, _ account: String) -> PocketKeeper)? = nil, make: @escaping (Address) -> Client) {
@@ -100,31 +116,39 @@ public protocol Choices {
 
     /// Goes from the server's pages to what is in this device.
     public func openPocket() async {
-        if arriving != nil { dropArrival() }
+        dropArrival()
         guard case .inside(let session) = place, !session.pocket, session.keeper?.store.opens == true else { return }
         waitingForChange = false
         refreshOpens(at: ContinuousClock().now)
         crossing.choseOffline(at: ContinuousClock().now)
         returningByHand = false
-        acting = true
-        await runWish(automatic: false)
-        acting = false
+        let action = beginAction()
+        await runWish(automatic: false, change: action)
+        finishAction(action)
         publishWish()
     }
 
     /// Goes back to the pages of the server that answers again.
     public func leavePocket() async {
-        if arriving != nil { dropArrival() }
+        guard activeAction == nil, transition == nil, arriving == nil else { return }
+        dropArrival()
         guard case .inside(let session) = place, session.pocket else { return }
+        let action = beginAction(), generation = networkGeneration
         returningByHand = true
         waitingForChange = false
         let now = ContinuousClock().now
         crossing.hasSomething(toOpen: true, at: now)
         crossing.asksBack(at: now)
-        acting = true
         await probe(session)
-        await runWish(automatic: false)
-        acting = false
+        guard isCurrent(action), generation == networkGeneration, !pageHeld,
+              case .inside(let shown) = place, shown === session,
+              let verified = lastVerified, verified.client === session.client,
+              verified.turn == session.client.cookiesTurn, shown.verifiedTurn == verified.turn else {
+            finishAction(action)
+            return
+        }
+        await runWish(automatic: false, change: action)
+        finishAction(action)
         publishWish()
     }
 
@@ -154,15 +178,22 @@ public protocol Choices {
     public var expects: Bool { keeper?.keeper.expects == true }
 
     public func network(isThere: Bool) {
+        let changed = networkThere != isThere
         networkThere = isThere
-        networkGeneration += 1
+        if changed { networkGeneration += 1 }
         guard case .inside(let session) = place else {
-            if !isThere, opened, case .opening = place, let saved = choices["server"], let address = Address(saved),
+            if changed, isThere, opened, case .opening = place {
+                Task { [weak self] in await self?.open() }
+                return
+            }
+            if changed, !isThere, opened, case .opening = place, let saved = choices["server"], let address = Address(saved),
                let client, client.address == address, client.signedIn {
                 let mine = step()
+                let cookies = client.cookiesTurn, generation = networkGeneration
                 Task { [weak self] in
                     guard let self, mine == self.turn, let pocket = await self.pocketSession(client),
-                          mine == self.turn, case .opening = self.place else { return }
+                          mine == self.turn, generation == self.networkGeneration,
+                          client.cookiesTurn == cookies, case .opening = self.place else { return }
                     await self.beginDevice(with: pocket, automatic: true)
                 }
             }
@@ -172,9 +203,14 @@ public protocol Choices {
         if let arriving { arriving.pathChanged(isThere) }
         let now = ContinuousClock().now
         refreshOpens(at: now)
-        crossing.path(isThere: isThere, at: now)
-        if !isThere { lastVerifiedAccount = nil }
-        if transition != nil { dropArrival() }
+        crossing.network(isThere: isThere, at: now)
+        guard changed else {
+            if isThere { Task { await probe(session) } }
+            publishWish()
+            return
+        }
+        if !isThere { lastVerified = nil }
+        dropArrival()
         if isThere, transition == nil { Task { await probe(session) } }
         publishWish()
     }
@@ -199,11 +235,12 @@ public protocol Choices {
         if now { dropArrival() }
         if !now, let waiting = pendingRestart {
             pendingRestart = nil
-            restart(waiting)
+            if contains(waiting) { restart(waiting) }
             return
         }
-        if !now, pendingRefusal {
-            pendingRefusal = false
+        if !now, let waiting = pendingRefusal {
+            pendingRefusal = nil
+            guard case .inside(let shown) = place, shown.client === waiting.client else { return }
             Task { await open(patient: true) }
             return
         }
@@ -217,12 +254,8 @@ public protocol Choices {
             return
         }
         lastPlace = place
-        if transition == nil, case .inside(let session) = self.place {
-            if !session.pocket {
-                returnPlace = place
-            } else if returnPlace != nil {
-                movedSinceChange = true
-            }
+        if transition == nil, case .inside(let session) = self.place, session.pocket {
+            movedSinceChange = true
         }
     }
 
@@ -232,6 +265,7 @@ public protocol Choices {
         let first = !opened
         opened = true
         let mine = step()
+        let change = nextChange()
         let saved = choices["server"] ?? ""
         guard let address = Address(saved) else {
             ask(server: saved)
@@ -249,23 +283,29 @@ public protocol Choices {
             return
         }
         if client.signedIn {
-            var fallbackStarted = false
+            let generation = networkGeneration, cookies = client.cookiesTurn
             // On a plane nobody waits for a server that is not there.
-            if !patient, let available = await pocketSession(client) {
-                if networkThere == false || choseOfflineByHand(for: client, owner: offlineOwner()) {
+            if let available = await pocketSession(client) {
+                guard mine == turn, isCurrent(change), generation == networkGeneration,
+                      client.cookiesTurn == cookies else { return }
+                let offlineByHand = choseOfflineByHand(for: client, owner: offlineOwner())
+                if networkThere == false || (!patient && offlineByHand) {
                     guard mine == turn, case .opening = place else { return }
-                    let automatic = networkThere == false && !choseOfflineByHand(for: client, owner: offlineOwner())
+                    let automatic = networkThere == false && !offlineByHand
                     await beginDevice(with: available, automatic: automatic)
                     return
                 }
-                fallbackStarted = true
-                let patience = patience
-                Task { [weak self] in
-                    try? await Task.sleep(for: patience.first)
-                    if let self, self.answeredTurn == mine { try? await Task.sleep(for: patience.rest) }
-                    guard let self, mine == self.turn, case .opening = self.place else { return }
-                    _ = self.step()
-                    await self.beginDevice(with: available, automatic: true)
+                if !patient {
+                    let patience = patience
+                    Task { [weak self] in
+                        try? await Task.sleep(for: patience.first)
+                        if let self, self.answeredTurn == mine { try? await Task.sleep(for: patience.rest) }
+                        guard let self, mine == self.turn, self.isCurrent(change),
+                              generation == self.networkGeneration, client.cookiesTurn == cookies,
+                              case .opening = self.place else { return }
+                        _ = self.step()
+                        await self.beginDevice(with: available, automatic: true)
+                    }
                 }
             }
             do {
@@ -289,7 +329,16 @@ public protocol Choices {
                 await nobody(client, mine, signedOut: true)
             } catch {
                 guard mine == turn else { return }
-                if !fallbackStarted { place = .offline(address.base) }
+                let available = await pocketSession(client)
+                guard mine == turn, isCurrent(change), case .opening = place,
+                      client.cookiesTurn == cookies else { return }
+                if let available {
+                    answeredTurn = -1
+                    _ = step()
+                    await beginDevice(with: available, automatic: true)
+                } else {
+                    place = .offline(address.base)
+                }
             }
             return
         }
@@ -416,7 +465,38 @@ public protocol Choices {
 
     private func step() -> Int {
         turn += 1
+        dropArrival()
         return turn
+    }
+
+    private func nextChange() -> Int {
+        changeSequence += 1
+        return changeSequence
+    }
+
+    private func beginAction() -> Int {
+        let id = nextChange()
+        activeAction = id
+        return id
+    }
+
+    private func finishAction(_ id: Int) {
+        if activeAction == id { activeAction = nil }
+    }
+
+    private func isCurrent(_ id: Int) -> Bool {
+        changeSequence == id
+    }
+
+    private func invalidateChanges() {
+        changeSequence += 1
+        activeAction = nil
+        clearHeldActions()
+    }
+
+    private func clearHeldActions() {
+        pendingRestart = nil
+        pendingRefusal = nil
     }
 
     private func client(_ address: Address) -> Client {
@@ -550,24 +630,48 @@ public protocol Choices {
         place = .firstRun(model)
     }
 
-    private func makeServerSession(_ client: Client, _ account: Account, recoveryLeft: Int?, mine: Int) async -> Session? {
+    private func prepareServerSession(_ client: Client, _ account: Account, recoveryLeft: Int?, mine: Int,
+                                      change: Int? = nil, verifiedTurn: Int? = nil) async -> ServerPreparation? {
         let info = await serverInfo(for: client.address, mine: mine)
-        guard mine == turn else { return nil }
-        // A child's account may save nothing, so it has nothing here either.
+        guard mine == turn, change.map(isCurrent) ?? true,
+              verifiedTurn.map({ client.cookiesTurn == $0 }) ?? true else { return nil }
         let owner = account.raw["id"].text ?? account.name
-        let keeper = account.isChild ? nil : keeper(client, owner)
-        if keeper == nil { retireKeeper() }
-        choices["pocket"] = keeper == nil ? nil : owner
+        let keeper: PocketKeeper?
+        if account.isChild {
+            keeper = nil
+        } else if let known = self.keeper, known.server == client.address.base, known.account == owner {
+            keeper = known.keeper
+        } else {
+            keeper = pockets?(client, owner)
+        }
         let session = Session(client, account, texts, restricted: info.restricted, recoveryLeft: recoveryLeft, serverInfo: info, keeper: keeper)
         session.use(webMemory)
         await session.readPreferences()
-        guard mine == turn else { return nil }
-        return session
+        guard mine == turn, change.map(isCurrent) ?? true,
+              verifiedTurn.map({ client.cookiesTurn == $0 }) ?? true else {
+            if keeper !== self.keeper?.keeper { keeper?.retire() }
+            return nil
+        }
+        return ServerPreparation(session: session, keeper: keeper,
+                                 keeperKey: keeper.map { _ in (client.address.base, owner) }, owner: owner)
+    }
+
+    private func commit(_ prepared: ServerPreparation) -> Session {
+        if let keeper = prepared.keeper, let key = prepared.keeperKey {
+            if self.keeper?.keeper !== keeper {
+                self.keeper?.keeper.retire()
+                self.keeper = (key.server, key.account, keeper)
+            }
+        } else {
+            retireKeeper()
+        }
+        choices["pocket"] = prepared.keeper == nil ? nil : prepared.owner
+        return prepared.session
     }
 
     private func enter(_ client: Client, _ account: Account, recoveryLeft: Int?, mine: Int) async {
-        guard let session = await makeServerSession(client, account, recoveryLeft: recoveryLeft, mine: mine) else { return }
-        let owner = account.raw["id"].text ?? account.name
+        guard let prepared = await prepareServerSession(client, account, recoveryLeft: recoveryLeft, mine: mine) else { return }
+        let session = commit(prepared), owner = prepared.owner
         texts = session.texts
         wire(session, owner: owner)
         if account.raw["deviceCredential"].isNull { Task { try? await client.rememberDevice() } }
@@ -589,14 +693,14 @@ public protocol Choices {
                 }
                 return
             }
-            if self.arriving != nil { self.dropArrival() }
+            if self.arriving != nil || self.transition != nil { self.dropArrival() }
             if session.againNeedsPage, self.pageHeld {
                 self.pendingRestart = session
                 return
             }
             if !session.againNeedsPage {
                 self.forgetPlaces()
-                self.lastVerifiedAccount = nil
+                self.lastVerified = nil
             }
             self.restart(session)
         }
@@ -606,12 +710,13 @@ public protocol Choices {
                 self.dropArrival()
                 return
             }
-            if self.arriving != nil { self.dropArrival() }
+            if self.arriving != nil || self.transition != nil { self.dropArrival() }
             Task { @MainActor in await self.accountEnded(session, ending) }
         }
         session.doubted = { [weak self, weak session] in
             guard let self, let session, self.contains(session) else { return }
-            if self.arriving != nil { self.dropArrival() }
+            self.dropArrival()
+            self.lastVerified = nil
             self.choices["pocket"] = nil
         }
         session.confirmed = { [weak self, weak session] now in
@@ -633,9 +738,10 @@ public protocol Choices {
                 guard !session.isProbingServer, !self.refusing else { return }
                 if self.arriving === session {
                     self.dropArrival()
-                    if self.pageHeld { self.pendingRefusal = true }
+                    if self.pageHeld { self.pendingRefusal = session }
                     else { await self.open(patient: true) }
                 } else {
+                    if self.transition != nil { self.dropArrival() }
                     await self.refused(session)
                 }
             }
@@ -701,30 +807,42 @@ public protocol Choices {
     }
 
     private func requestWishIfNeeded() {
-        guard !acting, transition == nil, !pageHeld, !waitingForChange,
+        guard activeAction == nil, transition == nil, !pageHeld, !waitingForChange,
               [.goToDevice, .goToServer].contains(crossing.wish) else { return }
         let automatic = crossing.wish == .goToDevice ? !crossing.offersOfflineByHand : !returningByHand
-        acting = true
+        let action = beginAction()
         Task { [weak self] in
             guard let self else { return }
-            await self.runWish(automatic: automatic)
-            self.acting = false
-            self.publishWish()
+            await self.runWish(automatic: automatic, change: action)
+            self.finishAction(action)
+            if self.isCurrent(action) { self.publishWish() }
         }
     }
 
-    private func runWish(automatic: Bool) async {
-        guard !transitionSet, !pageHeld, !waitingForChange, case .inside(let shown) = place else { return }
+    private func runWish(automatic: Bool, change: Int) async {
+        guard isCurrent(change), !transitionSet, !pageHeld, !waitingForChange,
+              case .inside(let shown) = place else { return }
         switch crossing.wish {
         case .goToDevice where !shown.pocket:
+            let generation = networkGeneration, cookies = shown.client.cookiesTurn
+            transition = Transition(direction: .device, source: shown, id: change, generation: generation,
+                                    automatic: automatic, verifiedTurn: nil)
             guard let pocket = await pocketSession(shown.client) else {
-                waitingForChange = true
+                if isCurrent(change) {
+                    transition = nil
+                    waitingForChange = true
+                }
                 return
             }
-            guard case .inside(let now) = place, now === shown else { return }
-            await beginDevice(with: pocket, automatic: automatic)
+            guard isCurrent(change), transition?.id == change, generation == networkGeneration,
+                  shown.client.cookiesTurn == cookies, !pageHeld,
+                  case .inside(let now) = place, now === shown else {
+                cancelTransition(change)
+                return
+            }
+            await beginDevice(with: pocket, automatic: automatic, change: change)
         case .goToServer where shown.pocket:
-            await beginReturn(from: shown, automatic: automatic)
+            await beginReturn(from: shown, automatic: automatic, change: change)
         default:
             break
         }
@@ -732,8 +850,9 @@ public protocol Choices {
 
     private var transitionSet: Bool { transition != nil }
 
-    private func beginDevice(with pocket: Session, automatic: Bool) async {
-        lastVerifiedAccount = nil
+    private func beginDevice(with pocket: Session, automatic: Bool, change: Int? = nil) async {
+        guard change == nil || isCurrent(change!) else { return }
+        lastVerified = nil
         let owner = owner(pocket.account)
         wire(pocket, owner: owner)
         let old = { () -> Session? in
@@ -748,33 +867,47 @@ public protocol Choices {
             if automatic, networkThere != false { Task { await probe(pocket) } }
             return
         }
-        guard transition == nil else { return }
-        transition = Transition(direction: .device, source: old, generation: networkGeneration, automatic: automatic)
-        if automatic, !movedSinceChange { returnPlace = lastPlace }
+        guard let change, isCurrent(change), let pending = transition, pending.id == change,
+              pending.direction == .device, pending.source === old else { return }
+        returnPlace = lastPlace
         movedSinceChange = false
         if !automatic { persistOfflineChoice(for: pocket) }
         setArriving(pocket, from: old, direction: .device)
     }
 
-    private func beginReturn(from shown: Session, automatic: Bool) async {
-        guard transition == nil else { return }
-        transition = Transition(direction: .server, source: shown, generation: networkGeneration, automatic: automatic)
+    private func beginReturn(from shown: Session, automatic: Bool, change: Int) async {
+        guard isCurrent(change), transition == nil, !pageHeld,
+              let verified = lastVerified, verified.client === shown.client,
+              verified.turn == shown.client.cookiesTurn, shown.verifiedTurn == verified.turn else {
+            if isCurrent(change) { waitingForChange = true }
+            return
+        }
         let mine = turn, generation = networkGeneration
-        guard let account = lastVerifiedAccount else {
-            transition = nil
+        transition = Transition(direction: .server, source: shown, id: change, generation: generation,
+                                automatic: automatic, verifiedTurn: verified.turn)
+        guard let prepared = await prepareServerSession(shown.client, verified.account, recoveryLeft: nil, mine: mine,
+                                                         change: change, verifiedTurn: verified.turn) else {
+            cancelTransition(change)
             return
         }
-        guard let next = await makeServerSession(shown.client, account, recoveryLeft: nil, mine: mine),
-              mine == turn, generation == networkGeneration, !pageHeld,
+        guard isCurrent(change), transition?.id == change, mine == turn, generation == networkGeneration,
+              shown.client.cookiesTurn == verified.turn, shown.verifiedTurn == verified.turn, !pageHeld,
               case .inside(let still) = place, still === shown else {
-            transition = nil
+            if prepared.keeper !== self.keeper?.keeper { prepared.keeper?.retire() }
+            if isCurrent(change) { waitingForChange = true }
+            cancelTransition(change)
             return
         }
-        wire(next, owner: owner(account))
+        let next = commit(prepared)
+        wire(next, owner: prepared.owner)
         setArriving(next, from: shown, direction: .server)
     }
 
-    private var lastVerifiedAccount: Account?
+    private var lastVerified: Verified?
+
+    private func cancelTransition(_ id: Int) {
+        if transition?.id == id { transition = nil }
+    }
 
     private func setArriving(_ session: Session, from old: Session, direction: Transition.Direction) {
         arriving = session
@@ -811,6 +944,7 @@ public protocol Choices {
         arrivalTask = nil
         arriving = nil
         arrivingQuery = nil
+        invalidateChanges()
         self.transition = nil
         place = .inside(session)
         texts = session.texts
@@ -821,11 +955,12 @@ public protocol Choices {
         case .device:
             crossing.showing(.device, at: ContinuousClock().now)
         case .server:
+            returnPlace = nil
             crossing.showing(.server, at: ContinuousClock().now)
             if returningByHand { choices["offline-by-hand"] = nil }
         }
         returningByHand = false
-        lastVerifiedAccount = nil
+        lastVerified = nil
         if let keeper = session.keeper { Task { await keeper.meet() } }
         publishWish()
         if session.pocket, networkThere != false { Task { await probe(session) } }
@@ -833,6 +968,7 @@ public protocol Choices {
 
     public func failed(_ session: Session) {
         guard arriving === session else { return }
+        invalidateChanges()
         arriving = nil
         arrivingQuery = nil
         transition = nil
@@ -844,7 +980,7 @@ public protocol Choices {
     }
 
     private func dropArrival() {
-        guard arriving != nil || transition != nil else { return }
+        invalidateChanges()
         arriving = nil
         arrivingQuery = nil
         transition = nil
@@ -867,30 +1003,36 @@ public protocol Choices {
         switch result {
         case .verified(let info, let account):
             if transition?.direction == .device, transition?.automatic == true { dropArrival() }
+            if pendingRefusal?.client === session.client { pendingRefusal = nil }
             refusing = false
             server = (session.client.address.base, info)
-            lastVerifiedAccount = account
+            if let turn = session.verifiedTurn, turn == session.client.cookiesTurn {
+                lastVerified = Verified(account: account, turn: turn, client: session.client)
+            } else {
+                lastVerified = nil
+            }
             waitingForChange = false
             crossing.probeVerified(at: now)
             publishWish()
         case .failed:
             if transition?.direction == .server { dropArrival() }
+            if pendingRefusal?.client === session.client { pendingRefusal = nil }
             refusing = false
-            lastVerifiedAccount = nil
+            lastVerified = nil
             waitingForChange = false
             crossing.probeFailed(at: now)
             publishWish()
         case .refused:
             if arriving != nil { dropArrival() }
             refusing = true
-            lastVerifiedAccount = nil
+            lastVerified = nil
             waitingForChange = true
             crossing.probeRefused(at: now)
             publishWish()
             if !pageHeld {
                 Task { await open(patient: true) }
             } else {
-                pendingRefusal = true
+                pendingRefusal = session
             }
         case .answered:
             break

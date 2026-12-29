@@ -75,6 +75,7 @@ public enum ServerProbe: Equatable, Sendable {
     @ObservationIgnored var confirmed: (Account) -> Void = { _ in }
     @ObservationIgnored var probed: (ServerProbe) -> Void = { _ in }
     @ObservationIgnored var againNeedsPage = false
+    @ObservationIgnored var verifiedTurn: Int?
     var isProbingServer: Bool { readingServer }
     private var inDoubt = false
     @ObservationIgnored private var webMemory = WebCookieMemory()
@@ -113,6 +114,7 @@ public enum ServerProbe: Equatable, Sendable {
 
     func pathChanged(_ isThere: Bool? = nil) {
         pathTurn += 1
+        verifiedTurn = nil
         if let isThere {
             pathIsThere = isThere
             if !isThere, pocket { serverIsBack = false }
@@ -249,19 +251,26 @@ public enum ServerProbe: Equatable, Sendable {
     }
 
     private func readServerOnce() async -> ServerProbe {
-        guard pathIsThere != false else { return .ignored }
+        guard pathIsThere != false else {
+            verifiedTurn = nil
+            return .ignored
+        }
         let beforePath = pathTurn
         let owner = pocket || keeper != nil ? account.raw["id"].text ?? account.name : nil
         let mustVerify = pocket || outagePending || inDoubt
-        let result: ServerProbe
+        let result: ProbeAttempt
         if mustVerify {
             result = await verifiedProbe(owner: owner)
         } else {
-            result = await statusProbe()
+            verifiedTurn = nil
+            result = ProbeAttempt(await statusProbe())
         }
-        guard beforePath == pathTurn, !Task.isCancelled else { return .ignored }
+        guard beforePath == pathTurn, !Task.isCancelled else {
+            verifiedTurn = nil
+            return .ignored
+        }
         if pocket {
-            switch result {
+            switch result.result {
             case .verified(let info, _):
                 serverMisses = 0
                 outagePending = false
@@ -281,11 +290,11 @@ public enum ServerProbe: Equatable, Sendable {
             case .ignored:
                 break
             }
-            heard(result)
-            return result
+            heard(result.result)
+            return result.result
         }
 
-        switch result {
+        switch result.result {
         case .verified(let next, let now):
             if inDoubt {
                 accept(now, restart: false)
@@ -310,8 +319,8 @@ public enum ServerProbe: Equatable, Sendable {
         case .ignored:
             break
         }
-        heard(result)
-        return result
+        heard(result.result)
+        return result.result
     }
 
     private func compare(_ next: ServerInfo) {
@@ -336,29 +345,36 @@ public enum ServerProbe: Equatable, Sendable {
         }
     }
 
-    private func verifiedProbe(owner: String?) async -> ServerProbe {
-        let before = client.cookiesTurn
+    private func verifiedProbe(owner: String?) async -> ProbeAttempt {
         let state = ProbePhase()
         let answer = await Self.boundedProbe(client, owner: owner, phase: state, limit: probeWait)
-        guard before == client.cookiesTurn else { return .ignored }
+        guard case .verified = answer.result else {
+            verifiedTurn = nil
+            return answer
+        }
+        guard let turn = answer.turn, turn == client.cookiesTurn, !Task.isCancelled else {
+            verifiedTurn = nil
+            return ProbeAttempt(.ignored)
+        }
+        verifiedTurn = turn
         return answer
     }
 
     private nonisolated static func boundedProbe(_ client: Client, owner: String?, phase: ProbePhase,
-                                                   limit: Duration) async -> ServerProbe {
-        await withTaskGroup(of: ServerProbe.self) { group in
+                                                   limit: Duration) async -> ProbeAttempt {
+        await withTaskGroup(of: ProbeAttempt.self) { group in
             group.addTask { await verify(client, owner: owner, phase: phase) }
             group.addTask {
-                do { try await Task.sleep(for: limit) } catch { return .ignored }
-                return phase.afterStatus ? .ignored : .failed
+                do { try await Task.sleep(for: limit) } catch { return ProbeAttempt(.ignored) }
+                return ProbeAttempt(phase.afterStatus ? .ignored : .failed)
             }
-            let first = await group.next() ?? .ignored
+            let first = await group.next() ?? ProbeAttempt(.ignored)
             group.cancelAll()
             return first
         }
     }
 
-    private nonisolated static func verify(_ client: Client, owner: String?, phase: ProbePhase) async -> ServerProbe {
+    private nonisolated static func verify(_ client: Client, owner: String?, phase: ProbePhase) async -> ProbeAttempt {
         for _ in 0..<3 {
             phase.afterStatus = false
             let before = client.cookiesTurn
@@ -366,9 +382,9 @@ public enum ServerProbe: Equatable, Sendable {
             do {
                 info = ServerInfo(try await client.serverInfo())
             } catch is CancellationError {
-                return .ignored
+                return ProbeAttempt(.ignored)
             } catch {
-                return .failed
+                return ProbeAttempt(.failed)
             }
             guard before == client.cookiesTurn, !Task.isCancelled else { continue }
             phase.afterStatus = true
@@ -376,22 +392,21 @@ public enum ServerProbe: Equatable, Sendable {
             do {
                 let now = Account(try await client.me())
                 guard asked == client.cookiesTurn, !Task.isCancelled else { continue }
-                guard !now.name.isEmpty else { return .ignored }
+                guard !now.name.isEmpty else { return ProbeAttempt(.ignored) }
                 guard now.unfinished == nil, !now.isChild,
                       owner == nil || (now.raw["id"].text ?? now.name) == owner else {
-                    return .refused(info)
+                    return ProbeAttempt(.refused(info))
                 }
-                return .verified(info, now)
+                return ProbeAttempt(.verified(info, now), turn: asked)
             } catch let error as ApiError where error.signedOut {
-                guard asked == client.cookiesTurn else { continue }
-                return .refused(info)
+                return ProbeAttempt(.refused(info))
             } catch is CancellationError {
-                return .ignored
+                return ProbeAttempt(.ignored)
             } catch {
-                return .ignored
+                return ProbeAttempt(.ignored)
             }
         }
-        return .ignored
+        return ProbeAttempt(.ignored)
     }
 
     private func heard(_ result: ServerProbe) {
@@ -467,6 +482,15 @@ public enum ServerProbe: Equatable, Sendable {
 final class WebCookieMemory {
     var given: [String: Set<String>] = [:]
     var taken: [String: Set<String>] = [:]
+}
+
+private struct ProbeAttempt: Sendable {
+    let result: ServerProbe
+    let turn: Int?
+
+    init(_ result: ServerProbe, turn: Int? = nil) {
+        (self.result, self.turn) = (result, turn)
+    }
 }
 
 private final class ProbePhase: @unchecked Sendable {

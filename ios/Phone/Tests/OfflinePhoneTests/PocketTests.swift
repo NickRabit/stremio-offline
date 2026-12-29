@@ -136,6 +136,15 @@ final class PocketTests: XCTestCase {
         XCTAssertEqual(answer.status, 507)
     }
 
+    func testBulkMarksAndForgettingAnswer507WhenProgressWasNotWritten() throws {
+        let progress = store.folder.appending(path: "progress.json")
+        try FileManager.default.createDirectory(at: progress, withIntermediateDirectories: true)
+        let marked = ask("POST", "/api/watched", ["type": "movie", "id": "tt1", "watched": true])
+        XCTAssertEqual(marked.status, 507)
+        let forgotten = ask("POST", "/api/progress/forget", ["keys": ["movie:tt1"]])
+        XCTAssertEqual(forgotten.status, 507)
+    }
+
     func testAKnownShowSaysSoAndItsSeasonsDoNot() throws {
         try episode("Show", 1, 1)
         try episode("Unknown", 1, 1, id: nil)

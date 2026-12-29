@@ -17,15 +17,15 @@ final class PagePlaceTests: XCTestCase {
 
     func testAValidPlaceReadsTheMessageAndWritesItsAddress() throws {
         let place = try XCTUnwrap(PagePlace([
-            "view": "favorites", "list": "watch later", "filter": "movie",
+            "view": "favorites", "list": "watch later", "filter": "movies",
             "title": ["type": "series", "id": "tt1", "season": 2, "episode": 4],
         ]))
         XCTAssertEqual(place.view, .favorites)
         XCTAssertEqual(place.list, "watch later")
-        XCTAssertEqual(place.filter, "movie")
+        XCTAssertEqual(place.filter, "movies")
         XCTAssertEqual(place.title, .init(type: "series", id: "tt1", season: 2, episode: 4))
         XCTAssertEqual(WebAddress.query(place),
-                       "?open=title&type=series&id=tt1&season=2&episode=4&under=favorites&list=watch%20later&filter=movie")
+                       "?open=title&type=series&id=tt1&season=2&episode=4&under=favorites&list=watch%20later&filter=movies")
         XCTAssertNotNil(WebAddress.url("http://tv.test:8090", place))
     }
 
@@ -37,6 +37,19 @@ final class PagePlaceTests: XCTestCase {
         XCTAssertNil(PagePlace(.object(["view": "home", "list": .string(String(repeating: "a", count: 1025))])))
         XCTAssertNil(PagePlace(.object(["view": "resume", "filter": "series",
                                         "file": .string(String(repeating: "a", count: 1025))])))
+    }
+
+    func testResumeAndFavoritesAcceptOnlyTheRealFilters() throws {
+        for view in ["resume", "favorites"] {
+            for filter in ["all", "movies", "series"] {
+                let place = try XCTUnwrap(PagePlace(["view": .string(view), "filter": .string(filter)]))
+                XCTAssertEqual(place.filter, filter)
+            }
+            let old = try XCTUnwrap(PagePlace(["view": .string(view), "filter": "movie"]))
+            XCTAssertNil(old.filter)
+            let unknown = try XCTUnwrap(PagePlace(["view": .string(view), "filter": "shorts"]))
+            XCTAssertNil(unknown.filter)
+        }
     }
 
     func testALibraryFileIsItsReadyTitleWithIdentityAndOtherwiseItsFile() throws {
@@ -93,6 +106,12 @@ final class PagePlaceTests: XCTestCase {
                        PagePlace(view: .library, folder: PocketShelf.mark + "/Films"))
         let title = PagePlace(view: .catalog, title: .init(type: "movie", id: "tt1"))
         XCTAssertEqual(places.toServer(title), title)
+    }
+
+    func testAFolderThatHoldsAReadyTitleLiesOnTheDevice() throws {
+        _ = try keep("Films/Film.mp4", type: "movie", id: "tt1")
+        XCTAssertEqual(PocketPlaces(store).toDevice(PagePlace(view: .library, folder: "Films")),
+                       PagePlace(view: .library, folder: "Films"))
     }
 
     private func keep(_ path: String, type: String? = nil, id: String? = nil, season: Int? = nil,

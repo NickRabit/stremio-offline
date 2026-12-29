@@ -42,7 +42,8 @@ public struct PagePlace: Equatable, Sendable {
         guard value["list"].isNull || value["list"].text != nil,
               value["filter"].isNull || value["filter"].text != nil else { return nil }
         let list = value["list"].text
-        let filter = value["filter"].text
+        let offered = value["filter"].text
+        let filter = offered.flatMap { ["all", "movies", "series"].contains($0) ? $0 : nil }
         let title = value["title"]
         let file = value["file"]
         let folder = value["folder"]
@@ -80,7 +81,6 @@ public struct PagePlace: Equatable, Sendable {
             parsedItem = Item(library: library, item: own)
         }
         for words in [list, filter].compactMap({ $0 }) where !Self.fit(words) { return nil }
-        if view == .resume, let filter, !["movie", "series"].contains(filter) { return nil }
         self.init(view: view, list: list, filter: filter, title: parsedTitle, file: parsedFile,
                   folder: parsedFolder, item: parsedItem)
     }
