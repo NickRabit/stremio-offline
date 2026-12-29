@@ -171,6 +171,8 @@ looks the same as online, with only the saved titles in it**, not a separate lis
   phone cuts the filling off. FFmpeg gives the same bytes for the same source, so a later request goes on in the
   middle: from the same process for three minutes after a cut, then from a new one that skips to that place.
   A playlist has no length to go by and starts again.
+- A file that does not name the language of its sound takes the one its source's listing names, as when it is played
+  from the server. Without that a film in the viewer's language would start with subtitles.
 - The queue goes on without a window: when files come, and now and then when iOS allows a refresh, the app opens the
   account used last, takes them in and hands over what is next. It asks not to be put to sleep until that is done.
 - Films come over Wi-Fi only until mobile data are allowed under the list on the Downloads page or in the *General* settings. The system keeps the
