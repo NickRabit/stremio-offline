@@ -176,6 +176,23 @@ import XCTest
         stays(onTheRail: kept)
     }
 
+    func testAFailureThatComesLateLeavesTheFocusOnTheRail() throws {
+        try launch { $0.hold("rows=recent") }
+        XCTAssertTrue(stage.waits(for: "rows=recent"), "Home was not asked for the first row")
+        press(.menu)
+        let first = onTheRail()
+        press(.down)
+        until("Down did not move the rail") {
+            let element = self.focused
+            return element.exists && element.label != first && element.frame.maxX <= 130
+        }
+        let kept = focused.label
+        stage.homeWorks = false
+        stage.release("rows=recent")
+        comes("Try again")
+        stays(onTheRail: kept)
+    }
+
     func testAnotherPageKeepsTheFocus() throws {
         try launch { $0.hold("rows=recent") }
         XCTAssertTrue(stage.waits(for: "rows=recent"), "Home was not asked for the first row")
@@ -252,6 +269,30 @@ import XCTest
         heroSays("Alpha 1")
     }
 
+    func testARefusedRefreshLeadsToTheButton() throws {
+        try launch()
+        stands(on: "Alpha 1")
+        press(.right)
+        stands(on: "Alpha 2")
+        press(.menu)
+        onTheRail()
+        stage.hold("/api/home?rows=$")
+        press(.select)
+        stands(on: "Alpha 2")
+        stage.homeRefuses = true
+        stage.release("/api/home?rows=$")
+        stands(on: "Try again")
+        stays(on: "Try again")
+        press(.menu)
+        stays(onTheRail: onTheRail())
+        press(.right)
+        stands(on: "Try again")
+        stage.homeRefuses = false
+        press(.select)
+        stands(on: "Alpha 2")
+        heroSays("Alpha 2")
+    }
+
     func testTwoFailedRowsLeadToRetryAndThenTheFirstFilm() throws {
         var rows = standard
         rows[0].answer = .broken
@@ -292,17 +333,39 @@ import XCTest
         }
     }
 
+    func testMenuInTheMomentHomeFails() throws {
+        for late in stride(from: 0, through: 0.35, by: 0.05) {
+            try launch { $0.hold("rows=recent") }
+            XCTAssertTrue(stage.waits(for: "rows=recent"), "Home was not asked for the first row")
+            until("the waiting place does not have the focus") { self.focused.exists && self.focused.frame.maxX > 130 }
+            stage.homeWorks = false
+            let stage = stage!
+            DispatchQueue.global().asyncAfter(deadline: .now() + late) { stage.release("rows=recent") }
+            press(.menu)
+            comes("Try again")
+            stays("Menu was lost with the failure \(late) s after it") { self.focused.exists && self.focused.frame.maxX <= 130 }
+            app.terminate()
+        }
+    }
+
     func testTheFilmOpenedFromTheSecondCardIsReplacedAfterItsReturn() throws {
-        try launch()
-        stands(on: "Alpha 1")
-        press(.right)
-        stands(on: "Alpha 2")
-        opens("Alpha 2")
-        var rows = stage.rows
-        rows[0].answer = .films(alpha.filter { $0 != "Alpha 2" })
-        stage.rows = rows
-        press(.menu)
-        stands(on: alpha.filter { $0 != "Alpha 2" })
+        // The new row may come just before the system gives the focus back.
+        for late in stride(from: 0.04, through: 0.13, by: 0.03) {
+            try launch()
+            stands(on: "Alpha 1")
+            press(.right)
+            stands(on: "Alpha 2")
+            opens("Alpha 2")
+            var rows = stage.rows
+            rows[0].answer = .films(alpha.filter { $0 != "Alpha 2" })
+            stage.rows = rows
+            Thread.sleep(forTimeInterval: late)
+            press(.menu)
+            stands(on: "Alpha 3")
+            heroSays("Alpha 3")
+            stays(on: "Alpha 3")
+            app.terminate()
+        }
     }
 
     func testTheWaitingPlaceKeepsItsFocusAndDoesNotOpenAnything() throws {
@@ -417,6 +480,8 @@ import XCTest
         let reads = stage.count("/api/home?rows=recent")
         press(.select)
         XCTAssertTrue(stage.waits(for: "/api/home?rows=recent", atLeast: reads + 1), "the rail did not read Home again")
-        stands(on: alpha.filter { $0 != "Alpha 2" })
+        stands(on: "Alpha 3")
+        heroSays("Alpha 3")
+        stays(on: "Alpha 3")
     }
 }

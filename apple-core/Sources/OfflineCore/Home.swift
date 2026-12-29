@@ -72,7 +72,8 @@ public final class HomeModel {
     public func load() -> Task<Void, Never> {
         tasks.forEach { $0.cancel() }
         loading?.cancel()
-        let task = Task { await load(again: 0) }
+        let dropped = claims
+        let task = Task { await load(again: 0, dropped: dropped) }
         loading = task
         return task
     }
@@ -84,7 +85,8 @@ public final class HomeModel {
         return load()
     }
 
-    private func load(again: Int) async {
+    /// Nobody answers the questions up to `dropped` any more.
+    private func load(again: Int, dropped: Int) async {
         do {
             let order = try await client.home([])["order"].items.filter { $0["id"].text != nil && $0["id"].string != "confirm" }
             try Task.checkCancellation()
@@ -105,7 +107,8 @@ public final class HomeModel {
             let first = slots.filter { $0.isCatalogue && $0.state == .waiting }.prefix(Self.firstCatalogues).map(\.id)
             if !own.isEmpty { try await ask(own) }
             if slots.contains(where: { $0.id == "because" }) { start { try? await $0.ask(["because"]) } }
-            let catalogues = shown + first
+            // The focus may have asked about some of them meanwhile.
+            let catalogues = (shown + first).filter { id in slots.contains { $0.id == id && $0.claim <= dropped } }
             if !catalogues.isEmpty { try? await ask(catalogues) }
             if slots.contains(where: \.stale) { start { await $0.askStale() } }
         } catch let error as ApiError {
@@ -114,7 +117,10 @@ public final class HomeModel {
                 phase = .failed(texts(refused ? "tv_home_unavailable" : "tv_home_load_error"))
             } else if again < Self.refreshWaits.count {
                 do { try await pause(Self.refreshWaits[again]) } catch { return }
-                await load(again: again + 1)
+                await load(again: again + 1, dropped: dropped)
+            } else {
+                for at in slots.indices where slots[at].state == .loading && slots[at].cards.isEmpty && slots[at].claim <= dropped { slots[at].state = slots[at].id == "because" ? .ready : .failed }
+                settle()
             }
         } catch {}
     }
@@ -126,6 +132,7 @@ public final class HomeModel {
 
     /// Reads some rows. An answer older than the newest question about a row is dropped.
     private func ask(_ ids: [String]) async throws {
+        try Task.checkCancellation()
         var asked: [String: Int] = [:]
         for at in slots.indices where ids.contains(slots[at].id) {
             claims += 1
