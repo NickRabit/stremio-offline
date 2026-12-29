@@ -4461,7 +4461,7 @@ const homeBuilder = registerHomeRoutes(app, { ...routeContext, rights: libraryRi
   },
 });
 
-registerDeviceNextRoutes(app, { ...routeContext, cachedMeta, dataOf, favoriteTitles: personal.favoriteTitles, filmIds, learnTitleIdentity, listTitles: listRoutes.titlesOf, listsOf: listRoutes.listsOf, localCopyForDevice, localTitles: listLocalTitles, sizeOf: async (path) => (await describeLibraryPath(libraryKey(path), { stale: true }))?.size, startedTitles: homeBuilder.startedTitles, prefsOf, seriesIds });
+registerDeviceNextRoutes(app, { ...routeContext, cachedMeta, dataOf, favoriteTitles: personal.favoriteTitles, filmIds, learnTitleIdentity, listTitles: listRoutes.titlesOf, listsOf: listRoutes.listsOf, localCopyForDevice, localTitles: listLocalTitles, sizeOf: async (path) => (await describeLibraryPath(libraryKey(path), { stale: true }))?.size, startedTitles: homeBuilder.startedTitles, prefsOf, proxied: (url) => images.proxied(url), seriesIds });
 registerDeviceRoutes(app, {
   ...routeContext,
   stats,

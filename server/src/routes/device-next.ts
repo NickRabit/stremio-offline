@@ -28,6 +28,8 @@ export interface DeviceNextDeps extends RouteContext {
   localTitles(viewer: Viewer): ReadonlyMap<string, string>;
   localCopyForDevice(type: string, id: string, viewer: Viewer): Promise<{ path: string; libraryId: string } | undefined>;
   prefsOf(req: express.Request): { uiLanguage: string };
+  /** The address a client loads a picture from. */
+  proxied(url?: string): string | undefined;
   /** Bytes of a file of the library, when it is known. */
   sizeOf(path: string): Promise<number | undefined>;
   /** Every id the show goes by, its own first. */
@@ -47,7 +49,7 @@ const TRIP_LISTS = 5;
 const TRIP_EPISODES = 10;
 
 export function registerDeviceNextRoutes(app: express.Application, deps: DeviceNextDeps): void {
-  const { store, currentUser, cachedMeta, dataOf, favoriteTitles, filmIds, learnTitleIdentity, listTitles, listsOf, localCopyForDevice, localTitles, prefsOf, requireAccess, seriesIds, sizeOf, startedTitles } = deps;
+  const { store, currentUser, cachedMeta, dataOf, favoriteTitles, filmIds, learnTitleIdentity, listTitles, listsOf, localCopyForDevice, localTitles, prefsOf, proxied, requireAccess, seriesIds, sizeOf, startedTitles } = deps;
 
   const saver = (req: express.Request) => {
     const user = currentUser(req);
@@ -146,6 +148,13 @@ export function registerDeviceNextRoutes(app: express.Application, deps: DeviceN
     const all = [...started.items, ...starred.items, ...listed.flatMap(({ items }) => items)];
     await learnIds(all);
     const local = localTitles(viewer);
+    // A star in the library names no poster, and the same title in a list may.
+    const posters = new Map<string, string>();
+    for (const item of all) for (const id of item.poster ? idsOf(item) : []) if (!posters.has(`${item.type}:${id}`)) posters.set(`${item.type}:${id}`, item.poster!);
+    const pictured = (item: NamedTitle, meta: MetaItem | null) => {
+      const poster = item.poster ?? idsOf(item).map((id) => posters.get(`${item.type}:${id}`)).find(Boolean) ?? proxied(meta?.poster);
+      return poster ? { poster } : {};
+    };
     let films = 0, shows = 0;
     const chosen = once(all).filter((item) => item.type === "movie"
       ? (began.has(item) || !isFilmWatched(data, idsOf(item))) && films++ < TRIP_FILMS : shows++ < TRIP_SHOWS);
@@ -157,12 +166,12 @@ export function registerDeviceNextRoutes(app: express.Application, deps: DeviceN
     const language = prefsOf(req).uiLanguage;
     const titles = await mapBounded(chosen, 4, async (item) => {
       const ids = idsOf(item);
-      const about = { type: item.type, id: item.id, ids, title: item.name, ...(item.poster ? { poster: item.poster } : {}) };
+      const about = { type: item.type, id: item.id, ids, title: item.name };
       const year = Number.parseInt(item.year ?? "", 10) || undefined;
       if (item.type === "movie") {
         const [copy, meta] = await Promise.all([copied("movie", item.id, ids, item.id), cachedMeta("movie", item.id, language, viewer).catch(() => null)]);
         const minutes = runtimeMinutes(meta);
-        return { ...about, ...(year ? { year } : {}), ...(minutes ? { minutes } : {}), ...copy };
+        return { ...about, ...pictured(item, meta), ...(year ? { year } : {}), ...(minutes ? { minutes } : {}), ...copy };
       }
       const { meta, answer } = await nextOf(req, item.id, ids, viewer, TRIP_EPISODES).catch(() => ({ meta: null, answer: undefined }));
       const runtimes = new Map((meta?.videos ?? []).map((video) => [String(video.id ?? "").trim(), video.runtime]));
@@ -170,7 +179,7 @@ export function registerDeviceNextRoutes(app: express.Application, deps: DeviceN
         const minutes = runtimeMinutes({ runtime: runtimes.get(episode.videoId) }) ?? runtimeMinutes(meta);
         return { ...episode, ...(minutes ? { minutes } : {}), ...await copied("series", item.id, ids, episode.videoId) };
       }));
-      return episodes.length ? { ...about, episodes } : undefined;
+      return episodes.length ? { ...about, ...pictured(item, meta), episodes } : undefined;
     });
     requireAccess(req, { permission: "downloadToDevice" });
     res.setHeader("cache-control", "private, no-store");
