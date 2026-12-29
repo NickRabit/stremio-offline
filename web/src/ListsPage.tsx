@@ -45,6 +45,8 @@ interface ListsPageProps {
   /** The rules a phone app chooses sources by, null until they are known. */
   sourceProfiles?: readonly SourceProfile[] | null;
   preferredProfileId?: string;
+  openList?: string | null;
+  onOpenList?: (id: string | null) => void;
 }
 
 const SORTS: Array<{ value: ListSort; label: "lists.sort.manual" | "lists.sort.added" | "lists.sort.year" | "lists.sort.name" }> = [
@@ -56,7 +58,7 @@ const SORTS: Array<{ value: ListSort; label: "lists.sort.manual" | "lists.sort.a
 
 const itemKey = (item: Pick<ListItemView, "type" | "id">) => `${item.type}:${item.id}`;
 
-export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered = false, sourceProfiles = null, preferredProfileId }: ListsPageProps) {
+export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered = false, sourceProfiles = null, preferredProfileId, openList, onOpenList }: ListsPageProps) {
   const { locale } = useI18n();
   const [overview, setOverview] = useState<{
     lists: ListSummary[];
@@ -88,6 +90,11 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
   const arriveAt = useRef<{ id: string; top: number; count: number } | null>(null);
   const selected = useRef(selectedId);
   selected.current = selectedId;
+  const selectionReported = useRef(false);
+  useEffect(() => {
+    if (!selectionReported.current) { selectionReported.current = true; return; }
+    onOpenList?.(selectedId);
+  }, [selectedId, onOpenList]);
   useEffect(() => () => { selected.current = null; }, []);
   usePagePlace("lists", selectedId ?? "", () => ({ id: selectedId, top: covered ? null : window.scrollY, count: items.length }), (place) => {
     arriveAt.current = place.id && place.id !== selectedId ? { id: place.id, top: place.top ?? 0, count: place.count } : null;
@@ -128,6 +135,19 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
   }, [loadOverview]);
 
   useEffect(openOverview, [openOverview]);
+  useEffect(() => {
+    if (openList === undefined) return;
+    if (openList === null) {
+      setSelectedId(null);
+      return;
+    }
+    if (!overview) return;
+    if (overview.lists.some((list) => list.id === openList)) setSelectedId(openList);
+    else {
+      setSelectedId(null);
+      onOpenList?.(null);
+    }
+  }, [openList, overview, onOpenList]);
 
   /** Reads the first `count` titles of the open list and shows them together. A change made here
    *  meanwhile has it read once more; a newer reading takes over, and this one ends with it. */

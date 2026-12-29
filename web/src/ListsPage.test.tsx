@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { ListsPage, TRAKT_POLL_MS } from "./ListsPage";
 import { readPlace, showPlace } from "./page-places";
@@ -70,6 +70,58 @@ const menuAction = async (name: string, action: string) => {
 };
 
 describe("ListsPage", () => {
+  function RequestedList({ onOpenList }: { onOpenList?: (id: string | null) => void }) {
+    const [openList, setOpenList] = useState<string | null>("a");
+    return <ListsPage openList={openList} onOpenList={(id) => { onOpenList?.(id); setOpenList(id); }}
+      shape="poster" onToggleShape={() => undefined} onOpenTitle={() => undefined}/>;
+  }
+
+  it("opens a list asked for by its parent and reports what is open", async () => {
+    vi.spyOn(api, "lists").mockResolvedValue({
+      available: true, mdblist: false, tmdb: false, lists: [list({ id: "a", name: "Mine" })],
+    });
+    vi.spyOn(api, "list").mockResolvedValue({ list: list({ id: "a", name: "Mine" }), items: [], total: 0 });
+    const onOpenList = vi.fn();
+    await act(async () => {
+      root.render(<ListsPage openList="a" onOpenList={onOpenList} shape="poster" onToggleShape={() => undefined} onOpenTitle={() => undefined}/>);
+    });
+    await flush();
+    expect(host.querySelector(".list-detail-heading h2")?.textContent).toBe("Mine");
+    expect(onOpenList).toHaveBeenLastCalledWith("a");
+  });
+
+  it("stays on the overview when the list asked for is gone", async () => {
+    vi.spyOn(api, "lists").mockResolvedValue({
+      available: true, mdblist: false, tmdb: false, lists: [list({ id: "a", name: "Mine" })],
+    });
+    const get = vi.spyOn(api, "list");
+    const onOpenList = vi.fn();
+    await act(async () => {
+      root.render(<ListsPage openList="missing" onOpenList={onOpenList} shape="poster" onToggleShape={() => undefined} onOpenTitle={() => undefined}/>);
+    });
+    await flush();
+    expect(host.querySelector(".list-detail-view")).toBeNull();
+    expect(host.querySelector(".lists-view")).not.toBeNull();
+    expect(get).not.toHaveBeenCalled();
+    expect(onOpenList).toHaveBeenLastCalledWith(null);
+  });
+
+  it("keeps a requested list through a failed overview and opens it after Try again", async () => {
+    const onOpenList = vi.fn();
+    vi.spyOn(api, "lists").mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue({ available: true, mdblist: false, tmdb: false, lists: [list({ id: "a", name: "Mine" })] });
+    vi.spyOn(api, "list").mockResolvedValue({ list: list({ id: "a", name: "Mine" }), items: [], total: 0 });
+    await act(async () => { root.render(<RequestedList onOpenList={onOpenList}/>); });
+    await flush();
+    expect(host.querySelector(".list-detail-view")).toBeNull();
+    expect(host.textContent).toContain("offline");
+    expect(onOpenList).not.toHaveBeenCalledWith(null);
+    await act(async () => { host.querySelector<HTMLButtonElement>(".empty button")!.click(); });
+    await flush();
+    expect(host.querySelector(".list-detail-heading h2")?.textContent).toBe("Mine");
+    expect(onOpenList).toHaveBeenLastCalledWith("a");
+  });
+
   it("groups own and shared lists with counts and owner names", async () => {
     vi.spyOn(api, "lists").mockResolvedValue({
       available: true,
