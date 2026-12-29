@@ -34,7 +34,7 @@ import { RecentBytes } from "../recent-bytes.js";
 import { ASS_TYPE, decodeSubtitle, isAss, spelledForRenderer, subtitleVtt, toWebVtt } from "../subtitle-text.js";
 import { shiftVtt, transformVtt } from "../vtt.js";
 import { listedLocalCopyEvidence } from "../local-copy-admission.js";
-import { listedAddonSourceEvidence } from "../source-addon-evidence.js";
+import { listedAddonSourceEvidence, onlineVideoFacts } from "../source-addon-evidence.js";
 import { ruleSnapshots, ruleVerdictsForProfiles, sourceVideoFacts } from "../source-rule-verdict.js";
 import { asyncRoute, routeDisconnectSignal, viewerOf, type RouteContext } from "./context.js";
 
@@ -681,7 +681,7 @@ export function registerCatalogRoutes(app: express.Application, deps: CatalogDep
       res.setHeader("cache-control", "private, no-store").json(listed.map((stream, index) => {
         const candidate = candidates[index];
         const verdict = candidate === undefined ? undefined : verdicts.get(candidate.sourceId);
-        const facts = candidate === undefined ? undefined : videoFacts.get(candidate.sourceId);
+        const facts = candidate === undefined ? onlineVideoFacts(items[index]!) : videoFacts.get(candidate.sourceId);
         return {
           ...stream,
           // With the switch off a player has nothing to try.

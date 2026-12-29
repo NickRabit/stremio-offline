@@ -95,7 +95,7 @@ whole show say how much room is left for films.
   long show open the app now and then. If you throw the app out of the app switcher, it stops
   and goes on when you open the app again.
 - If you would rather watch it, **Keep the display on while saving** in **Settings → General** stops the display
-  from turning off by itself. New in 0.9.28.
+  from turning off by itself. New in 0.9.30.
 - A torrent has to be downloaded into the server's library first.
 
 **Downloads** shows only what is still on its way. **Remove unfinished** clears that and leaves
@@ -133,7 +133,7 @@ brings it when you next open the app.
 
 ### Favourites and Continue watching
 
-New in 0.9.24. Both pages have a button with a phone, next to the one that changes the shape of the pictures.
+New in 0.9.30. Both pages have a button with a phone, next to the one that changes the shape of the pictures.
 
 - **Favourites** behave like a list: star a film on the television and the phone brings it.
 - **Continue watching** brings the five titles you started last. What you finish, or what newer titles
@@ -143,7 +143,7 @@ New in 0.9.24. Both pages have a button with a phone, next to the one that chang
 
 ### A trip
 
-New in 0.9.28. Open **Downloads** and choose **Pack for a trip**. Say how many hours you will be away and how much space
+New in 0.9.30. Open **Downloads** and choose **Pack for a trip**. Say how many hours you will be away and how much space
 the films may take, and the app offers what you have begun, your favourites and your lists until the hours are full.
 
 - Tick or untick any title before you confirm. What is in the device already counts, too.

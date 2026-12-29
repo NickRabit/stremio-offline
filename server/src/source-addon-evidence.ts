@@ -4,6 +4,7 @@ import type { MediaInfo, Track } from "./probe.js";
 import { streamLanguages, streamSize } from "./ranking.js";
 import type { SourceEvidenceCandidateV1, SourceFact } from "./source-evidence.js";
 import type { ReleaseKind, VideoCodec, VideoRange } from "./source-policy.js";
+import type { VideoFacts } from "./api-types.js";
 import type { StreamItem, SubtitleItem } from "./types.js";
 import { videoResolutionClass } from "./video-resolution.js";
 
@@ -197,6 +198,21 @@ export function videoRangeFromListing(stream: StreamItem): SourceFact<VideoRange
     }
   }
   return unknown();
+}
+
+/** What an online-only source says of its picture. It has no address or hash, so it is no candidate
+ *  for the rules or a download; a viewer choosing what to play still wants to know. */
+export function onlineVideoFacts(stream: StreamItem): VideoFacts | undefined {
+  if (!stream.onlineSource) return undefined;
+  const heightPixels = heightFromListing(stream);
+  const codec = videoCodecFromListing(stream);
+  const range = videoRangeFromListing(stream);
+  const facts: VideoFacts = {
+    ...(heightPixels === undefined ? {} : { heightPixels }),
+    ...(codec.evidence === "unknown" || codec.value === null || codec.value === "other" ? {} : { codec: codec.value }),
+    ...(range.evidence === "unknown" || range.value === "sdr" ? {} : { range: range.value }),
+  };
+  return Object.keys(facts).length ? facts : undefined;
 }
 
 export function releaseKindFromListing(stream: StreamItem): SourceFact<ReleaseKind | null> {
