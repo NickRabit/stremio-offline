@@ -45,16 +45,23 @@ function stage(misses, { stale = 0, broken = 0 } = {}) {
     jobs: async () => [state.attempt > misses ? fine : lost],
     annotations: says(LOST),
     isSuperseded: newest,
-    rerun: async () => { state.reruns += 1; state.attempt += 1; state.stale = stale; },
+    rerun: async () => {
+      if (state.stale > 0) throw new Error("started again before the last start showed");
+      state.reruns += 1; 
+      state.attempt += 1;
+      state.stale = stale;
+    },
   };
 }
 const quiet = { pause: async () => {}, log: () => {} };
 
 test("a run is followed until it gets a machine, and each miss starts it once", async () => {
   for (const options of [{}, { stale: 2 }, { broken: 3 }]) {
+    const lines = [];
     const api = stage(2, options);
-    assert.equal(await follow(api, quiet), true);
+    assert.equal(await follow(api, { ...quiet, log: (line) => lines.push(line) }), true);
     assert.equal(api.state.reruns, 2);
+    assert.equal(lines.filter((line) => /did not answer/.test(line)).length, options.broken ?? 0, lines.join("\n"));
   }
 });
 
@@ -65,7 +72,13 @@ test("it stops with a failure when there never is a machine or GitHub stays sile
   await assert.rejects(follow(stage(1, { broken: Infinity }), quiet), /502/);
 });
 
-test("only a newer run of the same pull request branch takes the place of a run", async () => {
+test("only the lost jobs are started again, never the whole run", async () => {
+  const calls = [];
+  await github("o/r", "9", (args) => { calls.push(args); return ""; }).rerun();
+  assert.deepEqual(calls, [["-X", "POST", "repos/o/r/actions/runs/9/rerun-failed-jobs"]]);
+});
+
+test("only a newer run of the same branch takes the place of a run", async () => {
   const mine = { ...run({ event: "pull_request" }), workflow_id: 7, run_number: 5, head_branch: "a&b", head_repository: { full_name: "o/r" } };
   const asked = [];
   const answer = (runs) => github("o/r", "9", (args) => { asked.push(args[0]); return JSON.stringify({ workflow_runs: runs }); });
@@ -73,7 +86,9 @@ test("only a newer run of the same pull request branch takes the place of a run"
   assert.match(asked[0], /workflows\/7\/runs\?branch=a%26b&event=pull_request/);
   assert.equal(await answer([{ ...mine, run_number: 6 }]).isSuperseded(mine), true);
   assert.equal(await answer([{ ...mine, run_number: 6, head_repository: { full_name: "x/r" } }]).isSuperseded(mine), false);
-  assert.equal(await answer([{ ...mine, run_number: 6 }]).isSuperseded({ ...mine, event: "push" }), false);
+  const pushed = { ...mine, event: "push", head_branch: "main" };
+  assert.equal(await answer([{ ...pushed, run_number: 6 }]).isSuperseded(pushed), true);
+  assert.equal(await answer([{ ...pushed, run_number: 6 }]).isSuperseded({ ...pushed, event: "workflow_dispatch" }), false);
 });
 
 test("the workflow follows every workflow that needs a Mac and can do nothing but start runs", () => {

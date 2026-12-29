@@ -24,7 +24,8 @@ export async function decide(run, jobs, annotationsOf, isSuperseded) {
     if (!lost) return { action: "stop", reason: `"${job.name}" ended for another reason` };
   }
   if (run.run_attempt >= MAX_ATTEMPTS) return { action: "stop", reason: `no machine in ${run.run_attempt} attempts`, gaveUp: true };
-  // Starting an older run of a pull request would cancel the newer one: they share a concurrency group.
+  // An older run of a pull request or of main shares a concurrency group with the newer one: it would
+  // cancel it, or take the Mac it waits for.
   if (await isSuperseded(run)) return { action: "stop", reason: "a newer run took its place" };
   return { action: "rerun", jobs: failed.map((job) => job.name) };
 }
@@ -68,7 +69,8 @@ export function github(repository, id, call) {
     jobs: async () => get(`actions/runs/${id}/jobs?per_page=100`).jobs,
     annotations: async (job) => get(`check-runs/${job.id}/annotations`).map(({ message }) => message),
     isSuperseded: async (run) => {
-      if (run.event !== "pull_request") return false;
+      // Runs started by hand are each for something else, though all of them are on main.
+      if (!["pull_request", "push"].includes(run.event)) return false;
       const query = new URLSearchParams({ branch: run.head_branch, event: run.event, per_page: "20" });
       const { workflow_runs: runs } = get(`actions/workflows/${run.workflow_id}/runs?${query}`);
       return runs.some((other) => other.run_number > run.run_number

@@ -492,8 +492,8 @@ cache effectiveness. Configuration caching is not enabled.
 
 Release packages build alongside the Docker image after version validation. Each
 package job verifies its output before uploading a run-local artifact, including
-the corresponding FFmpeg sources. Only the publishing job has release write access;
-it waits for the image workflow, the scan of the Android TV libraries and all package
+the corresponding FFmpeg sources. Only the jobs that publish have release write access;
+the release waits for the image workflow, the scan of the Android TV libraries and all package
 jobs except the macOS one. Missing Android signing secrets fail the release unless `RELEASE_WITHOUT_APK`
 names its tag. GitHub Release publication waits for
 all those package checks; Docker publication retains its existing CI and image checks.
