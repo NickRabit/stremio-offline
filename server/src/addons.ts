@@ -652,7 +652,7 @@ const cacheImdbTarget = (key: string, imdb: string | null): void => {
 function numberedImdb(meta: MetaItem, id: string, imdb: string): string | null {
   const video = Array.isArray(meta.videos) && meta.id !== id ? meta.videos.find((entry) => entry?.id === id) : undefined;
   if (!video) return imdb;
-  const { season, episode } = video;
+  const { season, episode = video.number } = video;
   return Number.isInteger(season) && Number.isInteger(episode) ? `${imdb}:${season}:${episode}` : null;
 }
 

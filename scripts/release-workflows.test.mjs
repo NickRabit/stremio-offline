@@ -21,6 +21,18 @@ const step = (job, name) => {
 const scanStep = (job) => job.steps.find((item) => item.uses?.startsWith("aquasecurity/trivy-action@"));
 const digest = (letter) => `sha256:${letter.repeat(64)}`;
 
+test("the image and the desktop apps carry the same FFmpeg, whose source a release attaches", () => {
+  const files = ["Dockerfile", ...["", "-win", "-linux"].map((name) => `desktop/scripts/build-ffmpeg${name}.sh`)];
+  const pins = files.map((file) => {
+    const text = readFileSync(join(ROOT, file), "utf8");
+    return [/FFMPEG_VERSION=(\d[\d.]+)/, /FFMPEG_SHA256=([0-9a-f]{64})/].map((pin) => pin.exec(text)?.[1]);
+  });
+  for (const [index, pin] of pins.entries()) {
+    assert.ok(pin.every(Boolean), files[index]);
+    assert.deepEqual(pin, pins[0], files[index]);
+  }
+});
+
 test("no tag is applied unless both scans succeeded", () => {
   assert.deepEqual(image.scan.strategy.matrix.platform, ["linux/amd64", "linux/arm64"]);
   assert.ok(image.manifest.needs.includes("scan"));

@@ -814,7 +814,9 @@ Revisit when Ubuntu's x264 or FFmpeg package changes: rerun the check
 `docker run --platform linux/arm64 ubuntu:26.04` + `ffmpeg -f lavfi -i
 testsrc=duration=2 -c:v libx264 -f null -` on an Apple-silicon Docker, then
 move the runtime stage, `docs/licensing.md` and `libatomic1` (26.04 does not
-ship it either).
+ship it either). Since 0.9.30 the image no longer waits for this to get a newer
+FFmpeg: 6.1 could not seek in HLS made of fMP4 pieces, so the release the desktop
+apps carry is built against 24.04's own x264 and VAAPI (`scripts/build-image-ffmpeg.sh`).
 
 ### Android TV
 

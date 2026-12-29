@@ -176,7 +176,7 @@ test("an episode named in the addon's own way takes its numbering from the show'
       { id: `${show}:p11`, season: 1, episode: 1 },
       { id: `${show}:p12`, season: 2, episode: 5 },
       { id: `${show}:p13`, title: "No numbering" },
-      { id: `${show}:p10`, season: 0, episode: 3 },
+      { id: `${show}:p10`, season: 0, number: 3 },
     ] } });
   });
   const others = async (id: string) => (await streamCandidates([meta, direct, imdbOnly], "series", id))
