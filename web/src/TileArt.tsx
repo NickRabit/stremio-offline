@@ -1,5 +1,6 @@
 import { useRef, useState, type ReactNode, type RefObject, type SyntheticEvent } from "react";
 import { useArtworkWatched, useNearScreen } from "./artwork-proximity";
+import { drawing, holdPicture, isHeld } from "./held-pictures";
 import { remoteTileArtwork } from "./remote-artwork";
 import { fitFor, pickTileArt, type TileFit } from "./tile-shape";
 import type { TileShape } from "./types";
@@ -25,7 +26,7 @@ export function forgetKnownSizes(): void {
 /** A folder that stands for several films: their posters as one small mosaic instead of a
  *  single picture. Fewer than two posters is not a mosaic, and the caller falls back to the
  *  folder's own artwork. `label` names it for a screen reader; the folder name stays beside it. */
-export function PosterMosaic({ posters, label, fallback = null }: { posters: string[]; label: string; fallback?: ReactNode }) {
+export function PosterMosaic({ posters, label, fallback = null, hold = false }: { posters: string[]; label: string; fallback?: ReactNode; hold?: boolean }) {
   const identity = JSON.stringify(posters);
   const [failure, setFailure] = useState({ identity, urls: [] as string[] });
   const failed = failure.identity === identity ? failure.urls : [];
@@ -35,11 +36,11 @@ export function PosterMosaic({ posters, label, fallback = null }: { posters: str
   const near = useNearScreen(frame, posters.length < 2 ? undefined : identity);
   if (posters.length < 2) return null;
   if (!available.length) return <>{fallback}</>;
-  if (watched && !near) return <ArtWait frame={frame}/>;
+  if (watched && !near && !available.every(isHeld)) return <ArtWait frame={frame}/>;
   const onError = (url: string) => setFailure((previous) => ({ identity, urls: [...(previous.identity === identity ? previous.urls : []), url] }));
-  if (available.length === 1) return <img key={available[0]} src={available[0]} alt="" loading="lazy" decoding="async" onError={() => onError(available[0])}/>;
+  if (available.length === 1) return <img key={available[0]} src={available[0]} alt="" {...drawing(available[0])} onLoad={hold ? () => holdPicture(available[0]) : undefined} onError={() => onError(available[0])}/>;
   return <span className="library-preview-collage" role="img" aria-label={label}>
-    {available.map((poster) => <img key={poster} src={poster} alt="" loading="lazy" decoding="async" onError={() => onError(poster)}/>)}
+    {available.map((poster) => <img key={poster} src={poster} alt="" {...drawing(poster)} onLoad={hold ? () => holdPicture(poster) : undefined} onError={() => onError(poster)}/>)}
   </span>;
 }
 
@@ -61,13 +62,15 @@ function ArtWait({ frame }: { frame: RefObject<HTMLElement | null> }) {
   return <span ref={frame} className="tile-art-wait" aria-hidden="true"/>;
 }
 
-export function TileArt({ shape, poster, wide, fallback, eager = false }: {
+export function TileArt({ shape, poster, wide, fallback, eager = false, hold = false }: {
   shape: TileShape;
   poster?: string;
   wide?: string;
   /** Drawn when the title has neither picture. */
   fallback: ReactNode;
   eager?: boolean;
+  /** Kept ready for the next visit of the page. */
+  hold?: boolean;
 }) {
   const identity = JSON.stringify([poster, wide]);
   const [failure, setFailure] = useState({ identity, urls: [] as string[] });
@@ -90,6 +93,7 @@ export function TileArt({ shape, poster, wide, fallback, eager = false }: {
     const width = event.currentTarget.naturalWidth;
     const height = event.currentTarget.naturalHeight;
     rememberSize(url, width, height);
+    if (hold) holdPicture(url);
     own.current = { url, width, height };
     if (fitFor(shape, width, height) !== effectiveFit) setRefit((count) => count + 1);
   };
@@ -97,10 +101,11 @@ export function TileArt({ shape, poster, wide, fallback, eager = false }: {
     if (url) setFailure((previous) => ({ identity, urls: [...(previous.identity === identity ? previous.urls : []), url] }));
   };
   if (!url) return <>{fallback}</>;
-  if (watched && !eager && !near) return <ArtWait frame={main}/>;
-  const loading = eager || near ? "eager" : "lazy";
+  const { loading: natural, decoding } = drawing(url);
+  if (watched && !eager && !near && !isHeld(url)) return <ArtWait frame={main}/>;
+  const loading = eager || near ? "eager" : natural;
   return <>
-    {effectiveFit === "contain" && <img key={`blur:${url}`} className="tile-blur" src={url} alt="" aria-hidden="true" loading={loading} decoding="async"/>}
-    <img key={url} ref={main as RefObject<HTMLImageElement | null>} className={effectiveFit === "contain" ? "tile-fit" : undefined} src={url} alt="" loading={loading} decoding="async" onLoad={onLoad} onError={onError}/>
+    {effectiveFit === "contain" && <img key={`blur:${url}`} className="tile-blur" src={url} alt="" aria-hidden="true" loading={loading} decoding={decoding}/>}
+    <img key={url} ref={main as RefObject<HTMLImageElement | null>} className={effectiveFit === "contain" ? "tile-fit" : undefined} src={url} alt="" loading={loading} decoding={decoding} onLoad={onLoad} onError={onError}/>
   </>;
 }

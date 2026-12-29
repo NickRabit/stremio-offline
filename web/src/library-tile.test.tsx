@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { ChevronRight, FolderOpen, HardDrive } from "lucide-react";
+import { forgetHeldPictures, isHeld } from "./held-pictures";
 import { LibraryTile } from "./library-tile";
+import { TileArt } from "./TileArt";
 import { setLocale } from "./i18n";
 
 let root: Root;
@@ -17,6 +19,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  forgetHeldPictures();
   act(() => root.unmount());
   host.remove();
 });
@@ -46,6 +49,24 @@ describe("LibraryTile", () => {
     expect(copy.querySelector("strong")!.textContent).toBe("Films");
     expect(copy.querySelector("small")!.textContent).toBe("Movies · 12 files");
     expect(button.querySelector(".library-action")!.textContent).toContain("Open folder");
+  });
+
+  it("draws a picture seen before in the first frame of the next visit", async () => {
+    const tile = <LibraryTile name="Films" meta="Movies" posters={["a", "b"]} mosaic="/api/library/mosaic?key=lib&v=1" fallback={<HardDrive/>} action={action} onOpen={vi.fn()}/>;
+    const drawn = () => [...host.querySelectorAll("img")].map((image) => [image.getAttribute("src"), image.getAttribute("loading"), image.getAttribute("decoding")]);
+    const fan = "/api/library/mosaic?key=lib&v=1&shape=poster";
+    await render(tile);
+    expect(drawn()).toEqual([["a", "lazy", "async"], [fan, "lazy", "async"]]);
+    await act(async () => { host.querySelectorAll("img")[1].dispatchEvent(new Event("load")); });
+    await render(<></>);
+    await render(tile);
+    expect(drawn(), "no poster flashes under the composed picture").toEqual([[fan, "eager", "sync"]]);
+  });
+
+  it("holds the picture of a tile only where it is asked to", async () => {
+    await render(<><TileArt shape="poster" poster="plain" fallback={null}/><TileArt hold shape="poster" poster="kept" fallback={null}/></>);
+    await act(async () => { for (const image of host.querySelectorAll("img")) image.dispatchEvent(new Event("load")); });
+    expect([isHeld("plain"), isHeld("kept")]).toEqual([false, true]);
   });
 
   it("falls back to the given icon when the library has no picture", async () => {

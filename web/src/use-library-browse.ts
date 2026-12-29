@@ -28,6 +28,8 @@ export interface LibraryBrowse {
   /** Repeats the read that failed: the next page, or the listing itself. */
   retry(): Promise<void>;
   location(): string;
+  /** Takes the libraries read ahead, to be drawn until the first listing answers. */
+  prime(page: BrowseResult): void;
 }
 
 const PAGE = 60;
@@ -45,6 +47,7 @@ const withoutRepeats = (items: BrowseItem[]) => {
 export function useLibraryBrowse(options: LibraryBrowseOptions): LibraryBrowse {
   const { ready, active, applied, path, query, sort, desc, unconfirmed, status, groupSeries, series, scanEpoch, fail } = options;
   const [browse, setBrowse] = useState<BrowseResult | null>(null);
+  const [ahead, setAhead] = useState<BrowseResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   /** Which read `failed` speaks of. */
@@ -142,6 +145,13 @@ export function useLibraryBrowse(options: LibraryBrowseOptions): LibraryBrowse {
 
   const location = useCallback(() => browseLocation.current, []);
 
+  // Libraries keep their own order whatever the sort; other rows could jump when the listing comes.
+  const prime = useCallback((page: BrowseResult) => {
+    if (page.items.length === page.total && page.items.every((item) => item.kind === "library")) setAhead(page);
+  }, []);
+  useEffect(() => { if (!ready) setAhead(null); }, [ready]);
+  const first = !browse && !failed && applied && !path && !query && !unconfirmed && !status && series === undefined ? ahead : null;
+
   const readQuery = useRef(query);
   // The first listing waits for that apply: an account that sorts by size must not see the
   // name order first and then watch it jump.
@@ -179,5 +189,5 @@ export function useLibraryBrowse(options: LibraryBrowseOptions): LibraryBrowse {
     return () => clearTimeout(timer);
   }, [active, browse, path, query, sort, desc, unconfirmed, status, groupSeries, series]);
 
-  return { browse, busy, failed, load, refresh, retry, location };
+  return { browse: browse ?? first, busy, failed, load, refresh, retry, location, prime };
 }

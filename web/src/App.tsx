@@ -1658,7 +1658,7 @@ export function App() {
     onError: fail,
   });
   const {
-    browse, busy: browseBusy, failed: browseFailed, load: loadBrowse, refresh: refreshBrowse, retry: retryBrowse, location: browseLocation,
+    browse, busy: browseBusy, failed: browseFailed, load: loadBrowse, refresh: refreshBrowse, retry: retryBrowse, location: browseLocation, prime: primeBrowse,
   } = useLibraryBrowse({
     ready,
     active: view === "library",
@@ -2783,6 +2783,8 @@ export function App() {
     }, playerOpen || first ? 0 : 900);
     return () => clearTimeout(timer);
   }, [ready, view, playerOpen]);
+  const libraryShape = useRef(settings.libraryTileShape);
+  libraryShape.current = settings.libraryTileShape;
   // While the user is somewhere other than the library, idle time goes into the root listing
   // and the pictures it will draw, so the first visit finds them warm. Best-effort: the
   // ordinary request on entry stays the authoritative one, and a cancelled pass starts nothing.
@@ -2795,7 +2797,8 @@ export function App() {
       started = true;
       libraryPrewarmStarted.current = true;
       void api.browse({ path: "", limit: 20, prewarm: true })
-        .then((page) => preloadLibraryPosters(page.items, { signal: controller.signal }))
+        .then((page) => { if (!controller.signal.aborted) primeBrowse(page); return page; })
+        .then((page) => preloadLibraryPosters(page.items, { signal: controller.signal, shape: libraryShape.current }))
         .catch(() => undefined);
     });
     return () => { controller.abort(); cancelIdle(); if (!started) libraryPrewarmStarted.current = false; };
@@ -6117,10 +6120,10 @@ export function App() {
                     }}
                     art={<>
                       {item.mosaic
-                        ? <TileArt shape={settings.libraryTileShape} poster={remoteMosaicArtwork(item.mosaic, settings.libraryTileShape)} wide={item.poster ?? item.wide} fallback={<FolderOpen/>}/>
+                        ? <TileArt hold shape={settings.libraryTileShape} poster={remoteMosaicArtwork(item.mosaic, settings.libraryTileShape)} wide={item.poster ?? item.wide} fallback={<FolderOpen/>}/>
                         : (item.posters?.length ?? 0) > 1
-                          ? <PosterMosaic posters={item.posters ?? []} label={t("library.mosaicAlt", { count: item.posters?.length ?? 0 })}/>
-                          : <TileArt shape={settings.libraryTileShape} poster={item.poster} wide={item.wide} fallback={<FolderOpen/>}/>}
+                          ? <PosterMosaic hold posters={item.posters ?? []} label={t("library.mosaicAlt", { count: item.posters?.length ?? 0 })}/>
+                          : <TileArt hold shape={settings.libraryTileShape} poster={item.poster} wide={item.wide} fallback={<FolderOpen/>}/>}
                       <i className="browse-badge">{item.fileCount}</i>{item.favorite && <i className="fav-mark"><Star/></i>}
                       <HereMark path={item.path}/>
                     </>}
@@ -6152,15 +6155,15 @@ export function App() {
                 ? <LibraryItem key={item.path} dataPath={item.path} onOpen={() => { if (!selectionMode) openSeriesGroup(item); }}
                     art={<>
                       {item.posters.length > 1
-                        ? <PosterMosaic posters={item.posters} label={t("library.mosaicAlt", { count: item.posters.length })}/>
-                        : <TileArt shape={settings.libraryTileShape} poster={item.posters[0]} fallback={<Layers/>}/>}
+                        ? <PosterMosaic hold posters={item.posters} label={t("library.mosaicAlt", { count: item.posters.length })}/>
+                        : <TileArt hold shape={settings.libraryTileShape} poster={item.posters[0]} fallback={<Layers/>}/>}
                       <i className="browse-badge">{item.filmCount}</i>
                     </>}
                     title={item.name} meta={t("filmSeries.films", { count: item.filmCount })}
                     action={<><FolderOpen/> {t("library.openFolder")} <ChevronRight/></>}/>
                 : <LibraryItem key={item.path} focused={browseFocus === item.path} selected={selectedPaths.has(item.path)} dataPath={item.path}
                     onOpen={() => selectionMode ? toggleSelection(item.path) : openLocalDetail(item)}
-                    art={<><TileArt shape={settings.libraryTileShape} poster={item.poster} wide={item.wide} fallback={<Film/>}/>{item.favorite && <i className="fav-mark"><Star/></i>}
+                    art={<><TileArt hold shape={settings.libraryTileShape} poster={item.poster} wide={item.wide} fallback={<Film/>}/>{item.favorite && <i className="fav-mark"><Star/></i>}
                       <HereMark path={item.path}/>
                       {browseFocus === item.path && <i className="browse-focus-mark">{t("library.thisFile")}</i>}
                       {item.progress && <i className="resume-bar"><i style={{ width: `${Math.min(100, Math.round(item.progress.position / (item.progress.duration || 1) * 100))}%` }}/></i>}</>}
