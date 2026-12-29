@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { drmFor, forgetBrowserDrm, offerOnline, onlineRefusal, pickOnlineTracks, sameTrack } from "./online-playback";
+import { drmFor, forgetBrowserDrm, offerOnline, onlineRefusal, pickOnlineTracks, sameTrack, variantFor } from "./online-playback";
 import { setLocale } from "./i18n";
 import { en } from "./i18n/en";
 import { canQueue, isAddonNotice, noticeText, streamBadge } from "./streams";
@@ -35,6 +35,18 @@ describe("offering online films", () => {
     const { drm: _, ...handle } = online().online!;
     expect(drmFor(online({ online: handle }), ["widevine"])).toBe("widevine");
     expect(drmFor(online({ online: handle }), ["fairplay"])).toBeUndefined();
+  });
+
+  it("uses the protocol an addon offered without changing older handles", () => {
+    expect(variantFor(online(), ["fairplay"])).toEqual({ drm: "fairplay", protocol: "hls" });
+    const fairplayDash = online({
+      online: {
+        version: 1, kind: "online-drm", provider: "demo", assetId: "one", sourceId: "film",
+        drm: ["widevine", "fairplay"], variants: [{ drm: "fairplay", protocol: "dash" }],
+      },
+    });
+    expect(variantFor(fairplayDash, ["fairplay"])).toEqual({ drm: "fairplay", protocol: "dash" });
+    expect(variantFor(fairplayDash, ["widevine"])).toBeUndefined();
   });
 
   it("asks the browser nothing without an online source, and only once with one", async () => {

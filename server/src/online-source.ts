@@ -1,6 +1,11 @@
-import type { OnlineDrm, OnlineSourceRef } from "./types.js";
+import type { OnlineDrm, OnlineProtocol, OnlineSourceRef, OnlineVariant } from "./types.js";
 
 export const ONLINE_DRM: readonly OnlineDrm[] = ["widevine", "fairplay"];
+export const ONLINE_PROTOCOL: Readonly<Record<OnlineDrm, OnlineProtocol>> = { widevine: "dash", fairplay: "hls" };
+const PROTECTIONS: Readonly<Record<OnlineDrm, readonly OnlineProtocol[]>> = {
+  widevine: ["dash"],
+  fairplay: ["hls", "dash"],
+};
 
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const ASSET = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;
@@ -16,13 +21,26 @@ export function onlineSourceOf(stream: { onlineSource?: unknown } | undefined): 
   if (typeof source.provider !== "string" || !IDENTIFIER.test(source.provider)) return undefined;
   if (typeof source.sourceId !== "string" || !IDENTIFIER.test(source.sourceId)) return undefined;
   if (typeof source.assetId !== "string" || !ASSET.test(source.assetId)) return undefined;
-  const drm = Array.isArray(source.drm) ? ONLINE_DRM.filter((name) => (source.drm as unknown[]).includes(name)) : [];
+  const named = Array.isArray(source.drm) ? ONLINE_DRM.filter((name) => (source.drm as unknown[]).includes(name)) : [];
+  const variants = Array.isArray(source.variants)
+    ? (source.variants as unknown[]).flatMap((value): OnlineVariant[] => {
+      if (!value || typeof value !== "object" || Array.isArray(value)) return [];
+      const one = value as Record<string, unknown>;
+      const name = one.drm as OnlineDrm;
+      const protocol = one.protocol as OnlineProtocol;
+      return PROTECTIONS[name]?.includes(protocol) ? [{ drm: name, protocol }] : [];
+    }).filter((entry, index, all) => all.findIndex((one) => one.drm === entry.drm && one.protocol === entry.protocol) === index)
+    : [];
+  // An app that knows no `variants` goes by `drm` alone and asks for the usual format, so only
+  // what comes in that one is named there.
+  const drm = variants.length ? ONLINE_DRM.filter((name) => variants.some((one) => one.drm === name && one.protocol === ONLINE_PROTOCOL[name])) : named;
   return {
     version: 1,
     kind: source.kind,
     provider: source.provider,
     assetId: source.assetId,
     sourceId: source.sourceId,
-    ...(drm.length ? { drm } : {}),
+    ...(drm.length || variants.length ? { drm } : {}),
+    ...(variants.length ? { variants } : {}),
   };
 }

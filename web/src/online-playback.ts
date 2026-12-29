@@ -1,6 +1,6 @@
 import { t } from "./i18n";
 import { languageCode } from "./languages";
-import type { OnlineDrm, Stream, Track } from "./types";
+import type { OnlineDrm, OnlineProtocol, OnlineVariant, Stream, Track } from "./types";
 
 const PROBES: Record<OnlineDrm, { system: string; initDataTypes: string[] }> = {
   widevine: { system: "com.widevine.alpha", initDataTypes: ["cenc"] },
@@ -25,9 +25,20 @@ let detected: Promise<OnlineDrm[]> | undefined;
 export const browserDrm = (): Promise<OnlineDrm[]> => detected ??= detect();
 export const forgetBrowserDrm = (): void => { detected = undefined; };
 
+const defaultProtocol: Record<OnlineDrm, OnlineProtocol> = { widevine: "dash", fairplay: "hls" };
+
+/** The exact protection and protocol pairs an addon offered. Old handles carry only a protection. */
+export const variantsFor = (stream: Stream): OnlineVariant[] => stream.online?.variants?.length
+  ? stream.online.variants
+  : (stream.online?.drm ?? ["widevine"]).map((drm) => ({ drm, protocol: defaultProtocol[drm] }));
+
+/** The first offered pair this browser can play. */
+export const variantFor = (stream: Stream, supported: readonly OnlineDrm[]): OnlineVariant | undefined =>
+  variantsFor(stream).find(({ drm }) => supported.includes(drm));
+
 /** The protection a source is played under here, or nothing when this browser has none it comes in. */
 export const drmFor = (stream: Stream, supported: readonly OnlineDrm[]): OnlineDrm | undefined =>
-  (stream.online?.drm ?? ["widevine"]).find((drm) => supported.includes(drm));
+  variantFor(stream, supported)?.drm;
 
 /** It lives at the service: there is no file anybody could copy. */
 const NOTHING_TO_COPY = { rename: false, move: false, delete: false, identify: false, writeArtwork: false, downloadToLibrary: false, downloadToDevice: false };
@@ -37,7 +48,7 @@ const NOTHING_TO_COPY = { rename: false, move: false, delete: false, identify: f
 export async function offerOnline(streams: Stream[]): Promise<Stream[]> {
   if (!streams.some((stream) => stream.online)) return streams;
   const supported = await browserDrm();
-  return streams.map((stream) => stream.online?.kind === "online-drm" && drmFor(stream, supported)
+  return streams.map((stream) => stream.online?.kind === "online-drm" && variantFor(stream, supported)
     ? { ...stream, kind: "online", playable: true, capabilities: NOTHING_TO_COPY } : stream);
 }
 

@@ -4,9 +4,9 @@ import { ManifestRefused, rewriteDashManifest } from "./dash-manifest.js";
 
 const SOURCE = "https://cdn.example/films/one/manifest.mpd?signed=secret";
 const PREFIX = "/api/online/abc/media";
-const rewrite = (body: string, attrs = "") => rewriteDashManifest(
+const rewrite = (body: string, attrs = "", drm?: "widevine" | "fairplay") => rewriteDashManifest(
   `<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011" xmlns:cenc="urn:mpeg:cenc:2013" xmlns:xlink="http://www.w3.org/1999/xlink" type="static"${attrs}>${body}</MPD>`,
-  SOURCE, PREFIX);
+  SOURCE, PREFIX, drm);
 const MARK = '<ContentProtection schemeIdUri="urn:mpeg:dash:mp4protection:2011" value="cenc"/>';
 const set = (body: string) => `<Period><AdaptationSet mimeType="video/mp4">${MARK}${body}</AdaptationSet></Period>`;
 /** The address behind the path a player would build. */
@@ -90,6 +90,37 @@ test("only Widevine and the common marking of encryption reach the player", () =
   assert.match(manifest.xml, /cenc:default_KID="1234"/);
   assert.match(manifest.xml, /<cenc:pssh>AAAA<\/cenc:pssh>/);
   assert.doesNotMatch(manifest.xml, /laurl|licence\.example|9a04f079|QUJD/);
+});
+
+test("an introduction offers only the subtitles the film after it has", () => {
+  const text = (id: string, lang: string, role = "subtitle", how = 'contentType="text"') =>
+    `<AdaptationSet ${how} lang="${lang}"><Role schemeIdUri="urn:mpeg:dash:role:2011" value="${role}"/><Representation id="${id}" bandwidth="1"><BaseURL>${id}.vtt</BaseURL></Representation></AdaptationSet>`;
+  const picture = (id: string, mark = "") => `<AdaptationSet mimeType="video/mp4" lang="da">${mark}<Representation id="${id}" bandwidth="1"><BaseURL>${id}.mp4</BaseURL></Representation></AdaptationSet>`;
+  const sound = '<AdaptationSet contentType="audio" lang="da"><Representation id="s" bandwidth="1"><BaseURL>s.mp4</BaseURL></Representation></AdaptationSet>';
+  const languages = (xml: string) => xml.split("<Period").slice(1).map((period) =>
+    [...period.matchAll(/<AdaptationSet[^>]*lang="([^"]+)"[^>]*><Role[^>]*value="([^"]+)"/g)].map(([, lang, role]) => `${lang} ${role}`));
+  const trailer = `<Period>${picture("t")}${sound}${text("a", "da")}${text("b", "CS")}${text("c", "en", "forced-subtitle")}${text("d", "sv", "subtitle", 'mimeType="application/ttml+xml"')}</Period>`;
+  const film = `<Period>${picture("f", MARK)}${text("e", "cs")}${text("g", "en")}</Period>`;
+  const { xml } = rewrite(trailer + film);
+  assert.deepEqual(languages(xml), [["CS subtitle"], ["cs subtitle", "en subtitle"]]);
+  assert.match(xml, /contentType="audio" lang="da"/, "the sound and the picture of the introduction stay");
+  assert.equal(xml.match(/mimeType="video\/mp4"/g)?.length, 2);
+  assert.deepEqual(languages(rewrite(`<Period>${picture("t")}${text("a", "da")}</Period><Period>${picture("f", MARK)}</Period>`).xml), [[], []]);
+  // What comes after the film has begun is the film's own.
+  assert.deepEqual(languages(rewrite(film + trailer).xml)[1], ["da subtitle", "CS subtitle", "en forced-subtitle", "sv subtitle"]);
+});
+
+test("a FairPlay DASH variant replaces the other protection systems only for cbcs", () => {
+  const body = `
+    <ContentProtection schemeIdUri="urn:mpeg:dash:mp4protection:2011" value="cbcs" cenc:default_KID="1234"/>
+    <ContentProtection schemeIdUri="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed"><cenc:pssh>AAAA</cenc:pssh></ContentProtection>
+    <Representation id="a" bandwidth="1"><BaseURL>a.mp4</BaseURL></Representation>`;
+  const document = `<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" xmlns:cenc="urn:mpeg:cenc:2013" type="static"><Period><AdaptationSet mimeType="video/mp4">${body}</AdaptationSet></Period></MPD>`;
+  const manifest = rewriteDashManifest(document, SOURCE, PREFIX, "fairplay");
+  assert.match(manifest.xml, /value="cbcs" cenc:default_KID="1234"/);
+  assert.match(manifest.xml, /94ce86fb-07ff-4f43-adb8-93d2fa968ca2/);
+  assert.doesNotMatch(manifest.xml, /edef8ba9|<cenc:pssh>AAAA/);
+  assert.throws(() => rewriteDashManifest(document.replace('value="cbcs"', 'value="cenc"'), SOURCE, PREFIX, "fairplay"), ManifestRefused);
 });
 
 test("reports, clocks and outside addresses are left out", () => {

@@ -11,7 +11,9 @@ const shaka = vi.hoisted(() => {
     listeners = new Map<string, ((event: unknown) => void)[]>();
     selectAudioTrack = vi.fn();
     selectTextTrack = vi.fn();
+    filters: ((type: number, request: Record<string, unknown>) => void)[] = [];
     constructor() { state.players.push(this); }
+    getNetworkingEngine() { return { registerRequestFilter: (filter: (type: number, request: Record<string, unknown>) => void) => { this.filters.push(filter); } }; }
     configure(value: Record<string, never>) { this.config = value; }
     addEventListener(name: string, listener: (event: unknown) => void) { this.listeners.set(name, [...(this.listeners.get(name) ?? []), listener]); }
     emit(name: string, detail?: unknown) { for (const listener of this.listeners.get(name) ?? []) listener({ detail }); }
@@ -24,9 +26,9 @@ const shaka = vi.hoisted(() => {
   return { state, FakePlayer };
 });
 vi.mock("shaka-player/dist/shaka-player.compiled.js", () => ({
-  default: { Player: shaka.FakePlayer, polyfill: { installAll: shaka.state.installed }, util: { Error: { Severity: { CRITICAL: 2, RECOVERABLE: 1 } } } },
+  default: { Player: shaka.FakePlayer, polyfill: { installAll: shaka.state.installed }, net: { NetworkingEngine: { RequestType: { MANIFEST: 0, LICENSE: 2 } } }, util: { Error: { Severity: { CRITICAL: 2, RECOVERABLE: 1 } } } },
 }));
-import { failureOf, openProtected } from "./protected-player";
+import { failureOf, keyIdOf, openProtected } from "./protected-player";
 
 class FakeTrack extends EventTarget {
   mode = "disabled"; cues: Array<{ startTime: number; endTime: number; text: string }> = [];
@@ -80,6 +82,45 @@ describe("opening a protected film", () => {
       drm: { servers: { "com.apple.fps": "/l" }, advanced: { "com.apple.fps": { serverCertificateUri: "/c" } } },
       streaming: { useNativeHlsForFairPlay: true },
     });
+  });
+
+  it("lets Shaka play FairPlay with a DASH manifest through MSE", async () => {
+    const { player } = await open({ ...fairplay, protocol: "dash", manifestUrl: "/m.mpd" });
+    expect(player.config).toMatchObject({
+      drm: {
+        servers: { "com.apple.fps": "/l" },
+        advanced: { "com.apple.fps": { serverCertificateUri: "/c" } },
+        preferredKeySystems: ["com.apple.fps"],
+      },
+      streaming: { useNativeHlsForFairPlay: false },
+    });
+    expect(player.calls).toEqual(["attach", 'load ["/m.mpd",90,"application/dash+xml"]']);
+  });
+
+  it("names the key a FairPlay licence is asked for", async () => {
+    const box = (...bytes: number[]) => String.fromCharCode(0, 0, 0, 32) + "tenc" + String.fromCharCode(1, 0, 0, 0, 0, 0x19, 1, 0, ...bytes);
+    const sinf = (text: string) => new TextEncoder().encode(JSON.stringify({ sinf: [btoa(text)] }));
+    const key = Array.from({ length: 16 }, (_, index) => index * 16 + 1);
+    const hex = "0111213141516171" + "8191a1b1c1d1e1f1";
+    expect(keyIdOf("sinf", sinf(box(...key)))).toBe(hex);
+    expect(keyIdOf("sinf", sinf(box(1, 2)))).toBeUndefined();
+    expect(keyIdOf("sinf", sinf("no box here, only a long text"))).toBeUndefined();
+    const several = (...boxes: string[]) => new TextEncoder().encode(JSON.stringify({ sinf: boxes.map((one) => btoa(one)) }));
+    expect(keyIdOf("sinf", several(box(...key), box(...key)))).toBe(hex);
+    expect(keyIdOf("sinf", several(box(...key), box(...[...key].reverse())))).toBeUndefined();
+    expect(keyIdOf("sinf", new TextEncoder().encode("{"))).toBeUndefined();
+    expect(keyIdOf("sinf", new Uint8Array())).toBeUndefined();
+    expect(keyIdOf("skd", new TextEncoder().encode("skd://key-1"))).toBeUndefined();
+
+    const { player } = await open({ ...fairplay, protocol: "dash", manifestUrl: "/m.mpd" });
+    const passed = (type: number, initDataType: string, initData: Uint8Array) => {
+      const request = { uris: ["/l"], initDataType, initData };
+      for (const filter of player.filters) filter(type, request);
+      return request.uris;
+    };
+    expect(passed(2, "sinf", sinf(box(...key)))).toEqual([`/l?key=${hex}`]);
+    expect(passed(2, "skd", new TextEncoder().encode("skd://key-1"))).toEqual(["/l"]);
+    expect(passed(0, "sinf", sinf(box(...key)))).toEqual(["/l"]);
   });
 
   it("closes everything when the film was left while it opened", async () => {

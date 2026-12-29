@@ -3,10 +3,10 @@ import { ManifestRefused, rewriteDashManifest, type RewrittenManifest } from "./
 import { AppError } from "./errors.js";
 import { HlsFilm } from "./hls-manifest.js";
 import { log } from "./logger.js";
-import { onlineSourceOf } from "./online-source.js";
+import { ONLINE_PROTOCOL, onlineSourceOf } from "./online-source.js";
 import type { ResourceOwner } from "./media-resources.js";
 import { publicFetch, safeFetch } from "./security.js";
-import type { AddonRecord, OnlineDrm, OnlineSourceRef } from "./types.js";
+import type { AddonRecord, OnlineDrm, OnlineProtocol, OnlineSourceRef } from "./types.js";
 
 /**
  * Playback of a source that exists only online and stays encrypted all the way to the player.
@@ -29,8 +29,12 @@ const LICENSES_PER_MINUTE = 30;
 const SESSIONS_PER_SIGN_IN = 4;
 const PLAYLIST_TYPE = "application/vnd.apple.mpegurl";
 
-interface License { url: string; headers: Record<string, string>; certificateUrl?: string }
-interface Resolved { manifestUrl: string; headers: Record<string, string>; license: License; expiresAt?: number }
+/** Longer than any trailer a service puts before a film, in seconds. */
+const LEAD_IN_MAX = 600;
+
+/** `json`: the service wants the request as `{assetId, spc}` and answers `{ckc}`, both in base64. */
+interface License { url: string; headers: Record<string, string>; certificateUrl?: string; exchange?: "json" }
+interface Resolved { protocol: OnlineProtocol; manifestUrl: string; headers: Record<string, string>; license: License; expiresAt?: number; leadIn?: number }
 
 interface OnlineSession {
   id: string;
@@ -53,7 +57,7 @@ interface OnlineSession {
 
 /** Everything a playback needs before it exists. */
 interface Prepared { source: OnlineSourceRef; drm: OnlineDrm; resolved: Resolved; text: string; address: string; certificate?: Buffer }
-export interface OnlineStarted { id: string; drm: OnlineDrm; protocol: "dash" | "hls"; manifestUrl: string; licenseUrl: string; certificateUrl?: string }
+export interface OnlineStarted { id: string; drm: OnlineDrm; protocol: OnlineProtocol; manifestUrl: string; licenseUrl: string; certificateUrl?: string; /** Seconds of something else before the film itself. */ leadIn?: number }
 
 export interface OnlinePlaybackDeps {
   enabled(): boolean;
@@ -116,20 +120,42 @@ const httpsAddress = (value: unknown): string | undefined => {
   return url?.protocol === "https:" && !url.username && !url.password ? url.toString() : undefined;
 };
 
-function resolvedOf(value: unknown, drm: OnlineDrm): Resolved {
+function resolvedOf(value: unknown, drm: OnlineDrm, protocol: OnlineProtocol): Resolved {
   const answer = value as Record<string, unknown> | null;
   if (!answer || typeof answer !== "object" || answer.version !== 1) throw unavailable();
   // Only what the player has; another variant is not looked for.
-  if (answer.drm !== drm || answer.protocol !== (drm === "fairplay" ? "hls" : "dash")) throw notAvailable();
+  if (answer.drm !== drm || answer.protocol !== protocol) throw notAvailable();
   const given = answer.license as Record<string, unknown> | undefined;
   const manifestUrl = httpsAddress(answer.manifestUrl);
   const licenseUrl = httpsAddress(given?.url);
   const headers = headersOf(answer.headers);
   const licenseHeaders = headersOf(given?.headers);
   const certificateUrl = drm === "fairplay" ? httpsAddress(given?.certificateUrl) : undefined;
+  const exchange = given?.exchange;
+  if (exchange !== undefined && (exchange !== "json" || drm !== "fairplay" || protocol !== "dash")) throw unavailable();
   if (!manifestUrl || !licenseUrl || !headers || !licenseHeaders || (drm === "fairplay" && !certificateUrl)) throw unavailable();
+  const leadIn = answer.leadIn;
+  if (leadIn !== undefined && (typeof leadIn !== "number" || !(leadIn >= 0 && leadIn <= LEAD_IN_MAX))) throw unavailable();
   const expiresAt = typeof answer.expiresAt === "string" ? Date.parse(answer.expiresAt) : NaN;
-  return { manifestUrl, headers, license: { url: licenseUrl, headers: licenseHeaders, certificateUrl }, ...(Number.isFinite(expiresAt) ? { expiresAt } : {}) };
+  return { protocol, manifestUrl, headers, license: { url: licenseUrl, headers: licenseHeaders, certificateUrl, ...(exchange ? { exchange } : {}) }, ...(Number.isFinite(expiresAt) ? { expiresAt } : {}), ...(leadIn ? { leadIn } : {}) };
+}
+
+function offers(source: OnlineSourceRef, drm: OnlineDrm, protocol: OnlineProtocol): boolean {
+  const variants = source.variants
+    ? source.variants
+    : (source.drm ?? ["widevine"]).map((one) => ({ drm: one, protocol: ONLINE_PROTOCOL[one] }));
+  return variants.some((one) => one.drm === drm && one.protocol === protocol);
+}
+
+const KEY_ID = /^[0-9a-f]{32}$/;
+const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{4}|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{2}==)$/;
+
+/** The licence out of `{"ckc": "<base64>"}`. */
+function ckcOf(answer: Buffer): Buffer {
+  let ckc: unknown;
+  try { ckc = (JSON.parse(answer.toString("utf8")) as { ckc?: unknown } | null)?.ckc; } catch { /* refused below */ }
+  if (typeof ckc !== "string" || !BASE64.test(ckc)) throw unavailable();
+  return Buffer.from(ckc, "base64");
 }
 
 async function readUpTo(response: Response, max: number): Promise<Buffer> {
@@ -217,14 +243,14 @@ export class OnlinePlaybacks {
     return unavailable();
   }
 
-  private async ask(addonKey: string, source: OnlineSourceRef, drm: OnlineDrm, signal: AbortSignal): Promise<Resolved> {
+  private async ask(addonKey: string, source: OnlineSourceRef, drm: OnlineDrm, protocol: OnlineProtocol, signal: AbortSignal): Promise<Resolved> {
     const addon = this.deps.addon(addonKey);
     if (!addon) throw notAvailable();
     try {
       const response = await this.fetchAddon(new URL("online/resolve", new URL("./", addon.manifestUrl)).toString(), {
         method: "POST",
         headers: { "content-type": "application/json", accept: "application/json" },
-        body: JSON.stringify({ ...source, want: drm }),
+        body: JSON.stringify({ ...source, want: drm, protocol }),
         signal: AbortSignal.any([signal, AbortSignal.timeout(RESOLVE_MS)]),
       });
       const body = await readUpTo(response, ANSWER_MAX);
@@ -232,18 +258,18 @@ export class OnlinePlaybacks {
       try { answer = JSON.parse(body.toString("utf8")); } catch { throw unavailable(); }
       const code = String((answer as { error?: unknown } | null)?.error);
       if (Object.hasOwn(REFUSALS, code)) throw REFUSALS[code]();
-      if (response.ok) return resolvedOf(answer, drm);
+      if (response.ok) return resolvedOf(answer, drm, protocol);
       throw unavailable();
     } catch (error) { throw this.failed("resolve", addonKey, error); }
   }
 
   /** Everything that needs the network. Nothing exists yet when it answers: the caller checks
    *  the viewer's access once more and only then opens the playback. */
-  async prepare(addonKey: string, value: unknown, drm: OnlineDrm, signal: AbortSignal): Promise<Prepared> {
+  async prepare(addonKey: string, value: unknown, drm: OnlineDrm, protocol: OnlineProtocol, signal: AbortSignal): Promise<Prepared> {
     if (!this.deps.enabled()) throw onlineDisabled();
     const source = onlineSourceOf({ onlineSource: value });
-    if (source?.kind !== "online-drm" || !(source.drm ?? ["widevine"]).includes(drm)) throw notAvailable();
-    const resolved = await this.ask(addonKey, source, drm, signal);
+    if (source?.kind !== "online-drm" || !offers(source, drm, protocol)) throw notAvailable();
+    const resolved = await this.ask(addonKey, source, drm, protocol, signal);
     try {
       const [{ body, address }, certificate] = await Promise.all([
         this.read(resolved.manifestUrl, resolved, MANIFEST_MAX, signal),
@@ -271,10 +297,11 @@ export class OnlinePlaybacks {
     const base = `/api/online/${id}`;
     const { source, drm, resolved, text, address, certificate } = prepared;
     const fairplay = drm === "fairplay";
+    const hls = resolved.protocol === "hls";
     let film: OnlineSession["film"];
     // Relative, for a server that answers under a path of a proxy. In DASH a piece may be the base of
     // another, so the description lies as deep as the pieces do.
-    try { film = fairplay ? new HlsFilm(text, address, ".", "..") : rewriteDashManifest(text, address, "../../media"); }
+    try { film = hls ? new HlsFilm(text, address, ".", "..") : rewriteDashManifest(text, address, "../../media", drm); }
     catch (error) { throw this.failed("manifest", addonKey, error); }
     const mine = [...this.sessions.values()].filter((session) => session.owner.sid === owner.sid);
     for (const old of mine.slice(0, Math.max(0, mine.length - SESSIONS_PER_SIGN_IN + 1))) this.stop(old.id);
@@ -283,8 +310,9 @@ export class OnlinePlaybacks {
       refused: false, licensedAt: [], lastAccess: this.now(), stop: new AbortController(), seen: new Set(),
     });
     return {
-      id, drm, protocol: fairplay ? "hls" : "dash", manifestUrl: fairplay ? `${base}/manifest.m3u8` : `${base}/dash/film/manifest.mpd`, licenseUrl: `${base}/license`,
+      id, drm, protocol: resolved.protocol, manifestUrl: hls ? `${base}/manifest.m3u8` : `${base}/dash/film/manifest.mpd`, licenseUrl: `${base}/license`,
       ...(fairplay ? { certificateUrl: `${base}/certificate` } : {}),
+      ...(resolved.leadIn ? { leadIn: resolved.leadIn } : {}),
     };
   }
 
@@ -368,10 +396,13 @@ export class OnlinePlaybacks {
     } finally { clearTimeout(timer); }
   }
 
-  /** Passes one licence request to the address the addon named, and to no other. */
-  async license(id: string, sid: string | undefined, request: unknown, signal: AbortSignal): Promise<Buffer> {
+  /** Passes one licence request to the address the addon named, and to no other. `keyId` names the
+   *  key asked for, which a service with a JSON exchange has to be told next to the request. */
+  async license(id: string, sid: string | undefined, request: unknown, keyId: unknown, signal: AbortSignal): Promise<Buffer> {
     const session = this.session(id, sid);
     if (!Buffer.isBuffer(request) || !request.byteLength || request.byteLength > LICENSE_REQUEST_MAX) throw new AppError("The licence request is not valid.", "err.onlineLicenseRefused", 400);
+    const json = session.resolved.license.exchange === "json";
+    if (json && (typeof keyId !== "string" || !KEY_ID.test(keyId))) throw new AppError("The licence request names no key.", "err.onlineLicenseRefused", 400);
     if (session.refused) throw licenseRefused();
     const now = this.now();
     session.licensedAt = session.licensedAt.filter((at) => at + 60_000 > now);
@@ -382,19 +413,29 @@ export class OnlinePlaybacks {
       if (session.resolved.expiresAt !== undefined && session.resolved.expiresAt <= now) await this.renew(session);
       const { response } = await this.fetchPublic(session.resolved.license.url, {
         method: "POST",
-        headers: { ...session.resolved.license.headers, "content-type": "application/octet-stream" },
-        body: new Uint8Array(request),
+        headers: { ...session.resolved.license.headers, "content-type": json ? "application/json" : "application/octet-stream" },
+        body: json ? JSON.stringify({ assetId: keyId, spc: request.toString("base64") }) : new Uint8Array(request),
         signal: until,
       }, 0);
       if (!response.ok) {
-        void response.body?.cancel().catch(() => undefined);
-        log("WARN", "A licence was not issued", { addon: this.deps.addon(session.addonKey)?.manifest.name, status: response.status });
+        let provider;
+        try {
+          const text = (await readUpTo(response, 8 * 1024)).toString("utf8");
+          const value = JSON.parse(text);
+          const raw = Array.isArray(value?.errors) ? value.errors[0]?.code : value?.code;
+          provider = typeof raw === "string" && /^[\w.-]{1,80}$/.test(raw) ? raw : undefined;
+        } catch { void response.body?.cancel().catch(() => undefined); }
+        log("WARN", "A licence was not issued", {
+          addon: this.deps.addon(session.addonKey)?.manifest.name,
+          status: response.status,
+          ...(provider ? { provider } : {}),
+        });
         if (response.status >= 500 || response.status === 429) throw unavailable();
         throw licenseRefused();
       }
       const answer = await readUpTo(response, LICENSE_ANSWER_MAX);
       if (session.stop.signal.aborted) throw gone();
-      return answer;
+      return json ? ckcOf(answer) : answer;
     } catch (error) {
       if (session.stop.signal.aborted) throw gone();
       if (error instanceof Refusal) session.refused = true;
@@ -404,8 +445,12 @@ export class OnlinePlaybacks {
 
   /** Asks the addon for a fresh token. Requests that meet here share one question. */
   private renew(session: OnlineSession): Promise<void> {
-    session.renewal ??= this.ask(session.addonKey, session.source, session.drm, session.stop.signal)
-      .then(({ license, expiresAt }) => { session.resolved = { ...session.resolved, license, expiresAt }; })
+    session.renewal ??= this.ask(session.addonKey, session.source, session.drm, session.resolved.protocol, session.stop.signal)
+      .then(({ license, expiresAt }) => {
+        // The browser goes on asking the way it was told to at the start.
+        if (license.exchange !== session.resolved.license.exchange) throw unavailable();
+        session.resolved = { ...session.resolved, license, expiresAt };
+      })
       .finally(() => { session.renewal = undefined; });
     return session.renewal;
   }

@@ -9,7 +9,7 @@ import type { HomeLayoutResponse, HomeResponse, HomeRowId } from "../../server/s
 import { deviceName } from "./device-name";
 import { markSignedOut } from "./signed-out-notice";
 import { noteNetwork } from "./network-place";
-import { browserDrm, drmFor, offerOnline } from "./online-playback";
+import { browserDrm, offerOnline, variantFor } from "./online-playback";
 import { tellApp, type CatalogueKeepRequest, type KeepRemote, type KeepSource } from "./embedded";
 import { catalogueKeepRequest, keepInPocket, pocketTitles } from "./pocket";
 import { askDevice, deviceAnswers, deviceCopies, forDevice, inDevice, withoutServer } from "./device-library";
@@ -669,11 +669,17 @@ export const api = {
   startPlayback: (stream: Stream, capabilities: Capabilities, time = 0, subtitleIds: string[] = [], preferences?: { audioLanguage?: string; subtitleLanguage?: string | null; addonSubtitleLanguages?: string[]; audioTrack?: number; subtitleTrack?: number | null; quality?: number | null }) => request<PlaybackSession>("/api/playback", { method: "POST", body: JSON.stringify({ sourceId: stream.sourceId, capabilities, time, subtitleIds, ...preferences }), timeoutMs: PLAYBACK_START_MS }),
   /** An online film comes as a session of its own shape: played directly, tracks not known yet. */
   startOnline: async (stream: Stream): Promise<PlaybackSession> => {
-    const drm = drmFor(stream, await browserDrm());
-    const { id, ...online } = await request<OnlineAccess & { id: string }>("/api/online", { method: "POST", body: JSON.stringify({ sourceId: stream.sourceId, drm }), timeoutMs: PLAYBACK_START_MS });
+    const variant = variantFor(stream, await browserDrm());
+    if (!variant) throw new Error(t("sources.onlineNoProtection"));
+    const { id, ...online } = await request<OnlineAccess & { id: string }>("/api/online", {
+      method: "POST",
+      body: JSON.stringify({ sourceId: stream.sourceId, ...variant }),
+      timeoutMs: PLAYBACK_START_MS,
+    });
     return {
       id: `${ONLINE_SESSION}${id}`, mode: "direct", url: online.manifestUrl, offset: 0, hardware: false, acceleration: false,
       audioTracks: [], subtitleTracks: [], audioTrack: 0, subtitleTrack: null, quality: null, online,
+      ...(online.leadIn ? { streamStart: -online.leadIn } : {}),
       // An addon's subtitles are asked for by their own ids, not by those of the playback before.
       subtitleIds: {},
     };
