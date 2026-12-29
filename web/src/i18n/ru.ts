@@ -1124,6 +1124,7 @@ export const ru: Catalog = {
   "sources.audioInFile": "звук в файле",
   "sources.subtitlesInFile": "субтитры в файле",
   "sources.probing": "чтение дорожек…",
+  "sources.onlineOff": "Доступен только защищённый источник. Администратор может разрешить их в настройках: {setting}.",
   "sources.onlineNeedsHttps": "Для просмотра откройте сервер по адресу HTTPS.",
   "sources.onlineNoProtection": "Этот браузер не воспроизводит защищённые фильмы.",
   "sources.localBadge": "Локальный",

@@ -1122,6 +1122,7 @@ export const ptBR: Catalog = {
   "sources.audioInFile": "áudio no arquivo",
   "sources.subtitlesInFile": "legendas no arquivo",
   "sources.probing": "lendo as faixas…",
+  "sources.onlineOff": "Só há uma fonte protegida. Um administrador pode permiti-las nas configurações: {setting}.",
   "sources.onlineNeedsHttps": "Para reproduzir, abra o servidor pelo endereço HTTPS.",
   "sources.onlineNoProtection": "Este navegador não reproduz filmes protegidos.",
   "sources.localBadge": "Local",

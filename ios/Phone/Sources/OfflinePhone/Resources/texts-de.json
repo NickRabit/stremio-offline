@@ -3267,6 +3267,7 @@
 "sources_of_total": "%1$s von %2$s",
 "sources_online_needs_https": "Zum Abspielen muss der Server über seine HTTPS-Adresse geöffnet sein.",
 "sources_online_no_protection": "Dieser Browser kann geschützte Filme nicht abspielen.",
+"sources_online_off": "Hier gibt es nur eine geschützte Quelle. Ein Administrator kann sie in den Einstellungen erlauben: %1$s.",
 "sources_only_torrents_after": "können sie weder heruntergeladen noch abgespielt werden.",
 "sources_only_torrents_before": "Es kamen nur Torrents zurück. Ohne einen Real-Debrid-Token in",
 "sources_only_torrents_user": "Es kamen nur Torrents zurück. Sie brauchen Real-Debrid, das ein Administrator verbinden muss.",

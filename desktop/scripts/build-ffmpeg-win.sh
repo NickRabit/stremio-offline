@@ -12,8 +12,8 @@
 # Rebuilds nothing when desktop/ffmpeg-win already matches.
 set -euo pipefail
 
-FFMPEG_VERSION=9.0.2
-FFMPEG_SHA256=8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e
+FFMPEG_VERSION=9.1
+FFMPEG_SHA256=1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
 # NVENC's interface headers (MIT), the same pin as the Linux build. The NVIDIA driver's DLLs are
 # loaded at run time, so they add nothing to the imports.
 NV_CODEC_HEADERS_TAG=n12.1.14.0

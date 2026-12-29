@@ -280,7 +280,7 @@ Raw torrents require a Real-Debrid token; the app does not include a torrent eng
 [Report an issue](https://github.com/NickRabit/stremio-offline/issues) ·
 [Support development](https://ko-fi.com/nickrabit)
 
-The application code is MIT licensed. The image includes Ubuntu's FFmpeg with
+The application code is MIT licensed. The image includes its own build of FFmpeg with
 GPL components, run as a separate process. See
 [licensing details](https://github.com/NickRabit/stremio-offline/blob/main/docs/licensing.md)
 for licenses and source information.

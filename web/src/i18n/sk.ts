@@ -1124,6 +1124,7 @@ export const sk: Catalog = {
   "sources.audioInFile": "zvuk v súbore",
   "sources.subtitlesInFile": "titulky v súbore",
   "sources.probing": "čítanie stôp…",
+  "sources.onlineOff": "Ponúka len chránený zdroj. Správca ich povolí v nastaveniach: {setting}.",
   "sources.onlineNeedsHttps": "Na prehranie treba otvoriť server cez adresu HTTPS.",
   "sources.onlineNoProtection": "Tento prehliadač nevie prehrať chránené filmy.",
   "sources.localBadge": "Lokálne",

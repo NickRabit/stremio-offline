@@ -462,8 +462,8 @@ would like to support its development, you can do so on
 
 The code is [MIT](LICENSE). Not affiliated with Stremio.
 
-The Docker image includes Ubuntu's FFmpeg, which is GPL-2.0-or-later (built with
-x264 and x265). The server runs it as a separate program, so the licence of the
+The Docker image includes its own build of FFmpeg, which is GPL-2.0-or-later (built with
+x264). The server runs it as a separate program, so the licence of the
 code stays MIT. The desktop app includes its own FFmpeg build under
 LGPL-3.0-or-later, whose sources are attached to each release. What each distribution
 contains, where the licence texts are and where to get FFmpeg's source is in

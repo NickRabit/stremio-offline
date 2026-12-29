@@ -41,9 +41,11 @@ export async function offerOnline(streams: Stream[]): Promise<Stream[]> {
     ? { ...stream, kind: "online", playable: true, capabilities: NOTHING_TO_COPY } : stream);
 }
 
-/** Why an online source the server would play is not on offer here. */
+/** Why an online source is not on offer here. Without its handle the server has playing them
+ *  switched off, and saying nothing reads as the addon having no source. */
 export const onlineRefusal = (stream: Stream): string | undefined => {
-  if (stream.kind !== "unsupported" || !stream.online) return undefined;
+  if (stream.kind !== "unsupported" || !(stream.online || stream.onlineOnly)) return undefined;
+  if (!stream.online) return t("sources.onlineOff", { setting: t("settings.protectedPlayback") });
   return t(globalThis.isSecureContext === false ? "sources.onlineNeedsHttps" : "sources.onlineNoProtection");
 };
 

@@ -1122,6 +1122,7 @@ export const it: Catalog = {
   "sources.audioInFile": "audio nel file",
   "sources.subtitlesInFile": "sottotitoli nel file",
   "sources.probing": "lettura delle tracce…",
+  "sources.onlineOff": "Offre solo una fonte protetta. Un amministratore può consentirle nelle impostazioni: {setting}.",
   "sources.onlineNeedsHttps": "Per riprodurlo apri il server dal suo indirizzo HTTPS.",
   "sources.onlineNoProtection": "Questo browser non può riprodurre film protetti.",
   "sources.localBadge": "Locale",

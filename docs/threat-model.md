@@ -293,7 +293,8 @@ An addon sends enormous, endless or misleading data.
 
 What remains: FFmpeg reads media from strangers. It runs as the same user as the
 server, inside the container but without a sandbox of its own, so a flaw in FFmpeg
-is a flaw here. The weekly image scan is what notices a known one.
+is a flaw here. The image builds its own FFmpeg, which the weekly scan does not
+recognise, so a known flaw has to be noticed on <https://ffmpeg.org/security.html>.
 
 ### A compromised build
 

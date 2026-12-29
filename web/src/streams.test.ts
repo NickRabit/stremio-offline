@@ -628,9 +628,9 @@ describe("addon notices", () => {
     expect(addonNotices([notice, other, playable]).map((item) => item.sourceId)).toEqual(["n1"]);
   });
 
-  it("takes a source that plays online only for neither a message nor an offer", () => {
+  it("says why a protected source is not offered while playing them is switched off", () => {
     const online = stream({ sourceId: "o1", kind: "unsupported", playable: false, onlineOnly: true, title: "1080p" });
-    expect(addonNotices([online])).toEqual([]);
+    expect(addonNotices([online]).map(noticeText)).toEqual([expect.stringContaining("Play protected sources")]);
     expect(offeredStreams([online])).toEqual([]);
   });
 

@@ -20,26 +20,35 @@ What that requires depends on who hands FFmpeg over.
 
 ### Docker image (`ghcr.io/nickrabit/stremio-offline`)
 
-The image uses an Ubuntu 24.04 runtime and installs Ubuntu's `ffmpeg` package.
-The build stage uses `node:26-trixie-slim` and copies only Node.js and the
-production npm dependencies into the runtime. Ubuntu builds FFmpeg with
-`--enable-gpl`, **x264** and **x265**, so the FFmpeg in the image is licensed
-**GPL-2.0-or-later**, as are x264 and x265. The other packages the image
-installs keep their Ubuntu licences:
+The image uses an Ubuntu 24.04 runtime. The build stage uses
+`node:26-trixie-slim` and copies only Node.js and the production npm
+dependencies into the runtime. **FFmpeg 9.1 (`ffmpeg`, `ffprobe`)** is built by
+`scripts/build-image-ffmpeg.sh` from the unchanged release, with `--enable-gpl`
+and linked dynamically with Ubuntu's libraries, among them **x264**. It is
+licensed **GPL-2.0-or-later**, as is x264. The NVENC interface comes from Ubuntu's
+`libffmpeg-nvenc-dev` headers (MIT). The packages the image installs keep their
+Ubuntu licences:
 
+- `libdav1d` (BSD-2-Clause), `libgnutls` (LGPL-2.1-or-later), `libxml2` (MIT) and
+  `libzvbi` (LGPL-2.0-or-later, with a GPL-2.0-only part), which FFmpeg uses;
 - `libva`, `vainfo`, and on amd64 `intel-media-va-driver` and `i965-va-driver`: MIT;
 - `util-linux`: mixed GPL/LGPL/BSD;
 - Node.js: MIT, with the licences of its bundled dependencies.
 
 - **Licence texts** are inside the image, one per package, at
-  `/usr/share/doc/<package>/copyright`. `ffmpeg -L` prints FFmpeg's own.
+  `/usr/share/doc/<package>/copyright`. FFmpeg's own, the notices of its
+  parts under other licences and the exact configure line are in
+  `/usr/share/doc/ffmpeg`.
 - **Exact versions** of an image are listed by
-  `docker run --rm --entrypoint dpkg <image> -l ffmpeg 'libx264*' 'libx265*'`.
-- **Corresponding source code** for those exact versions is published by
-  Ubuntu: `apt-get source ffmpeg=<version>` on an Ubuntu system with source
-  repositories enabled, the package pages at
-  <https://packages.ubuntu.com/source/noble/ffmpeg>, and Launchpad, which keeps
-  every published package version. The same applies to x264 and x265.
+  `docker run --rm --entrypoint dpkg <image> -l 'libx264*'`, and FFmpeg's by
+  `docker run --rm --entrypoint ffmpeg <image> -version`.
+- **Corresponding source code** of FFmpeg is the `ffmpeg-*.tar.xz` archive
+  attached to every release, the same one the desktop apps are built from, with
+  the build script in the source of that release. For x264 and the other
+  packages it is published by Ubuntu: `apt-get source x264=<version>` on an
+  Ubuntu system with source repositories enabled, the package pages at
+  <https://packages.ubuntu.com/source/noble/x264>, and Launchpad, which keeps
+  every published package version.
 
   If a version you received from us is no longer obtainable there, open an
   issue and we will provide its source.
@@ -53,7 +62,7 @@ under [Web interface](#web-interface).
 
 The app contains:
 
-- **FFmpeg 9.0.2 (`ffmpeg`, `ffprobe`)**, under
+- **FFmpeg 9.1 (`ffmpeg`, `ffprobe`)**, under
   `Contents/Resources/ffmpeg`, built by `desktop/scripts/build-ffmpeg.sh`. The
   build is made without `--enable-gpl`, so it contains no x264 or other GPL
   part. H.264 is encoded by VideoToolbox.
@@ -86,7 +95,7 @@ an Apple Developer ID. That is a Gatekeeper matter, not a licensing one.
 
 ### Desktop app (Windows)
 
-The Windows app carries **FFmpeg 9.0.2 (`ffmpeg.exe`,
+The Windows app carries **FFmpeg 9.1 (`ffmpeg.exe`,
 `ffprobe.exe`)**, cross-compiled on Linux by
 `desktop/scripts/build-ffmpeg-win.sh`. It is the same LGPL build as on macOS —
 made without `--enable-gpl`, so it contains no x264 — and H.264 is encoded by
@@ -104,7 +113,7 @@ the exact source archive (`ffmpeg-*.tar.xz`) the binaries were built from.
 
 ### Desktop app (Linux)
 
-The Linux app carries **FFmpeg 9.0.2 (`ffmpeg`, `ffprobe`)**, built inside a
+The Linux app carries **FFmpeg 9.1 (`ffmpeg`, `ffprobe`)**, built inside a
 pinned `ubuntu:22.04` container by `desktop/scripts/build-ffmpeg-linux.sh`, so
 the binaries need glibc 2.35 or newer. It is the same LGPL build as on the
 other platforms — made without `--enable-gpl`, so it contains no x264 — and

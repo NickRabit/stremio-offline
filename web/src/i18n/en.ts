@@ -1186,6 +1186,7 @@ export const en = {
   "sources.audioInFile": "audio in the file",
   "sources.subtitlesInFile": "subtitles in the file",
   "sources.probing": "reading the tracks…",
+  "sources.onlineOff": "Only a protected source here. An administrator can allow them in the settings: {setting}.",
   "sources.onlineNeedsHttps": "Playing this needs the server's HTTPS address.",
   "sources.onlineNoProtection": "This browser cannot play protected films.",
   "sources.localBadge": "Local",
