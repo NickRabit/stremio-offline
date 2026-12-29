@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { appendNotes, assertPackages, checksums, expectedPackages, formatChecksums, main, verificationNotes } from "./release-verification.mjs";
+import { appendNotes, assertMacPackages, assertPackages, checksums, expectedMacPackages, expectedPackages, formatChecksums, main, verificationNotes } from "./release-verification.mjs";
 
 const EMPTY = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 const digest = (letter) => `sha256:${letter.repeat(64)}`;
@@ -33,10 +33,20 @@ test("one name for two different files, a name with a space and an empty release
 test("a release has every package, and an APK exactly when it was planned", () => {
   const names = expectedPackages("1.2.3", true);
   assertPackages([...names, "ffmpeg-9.0.2.tar.xz", "nv-codec-headers-12.1.14.0.tar.gz", "openssl-3.5.9.tar.gz"], "1.2.3", true);
-  assert.throws(() => assertPackages(names.slice(1), "1.2.3", true), /missing Stremio-Offline-1\.2\.3-arm64-unsigned\.dmg/);
+  assert.throws(() => assertPackages(names.slice(1), "1.2.3", true), /missing Stremio-Offline-1\.2\.3-x64-unsigned-setup\.exe/);
   assert.throws(() => assertPackages(names.slice(0, -1), "1.2.3", true), /missing stremio-offline-tv-1\.2\.3\.apk/);
   assertPackages(names.slice(0, -1), "1.2.3", false);
   assert.throws(() => assertPackages(names, "1.2.3", false), /planned without an APK/);
+});
+
+test("the macOS app is checked on its own and never holds back or hides in the release", () => {
+  const mac = expectedMacPackages("1.2.3");
+  const sources = ["ffmpeg-9.0.2.tar.xz", "openssl-3.5.9.tar.gz"];
+  assertMacPackages([...mac, ...sources], "1.2.3");
+  assert.throws(() => assertMacPackages([mac[0], ...sources], "1.2.3"), /missing Stremio-Offline-1\.2\.3-arm64-unsigned\.zip/);
+  assert.throws(() => assertMacPackages(mac, "1.2.4"), /missing/);
+  assert.throws(() => assertMacPackages([...mac, "other.dmg"], "1.2.3"), /nobody planned/);
+  assert.throws(() => assertPackages([...expectedPackages("1.2.3", true), mac[0]], "1.2.3", true), /nobody planned/);
 });
 
 test("a file nobody planned is refused, however close its name is to a package", () => {
@@ -75,5 +85,12 @@ test("the commands fail rather than write something partial", async (t) => {
   assert.equal(readFileSync(out, "utf8"), `${EMPTY}  a.zip\n`);
   assert.equal(await main(["notes", join(root, "notes.md")], { GITHUB_REF_NAME: "v1.2.3", APK: "true" }), 1);
   assert.equal(readFileSync(join(root, "notes.md"), "utf8"), "Changes");
+  const macOut = join(root, "SHA256SUMS-macos");
+  assert.equal(await main(["checksums-macos", join(root, "in"), macOut], {}), 1);
+  assert.equal(await main(["checksums-macos", join(root, "in"), macOut], { VERSION: "1.2.3" }), 1);
+  assert.throws(() => readFileSync(macOut));
+  const mac = staged(Object.fromEntries(expectedMacPackages("1.2.3").map((name) => [name, ""])));
+  assert.equal(await main(["checksums-macos", mac, macOut], { VERSION: "1.2.3" }), 0);
+  assert.equal(readFileSync(macOut, "utf8").trim().split("\n").length, 2);
   assert.equal(await main([], {}), 1);
 });

@@ -17,8 +17,6 @@ async function sha256(file) {
 
 export function expectedPackages(version, apk) {
   return [
-    `Stremio-Offline-${version}-arm64-unsigned.dmg`,
-    `Stremio-Offline-${version}-arm64-unsigned.zip`,
     `Stremio-Offline-${version}-x64-unsigned-setup.exe`,
     `Stremio-Offline-${version}-x64-unsigned.zip`,
     `Stremio-Offline-${version}-x86_64-unsigned.AppImage`,
@@ -27,17 +25,28 @@ export function expectedPackages(version, apk) {
   ];
 }
 
+/** The macOS app, which a release gets on its own once GitHub has had a Mac for it. */
+export const expectedMacPackages = (version) => [
+  `Stremio-Offline-${version}-arm64-unsigned.dmg`,
+  `Stremio-Offline-${version}-arm64-unsigned.zip`,
+];
+
 /** The source archives of FFmpeg and what is built into it, attached beside the packages. */
 const SOURCE_ARCHIVE = /^(?:ffmpeg-[\d.]+\.tar\.xz|(?:openssl|nv-codec-headers)-[\d.]+\.tar\.gz)$/;
 
 /** Throws when a package is missing, or when there is a file nobody planned: everything here gets
  *  a checksum, an attestation and a place on the release page. */
 export function assertPackages(names, version, apk) {
-  const expected = expectedPackages(version, apk);
-  const missing = expected.filter((name) => !names.includes(name));
-  if (missing.length) throw new Error(`the release is missing ${missing.join(", ")}`);
   const unplanned = apk ? undefined : names.find((name) => name.endsWith(".apk"));
   if (unplanned) throw new Error(`the release was planned without an APK but has ${unplanned}`);
+  assertExactly(names, expectedPackages(version, apk));
+}
+
+export const assertMacPackages = (names, version) => assertExactly(names, expectedMacPackages(version));
+
+function assertExactly(names, expected) {
+  const missing = expected.filter((name) => !names.includes(name));
+  if (missing.length) throw new Error(`the release is missing ${missing.join(", ")}`);
   const unknown = names.filter((name) => !expected.includes(name) && !SOURCE_ARCHIVE.test(name));
   if (unknown.length) throw new Error(`the release has files nobody planned: ${unknown.join(", ")}`);
 }
@@ -73,7 +82,7 @@ export function verificationNotes({ tag, apk, index, amd64, arm64 }) {
   return `
 ${HEADING}
 
-\`SHA256SUMS\` lists the checksum of every file attached here. To check that a file was built by this repository's release workflow from \`${tag}\`, use the [GitHub CLI](https://cli.github.com/):
+\`SHA256SUMS\` lists the checksums of the files attached here. The macOS app is added a little later and has its own list, \`SHA256SUMS-macos\`. To check that a file was built by this repository's release workflow from \`${tag}\`, use the [GitHub CLI](https://cli.github.com/):
 
 \`\`\`bash
 gh attestation verify <file> ${flags}
@@ -110,6 +119,12 @@ export async function main(argv, env = process.env) {
       }
       writeFileSync(output, formatChecksums(digests));
       console.log(formatChecksums(digests));
+    } else if (command === "checksums-macos" && source && output) {
+      if (!env.VERSION) throw new Error("VERSION must name the release");
+      const digests = await checksums(source);
+      assertMacPackages([...digests.keys()], env.VERSION);
+      writeFileSync(output, formatChecksums(digests));
+      console.log(formatChecksums(digests));
     } else if (command === "notes" && source) {
       if (!["true", "false"].includes(env.APK)) throw new Error("APK must say whether the release has one");
       const section = verificationNotes({
@@ -117,7 +132,7 @@ export async function main(argv, env = process.env) {
       });
       writeFileSync(source, appendNotes(readFileSync(source, "utf8"), section));
     } else {
-      throw new Error("usage: release-verification.mjs checksums <directory> <output> | notes <file>");
+      throw new Error("usage: release-verification.mjs checksums|checksums-macos <directory> <output> | notes <file>");
     }
     return 0;
   } catch (error) {

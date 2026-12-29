@@ -80,14 +80,15 @@ check the latest successful run.
 This applies to releases whose notes have a **Verify this release** section.
 Older releases have no checksums file and no attestations.
 
-`SHA256SUMS` on the release lists every other attached file. In the folder with your
+`SHA256SUMS` on the release lists the attached files, and `SHA256SUMS-macos` those of the
+macOS app. Releases up to 0.9.28 have everything in `SHA256SUMS`. In the folder with your
 download:
 
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS
 ```
 
-On a Mac use `shasum -a 256 --check --ignore-missing SHA256SUMS`. On Windows,
+On a Mac use `shasum -a 256 --check --ignore-missing SHA256SUMS-macos`. On Windows,
 compare the output of `Get-FileHash <file>` with the line in the file.
 
 A checksum shows that the download arrived whole. To check where it came from,

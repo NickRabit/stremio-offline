@@ -220,7 +220,8 @@ PGID=100
 ### The desktop apps
 
 Every [release](https://github.com/NickRabit/stremio-offline/releases/latest)
-carries a macOS disk image (Apple Silicon, M1 or newer), a Windows installer
+carries a macOS disk image (Apple Silicon, M1 or newer; sometimes added a few
+hours after the rest), a Windows installer
 and portable zip (x64), and Linux `.deb` and AppImage packages (x64, glibc
 2.35+). All three apps bundle FFmpeg and run without Docker. On first launch
 choose whether the server runs on this computer — you then pick where downloads

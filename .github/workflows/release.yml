@@ -77,10 +77,10 @@ jobs:
     needs: version
     uses: ./.github/workflows/android-dependencies.yml
 
-  # Checksums and signed attestations for the exact files and image that are published. The
-  # only job that can sign: it runs nothing but the checked-out script and the action.
+  # Checksums and signed attestations for the exact files and image that are published. Only
+  # this job and attest-macos can sign: they run nothing but the checked-out script and the action.
   attest:
-    needs: [version, image, android, android-dependencies, desktop, desktop-windows, desktop-linux]
+    needs: [version, image, android, android-dependencies, desktop-windows, desktop-linux]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -117,9 +117,10 @@ jobs:
           retention-days: 7
 
   # Only publish packages after the image gate and every package check succeeds, and
-  # everything has been attested.
+  # everything has been attested. The macOS app is not waited for: GitHub often has no Mac free,
+  # and that used to hold back everything else. It is added by release-macos.
   release:
-    needs: [attest, image, android, android-dependencies, desktop, desktop-windows, desktop-linux]
+    needs: [attest, image, android, android-dependencies, desktop-windows, desktop-linux]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -209,7 +210,8 @@ jobs:
 
   # The macOS app goes onto the same release, unsigned: there is no Developer ID
   # yet, so the bundle is ad-hoc signed as in "Desktop package" and the asset
-  # names say so. Build beside the image; publication waits for both.
+  # names say so. The release does not wait for it. When GitHub has no Mac, the job ends
+  # without a step and retry-lost-runners.yml starts it again.
   desktop:
     needs: version
     # Apple Silicon, so the arm64 build runs natively.
@@ -260,11 +262,87 @@ jobs:
           cp desktop/release/*-unsigned.dmg desktop/release/*-unsigned.zip desktop/ffmpeg/sources/* release-assets/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-macos
+          # Not release-*: the release does not wait for it and must not find it half the time.
+          name: macos-packages
           path: release-assets/
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
+
+  attest-macos:
+    needs: [version, desktop]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-packages
+          path: macos-packages
+      - name: Write the checksums
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: node scripts/release-verification.mjs checksums-macos macos-packages SHA256SUMS-macos
+      - name: Attest the downloadable files
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: SHA256SUMS-macos
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: checksums-macos
+          path: SHA256SUMS-macos
+          if-no-files-found: error
+          retention-days: 7
+
+  # Adds the macOS app to the release that is already out. After release-notes, so that two jobs
+  # never edit the release body at once.
+  release-macos:
+    needs: [attest-macos, release, release-notes]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-packages
+          path: macos-packages
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: checksums-macos
+          path: checksums-macos
+      # The disk image goes last: the app announces a release once it is there.
+      - name: Attach the macOS app
+        run: bash scripts/attach-release-assets.sh checksums-macos/* macos-packages/*.tar.* macos-packages/*.zip macos-packages/*.dmg
+      - name: Say how to open it
+        run: |
+          set -euo pipefail
+          notes="$RUNNER_TEMP/notes.md"
+          gh release view "${GITHUB_REF_NAME}" --json body --jq .body > "$notes"
+          # A rerun must not add the section twice.
+          if grep -qF "## Desktop app (macOS, Apple Silicon)" "$notes"; then
+            echo "the release notes already describe the macOS app"
+            exit 0
+          fi
+          cat >> "$notes" <<'NOTES'
+
+          ## Desktop app (macOS, Apple Silicon)
+
+          `Stremio-Offline-<version>-arm64-unsigned.dmg` is not signed with an Apple Developer ID, so macOS refuses the first launch. Allow it once in **System Settings → Privacy & Security → Open Anyway** (on macOS 14 and older, right-click the app → **Open**). [docs/install-mac.md](https://github.com/NickRabit/stremio-offline/blob/main/docs/install-mac.md) walks through it.
+
+          The app includes FFmpeg, built LGPL-3.0-or-later with OpenSSL; the `ffmpeg-*` and `openssl-*` archives attached here are the exact sources it was built from (see `docs/licensing.md`).
+          NOTES
+          gh release edit "${GITHUB_REF_NAME}" --notes-file "$notes"
 
   # The LGPL FFmpeg the Windows app carries, cross-built with mingw-w64 exactly as the
   # pull-request check builds it.
@@ -449,9 +527,8 @@ jobs:
           compression-level: 0
           retention-days: 7
 
-  # The only job that edits the release body. The sections are appended in macOS,
-  # Windows, Linux order and the verification comes last, because each step adds to
-  # whatever the release already carries.
+  # Edits the release body: Windows, Linux and then the verification, because each step adds
+  # to whatever the release already carries. release-macos adds its section after this job.
   release-notes:
     needs: [version, image, release]
     runs-on: ubuntu-24.04
@@ -463,28 +540,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Say how to open it
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          notes="$RUNNER_TEMP/notes.md"
-          gh release view "${GITHUB_REF_NAME}" --json body --jq .body > "$notes"
-          # A rerun must not add the section twice. The Windows and Linux steps
-          # already refuse that; this one job now appends all three.
-          if grep -qF "## Desktop app (macOS, Apple Silicon)" "$notes"; then
-            echo "the release notes already describe the macOS app"
-            exit 0
-          fi
-          cat >> "$notes" <<'NOTES'
-
-          ## Desktop app (macOS, Apple Silicon)
-
-          `Stremio-Offline-<version>-arm64-unsigned.dmg` is not signed with an Apple Developer ID, so macOS refuses the first launch. Allow it once in **System Settings → Privacy & Security → Open Anyway** (on macOS 14 and older, right-click the app → **Open**). [docs/install-mac.md](https://github.com/NickRabit/stremio-offline/blob/main/docs/install-mac.md) walks through it.
-
-          The app includes FFmpeg, built LGPL-3.0-or-later with OpenSSL; the `ffmpeg-*` and `openssl-*` archives attached here are the exact sources it was built from (see `docs/licensing.md`).
-          NOTES
-          gh release edit "${GITHUB_REF_NAME}" --notes-file "$notes"
       - name: Say how to install it
         env:
           GH_TOKEN: ${{ github.token }}
