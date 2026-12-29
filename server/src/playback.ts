@@ -140,6 +140,9 @@ export interface PlaybackOptions {
   subtitleLanguage?: string;
   /** The request names the language itself. A native client does so only for subtitles its viewer was reading. */
   subtitleAsked?: boolean;
+  /** What a television that starts again had on screen: only the forced lines, or a full embedded subtitle. The full
+   *  one comes back whatever the sound is, because `audioLanguage` then names the sound that was playing. */
+  subtitleForced?: boolean;
   secondSubtitleLanguage?: string;
   addonSubtitleLanguages?: string[];
   understoodSounds?: UnderstoodSounds;
@@ -1034,8 +1037,8 @@ export class PlaybackManager {
         preferred: options.subtitleLanguage,
         second: options.secondSubtitleLanguage,
         spoken: audioTracks[audioTrack]?.language,
-        understood: options.audioLanguage,
-        said: audioTracks[audioTrack]?.said && !(options.subtitleAsked && native(capabilities)),
+        understood: options.subtitleForced === false ? undefined : options.audioLanguage,
+        said: audioTracks[audioTrack]?.said && !(options.subtitleAsked && native(capabilities) && !options.subtitleForced),
         addonLanguages: options.addonSubtitleLanguages,
       });
 

@@ -882,6 +882,7 @@ class ApiClient(
     audioLanguage: String?,
     subtitleLanguage: String?,
     subtitleOff: Boolean,
+    subtitleForced: Boolean?,
     quality: Int?,
     addonSubtitleLanguages: List<String>,
   ): PlaybackDescriptorDto {
@@ -897,6 +898,7 @@ class ApiClient(
         // An explicit null is a request of its own: "no embedded subtitle", whatever the account
         // settings say. A null that means "the settings decide" is left out of the body entirely.
         subtitleLanguage = if (subtitleOff) JsonNull else subtitleLanguage?.let(::JsonPrimitive),
+        subtitleForced = subtitleForced,
         quality = quality,
         addonSubtitleLanguages = addonSubtitleLanguages,
       ),
@@ -1942,6 +1944,8 @@ private data class PlaybackStartRequest(
   val audioLanguage: String? = null,
   /** A JSON null asks for no embedded subtitle; an absent field leaves it to the settings. */
   val subtitleLanguage: JsonElement? = null,
+  @EncodeDefault(EncodeDefault.Mode.NEVER)
+  val subtitleForced: Boolean? = null,
   @EncodeDefault(EncodeDefault.Mode.NEVER)
   val quality: Int? = null,
   @EncodeDefault(EncodeDefault.Mode.NEVER)

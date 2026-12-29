@@ -1329,6 +1329,7 @@ open class FakeTvApi : TvApi, ProfileApi {
     audioLanguage: String?,
     subtitleLanguage: String?,
     subtitleOff: Boolean,
+    subtitleForced: Boolean?,
     quality: Int?,
     addonSubtitleLanguages: List<String>,
   ): PlaybackDescriptorDto {
@@ -1336,7 +1337,7 @@ open class FakeTvApi : TvApi, ProfileApi {
     startedTimes += time
     startedCapabilities += capabilities
     startedSubtitleIds += subtitleIds
-    startedLanguages += StartLanguages(audioLanguage, subtitleLanguage, subtitleOff)
+    startedLanguages += StartLanguages(audioLanguage, subtitleLanguage, subtitleOff, subtitleForced)
     startGates[sourceId]?.await()
     startFailures.remove(sourceId)?.let { throw it }
     return startAnswers[sourceId] ?: startAnswer
@@ -1581,7 +1582,12 @@ fun catalogPageKey(addonKey: String, type: String, id: String, extra: Map<String
     .joinToString("|")
 
 /** What one start asked the server for: a null language is one the account's settings decide. */
-data class StartLanguages(val audio: String?, val subtitle: String?, val subtitleOff: Boolean)
+data class StartLanguages(
+  val audio: String?,
+  val subtitle: String?,
+  val subtitleOff: Boolean,
+  val subtitleForced: Boolean? = null,
+)
 
 data class SubtitleSyncCall(
   val sessionId: String,

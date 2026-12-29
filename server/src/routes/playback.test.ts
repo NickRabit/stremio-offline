@@ -524,6 +524,30 @@ test("POST /api/playback validates and normalizes the offered addon subtitle lan
   assert.equal(received.length, 1);
 });
 
+test("POST /api/playback forwards an embedded subtitle's forced state only when it is a boolean beside a language", async (t) => {
+  const received: Array<Record<string, unknown>> = [];
+  const harness = await mount(undefined);
+  t.after(harness.close);
+  harness.playback.start = async (_stream: StreamItem, _caps: unknown, options: Record<string, unknown>) => {
+    received.push(options);
+    return { id: "pb_options", mode: "direct", url: "/api/playback/pb_options/0/master.m3u8", offset: 0 };
+  };
+
+  for (const body of [
+    { subtitleLanguage: "cs", subtitleForced: false },
+    { subtitleLanguage: "cs", subtitleForced: true },
+    { subtitleLanguage: "cs", subtitleForced: "false" },
+    { subtitleForced: true },
+  ]) {
+    const response = await api(harness.base, "/api/playback", { method: "POST", user: "ada", body });
+    assert.equal(response.status, 201);
+  }
+  assert.equal(received[0]!.subtitleForced, false);
+  assert.equal(received[1]!.subtitleForced, true);
+  assert.equal(Object.hasOwn(received[2]!, "subtitleForced"), false);
+  assert.equal(Object.hasOwn(received[3]!, "subtitleForced"), false);
+});
+
 test("POST /api/playback reads the original track only for an account that wants it styled", async (t) => {
   const received: Array<Record<string, unknown>> = [];
   let prefs = defaultPrefs();

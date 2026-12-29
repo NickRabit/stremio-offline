@@ -69,6 +69,9 @@ interface PlaybackApi {
     /** True when the viewer turned subtitles off: the server is told so explicitly, because an
      *  absent field would let the account's own subtitle language put one back. */
     subtitleOff: Boolean = false,
+    /** Whether an embedded subtitle on screen is forced; null for addon subtitles, subtitles off,
+     *  and a first start. */
+    subtitleForced: Boolean? = null,
     quality: Int? = null,
     addonSubtitleLanguages: List<String> = emptyList(),
   ): PlaybackDescriptorDto
@@ -164,6 +167,7 @@ data class TrackPreferences(
   /** Null both when subtitles are off and when the chosen one names no language. */
   val subtitle: String?,
   val subtitleOff: Boolean,
+  val subtitleForced: Boolean? = null,
 )
 
 /** What the player screen draws. `revision` changes whenever the media item must be (re)loaded;
@@ -420,12 +424,12 @@ class PlaybackController(
   fun trackPreferences(): TrackPreferences {
     val snapshot = _state.value
     val audio = audioTracks.getOrNull(snapshot.audioTrackIndex)?.language ?: plan?.trackChoice?.audio ?: plan?.audioPreference
-    val subtitle = when (val choice = snapshot.subtitle) {
-      is SubtitleChoice.Embedded -> subtitleTracks.getOrNull(choice.index)?.language
-      is SubtitleChoice.Addon -> snapshot.addonSubtitles.firstOrNull { it.subtitleId == choice.subtitleId }?.lang
-      SubtitleChoice.Off -> null
+    val (subtitle, subtitleForced) = when (val choice = snapshot.subtitle) {
+      is SubtitleChoice.Embedded -> subtitleTracks.getOrNull(choice.index).let { it?.language to it?.forced }
+      is SubtitleChoice.Addon -> snapshot.addonSubtitles.firstOrNull { it.subtitleId == choice.subtitleId }?.lang to null
+      SubtitleChoice.Off -> null to null
     }
-    return TrackPreferences(audio, subtitle, subtitleOff = snapshot.subtitle is SubtitleChoice.Off)
+    return TrackPreferences(audio, subtitle, subtitleOff = snapshot.subtitle is SubtitleChoice.Off, subtitleForced = subtitleForced)
   }
 
   private fun absolute(playerPosition: Double) = if (playlist) streamStart + playerPosition else playerPosition
@@ -705,6 +709,7 @@ class PlaybackController(
             audioLanguage = choice?.audio,
             subtitleLanguage = choice?.subtitle,
             subtitleOff = choice?.subtitleOff == true,
+            subtitleForced = choice?.subtitleForced,
             quality = next.quality,
             // Only when this start fills an addon subtitle itself: otherwise the server would leave a gap
             // for one nobody puts in (a source switch carries no subtitle preference).
@@ -834,6 +839,7 @@ class PlaybackController(
           audioLanguage = choice?.audio,
           subtitleLanguage = choice?.subtitle,
           subtitleOff = choice?.subtitleOff == true,
+          subtitleForced = choice?.subtitleForced,
           quality = next.quality,
           // Only when this start fills an addon subtitle itself: otherwise the server would leave a gap
           // for one nobody puts in (a source switch carries no subtitle preference).
@@ -1397,7 +1403,7 @@ class PlaybackController(
     val own = pickOnlineTracks(
       audio, active, subtitles,
       preferredAudio = choice?.audio ?: plan.audioPreference,
-      understood = if (choice?.subtitle != null) null else plan.audioPreference,
+      understood = if (choice?.subtitle == null) plan.audioPreference else choice.audio.takeIf { choice.subtitleForced == true },
       subtitleOff = choice?.subtitleOff == true,
       preferredSubtitle = choice?.subtitle ?: plan.subtitlePreference,
       secondAudio = secondAudio,
@@ -1850,7 +1856,7 @@ class PlaybackController(
    *  one and by the account's language otherwise, the way the web does. */
   private fun defaultAddon(plan: StartPlan, descriptor: PlaybackDescriptorDto, addons: List<AddonSubtitleDto>): AddonSubtitleDto? {
     val heard = audioTracks.getOrNull(descriptor.audioTrack.coerceIn(0, maxOf(0, audioTracks.size - 1)))
-    if (heard?.said == true && plan.trackChoice?.subtitle == null) return null
+    if (heard?.said == true && (plan.trackChoice?.subtitle == null || plan.trackChoice.subtitleForced == true)) return null
     return addonFor(plan, heard?.language, addons)
   }
 
@@ -1861,7 +1867,8 @@ class PlaybackController(
     val preferred = choice?.subtitle ?: plan.subtitlePreference ?: return null
     // A viewer who was reading this subtitle keeps it whatever the sound is; "the audio is already
     // in a language they know" is the account's own rule, and it governs only an automatic pick.
-    val understood = if (choice != null) null else plan.audioPreference
+    // Neither does it hold for one who had only the forced lines: that sound is one they follow.
+    val understood = if (choice == null) plan.audioPreference else choice.audio.takeIf { choice.subtitleForced == true }
     return Languages.pickAddonSubtitle(addons, preferred, spoken, understood, plan.secondSubtitlePreference)
   }
 

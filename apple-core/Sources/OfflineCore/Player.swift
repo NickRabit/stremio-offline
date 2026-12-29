@@ -289,7 +289,11 @@ public final class PlayerModel {
         carried = [:]
         carried["audioLanguage"] = heard.map { .string($0) }
         switch subtitle {
-        case .embedded(let index): carried["subtitleLanguage"] = descriptor["subtitleTracks"].items.dropFirst(index).first?["language"].text.map { .string($0) }
+        case .embedded(let index):
+            let track = descriptor["subtitleTracks"].items.dropFirst(index).first
+            let language = track?["language"].text
+            carried["subtitleLanguage"] = language.map { .string($0) }
+            if language != nil { carried["subtitleForced"] = .bool(track?["forced"].isTrue == true) }
         case .addon(let id): carried["subtitleLanguage"] = addonTracks.first { $0["subtitleId"].string == id }?["lang"].text.map { .string($0) }
         default: carried["subtitleLanguage"] = .null
         }
@@ -362,10 +366,12 @@ public final class PlayerModel {
     private func addonTrack(_ languages: [String]) -> String? {
         languages.lazy.compactMap { code in self.addonTracks.first { Words.code($0["lang"].text) == code }?["subtitleId"].text }.first
     }
+    /// The start before this one showed only the forced lines, so its sound is one the viewer follows.
+    private var onlyForced: Bool { carried["subtitleForced"]?.isTrue == true }
     /// The film is in the language of the account, or the viewer said they understand it, so nothing is written on the screen by itself.
     private var understood: Bool {
-        if carried["subtitleLanguage"]?.text == nil, descriptor["audioTracks"].items.dropFirst(sound).first?["said"].isTrue == true { return true }
-        guard carried.isEmpty, let known = Words.code(preferences.raw["audioLanguage"].text) else { return false }
+        if carried["subtitleLanguage"]?.text == nil || onlyForced, descriptor["audioTracks"].items.dropFirst(sound).first?["said"].isTrue == true { return true }
+        guard carried.isEmpty || onlyForced, let known = Words.code((onlyForced ? carried["audioLanguage"] : preferences.raw["audioLanguage"])?.text) else { return false }
         return Words.code(heard) == known
     }
 
@@ -433,7 +439,7 @@ public final class PlayerModel {
         isNamed = true
         let wanted = wantedSubtitles
         let own = Online.pick(film, sound: (carried["audioLanguage"] ?? preferences.raw["audioLanguage"]).text, second: preferences.raw["secondAudioLanguage"].text ?? "en",
-                              understood: carried["subtitleLanguage"] == nil ? preferences.raw["audioLanguage"].text : nil,
+                              understood: carried["subtitleLanguage"] == nil ? preferences.raw["audioLanguage"].text : onlyForced ? carried["audioLanguage"]?.text : nil,
                               wanted: wanted, addons: addonTracks.compactMap { $0["lang"].text })
         let spoken = kept.sound.flatMap { Online.same(film.sounds, $0) } ?? own.sound
         descriptor = descriptor.with("audioTracks", .array(film.sounds)).with("audioTrack", .number(Double(spoken))).with("subtitleTracks", .array(film.subtitles))

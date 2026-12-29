@@ -40,13 +40,14 @@ private actor Waits {
     }
 
     private func player(_ made: JSON = direct, start: Double = 0, preferences: JSON = [:], place: PlayKeeper.Place = .title("movie:tt1234567", stableKey: "s", mediaSource: nil),
-                        subtitles: [JSON] = [], path: String? = nil, capabilities: JSON = ["h264": true]) async -> PlayerModel {
+                        subtitles: [JSON] = [], path: String? = nil, capabilities: JSON = ["h264": true], tracks: [String: JSON] = [:]) async -> PlayerModel {
         for line in ["POST /api/progress", "POST /api/playback/p1/ping", "DELETE /api/playback/p1"] { server.on(line, ["ok": true]) }
         server.on("POST /api/playback", made)
         server.on("GET /api/subtitles/movie/tt1234567", .array(subtitles))
         let one = client(server)
         let source = Source(OfflineCoreTests.stream("s1", ["addonName": "One", "localPath": path.map { .string($0) } ?? nil]))!
         let order = PlayOrder(source: source, start: start, name: "Film", line: "", poster: nil, key: "movie:tt1234567", kind: "movie", videoId: subtitles.isEmpty ? nil : "tt1234567", keeper: PlayKeeper(one, place, server: nil), episode: nil)
+            .with(start: nil, tracks: tracks)
         let model = PlayerModel(one, engine, order, preferences: Preferences(preferences), english, capabilities: capabilities)
         await model.start()
         return model
@@ -426,6 +427,62 @@ private actor Waits {
         XCTAssertEqual(body["audioLanguage"], "en")
         XCTAssertTrue(body.fields?["subtitleLanguage"]?.isNull == true, "no subtitles were on")
         XCTAssertNil(server.bodies("POST /api/playback").first?.fields?["audioLanguage"], "the first start leaves it to the account")
+    }
+
+    func testRetryCarriesAFullEmbeddedSubtitle() async {
+        let made = Self.direct
+            .with("subtitleTracks", [["language": "cs"], ["language": "cs", "forced": true]])
+            .with("subtitleTrack", 0)
+        let player = await player(made, preferences: ["audioLanguage": "cs", "subtitleLanguage": "cs"])
+        XCTAssertEqual(player.subtitle, .embedded(0))
+
+        await player.retry()
+
+        XCTAssertEqual(server.bodies("POST /api/playback").last?["subtitleForced"], false)
+    }
+
+    func testRetryCarriesAForcedEmbeddedSubtitle() async {
+        let made = Self.direct
+            .with("subtitleTracks", [["language": "cs"], ["language": "cs", "forced": true]])
+            .with("subtitleTrack", 1)
+        let player = await player(made, preferences: ["audioLanguage": "cs", "subtitleLanguage": "cs"])
+        XCTAssertEqual(player.subtitle, .embedded(1))
+
+        await player.retry()
+
+        XCTAssertEqual(server.bodies("POST /api/playback").last?["subtitleForced"], true)
+    }
+
+    func testRetryDoesNotMarkAnAddonSubtitleAsEmbedded() async {
+        let made = Self.direct
+            .with("subtitleTracks", .array([]))
+            .with("subtitleTrack", .null)
+        let player = await player(made, preferences: ["audioLanguage": "sk", "subtitleLanguage": "cs"],
+                                  subtitles: [["subtitleId": "a1", "lang": "cs", "addonName": "Subs"]])
+        XCTAssertEqual(player.subtitle, .addon("a1"))
+
+        await player.retry()
+
+        XCTAssertNil(server.bodies("POST /api/playback").last?.fields?["subtitleForced"])
+    }
+
+    func testRetryDoesNotMarkSubtitlesOffAsEmbedded() async {
+        let player = await player(preferences: ["audioLanguage": "sk", "subtitleLanguage": "cs"])
+        XCTAssertEqual(player.subtitle, .off)
+
+        await player.retry()
+
+        XCTAssertNil(server.bodies("POST /api/playback").last?.fields?["subtitleForced"])
+    }
+
+    func testAFilmWithoutForcedLinesDoesNotGetAFullAddonSubtitleOverSpeechTheViewerFollows() async {
+        for (forced, shown) in [(true, PlayerModel.Track.Kind.off), (false, .addon("a1"))] {
+            let made = Self.direct.with("audioTracks", [["language": "cs"]]).with("subtitleTracks", .array([])).with("subtitleTrack", .null)
+            let player = await player(made, preferences: ["audioLanguage": "cs", "subtitleLanguage": "cs"],
+                                      subtitles: [["subtitleId": "a1", "lang": "cs", "addonName": "Subs"]],
+                                      tracks: ["audioLanguage": "cs", "subtitleLanguage": "cs", "subtitleForced": .bool(forced)])
+            XCTAssertEqual(player.subtitle, shown)
+        }
     }
 
     func testASourceTheServerForgotIsLookedForAgain() async {

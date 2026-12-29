@@ -51,6 +51,7 @@ class RemoteTitleProgressTest {
       audioLanguage: String?,
       subtitleLanguage: String?,
       subtitleOff: Boolean,
+      subtitleForced: Boolean?,
       quality: Int?,
       addonSubtitleLanguages: List<String>,
     ): PlaybackDescriptorDto {

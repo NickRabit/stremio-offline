@@ -40,7 +40,7 @@ class OnlineControllerTest {
     var refusal: ApiError? = null
     override suspend fun startPlayback(
       sourceId: String, capabilities: ClientCapabilitiesDto, time: Double, subtitleIds: List<String>, audioLanguage: String?,
-      subtitleLanguage: String?, subtitleOff: Boolean, quality: Int?, addonSubtitleLanguages: List<String>,
+      subtitleLanguage: String?, subtitleOff: Boolean, subtitleForced: Boolean?, quality: Int?, addonSubtitleLanguages: List<String>,
     ): PlaybackDescriptorDto {
       starts++
       refusal?.let { throw it }
@@ -108,6 +108,25 @@ class OnlineControllerTest {
     controller.onOnlineTracks(listOf(en, cs), 0, listOf(en, cs))
     assertEquals(0, controller.state.value.audioTrackIndex)
     assertEquals(SubtitleChoice.Embedded(0), controller.state.value.subtitle)
+  }
+
+  @Test
+  fun `a forced subtitle stays forced in the playback that takes over`() = runTest {
+    val controller = started()
+    val full = cs
+    val forced = cs.copy(forced = true)
+    controller.onOnlineTracks(listOf(en, cs), 0, listOf(full, forced))
+    assertEquals(SubtitleChoice.Embedded(1), controller.state.value.subtitle)
+    controller.onPlayerReady()
+    controller.onPlaying()
+    controller.onPlayerPosition(600.0)
+
+    controller.onMediaLost()
+    runCurrent()
+    controller.onOnlineTracks(listOf(en, cs), 0, listOf(full, forced))
+
+    assertEquals(2, api.starts)
+    assertEquals(SubtitleChoice.Embedded(1), controller.state.value.subtitle)
   }
 
   @Test

@@ -113,6 +113,7 @@ class PlaybackControllerTest {
       audioLanguage: String?,
       subtitleLanguage: String?,
       subtitleOff: Boolean,
+      subtitleForced: Boolean?,
       quality: Int?,
       addonSubtitleLanguages: List<String>,
     ): PlaybackDescriptorDto {
@@ -120,7 +121,7 @@ class PlaybackControllerTest {
       started += Triple(sourceId, capabilities, time)
       this.subtitleIds += subtitleIds
       this.addonLanguages += addonSubtitleLanguages
-      this.languages += StartLanguages(audioLanguage, subtitleLanguage, subtitleOff)
+      this.languages += StartLanguages(audioLanguage, subtitleLanguage, subtitleOff, subtitleForced)
       if (startDelayMs > 0) delay(startDelayMs)
       if (failStart) throw IllegalStateException("the server said no")
       startFailure?.let { throw it }
@@ -1577,11 +1578,11 @@ class PlaybackControllerTest {
       var refuse = false
       override suspend fun startPlayback(
         sourceId: String, capabilities: ClientCapabilitiesDto, time: Double, subtitleIds: List<String>,
-        audioLanguage: String?, subtitleLanguage: String?, subtitleOff: Boolean, quality: Int?,
+        audioLanguage: String?, subtitleLanguage: String?, subtitleOff: Boolean, subtitleForced: Boolean?, quality: Int?,
         addonSubtitleLanguages: List<String>,
       ): PlaybackDescriptorDto {
         val answer = super.startPlayback(
-          sourceId, capabilities, time, subtitleIds, audioLanguage, subtitleLanguage, subtitleOff, quality,
+          sourceId, capabilities, time, subtitleIds, audioLanguage, subtitleLanguage, subtitleOff, subtitleForced, quality,
           addonSubtitleLanguages,
         )
         if (refuse) throw ApiError(ApiFailure.NotFound, status = 404)
@@ -1606,11 +1607,11 @@ class PlaybackControllerTest {
     val api = object : FakeApi() {
       override suspend fun startPlayback(
         sourceId: String, capabilities: ClientCapabilitiesDto, time: Double, subtitleIds: List<String>,
-        audioLanguage: String?, subtitleLanguage: String?, subtitleOff: Boolean, quality: Int?,
+        audioLanguage: String?, subtitleLanguage: String?, subtitleOff: Boolean, subtitleForced: Boolean?, quality: Int?,
         addonSubtitleLanguages: List<String>,
       ): PlaybackDescriptorDto {
         val answer = super.startPlayback(
-          sourceId, capabilities, time, subtitleIds, audioLanguage, subtitleLanguage, subtitleOff, quality,
+          sourceId, capabilities, time, subtitleIds, audioLanguage, subtitleLanguage, subtitleOff, subtitleForced, quality,
           addonSubtitleLanguages,
         )
         if (sourceId == "old") throw ApiError(ApiFailure.NotFound, status = 410)
@@ -2544,15 +2545,91 @@ class PlaybackControllerTest {
 
     controller.selectSubtitle(SubtitleChoice.Embedded(1))
     runCurrent()
-    assertEquals(TrackPreferences("en", "cs", subtitleOff = false), controller.trackPreferences())
+    assertEquals(TrackPreferences("en", "cs", subtitleOff = false, subtitleForced = false), controller.trackPreferences())
 
     controller.selectAudio(1)
     runCurrent()
-    assertEquals(TrackPreferences("cs", "cs", subtitleOff = false), controller.trackPreferences())
+    assertEquals(TrackPreferences("cs", "cs", subtitleOff = false, subtitleForced = false), controller.trackPreferences())
 
     controller.selectSubtitle(SubtitleChoice.Off)
     runCurrent()
     assertEquals(TrackPreferences("cs", null, subtitleOff = true), controller.trackPreferences())
+  }
+
+  @Test
+  fun `a restart keeps whether the embedded subtitle was full or forced`() = runTest {
+    for (selected in 0..1) {
+      val api = FakeApi()
+      api.descriptor = PlaybackDescriptorDto(
+        id = "p1", mode = "direct", url = "direct.mp4", offset = 0.0, duration = 600.0,
+        audioTracks = trackList("""[{"index":0,"language":"cs","codec":"aac","channels":2}]"""),
+        audioTrack = 0,
+        subtitleTracks = trackList(
+          """[{"index":0,"language":"cs","codec":"subrip"},
+              {"index":1,"language":"cs","codec":"subrip","forced":true}]""",
+        ),
+        subtitleTrack = selected,
+      )
+      val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
+
+      controller.start("src", "file:a", "A", "a", resume = false, audioPreference = "cs", subtitlePreference = "cs")
+      runCurrent()
+      controller.onPlayerReady()
+      controller.onPlayerPosition(30.0)
+      controller.retry()
+      runCurrent()
+
+      assertEquals(StartLanguages("cs", "cs", false, subtitleForced = selected == 1), api.languages.last())
+    }
+  }
+
+  @Test
+  fun `a restart does not mark addon or missing subtitles as embedded`() = runTest {
+    val addonApi = FakeApi()
+    val addonController = PlaybackController(addonApi, backgroundScope, { 0L }, capabilities)
+    val addon = AddonSubtitleDto(subtitleId = "sid", lang = "cs", addonName = "OpenSubtitles")
+
+    addonController.start("src", "file:a", "A", "a", resume = false, subtitles = listOf(addon), subtitlePreference = "cs")
+    runCurrent()
+    assertEquals(SubtitleChoice.Addon("sid"), addonController.state.value.subtitle)
+    addonController.onPlayerReady()
+    addonController.onPlayerPosition(30.0)
+    addonController.retry()
+    runCurrent()
+    assertNull(addonApi.languages.last().subtitleForced)
+
+    val noneApi = FakeApi()
+    val noneController = PlaybackController(noneApi, backgroundScope, { 0L }, capabilities)
+    noneController.start("src", "file:a", "A", "a", resume = false)
+    runCurrent()
+    assertEquals(SubtitleChoice.Off, noneController.state.value.subtitle)
+    noneController.onPlayerReady()
+    noneController.onPlayerPosition(30.0)
+    noneController.retry()
+    runCurrent()
+    assertNull(noneApi.languages.last().subtitleForced)
+  }
+
+  @Test
+  fun `a film without forced lines gets no full addon subtitle over speech the viewer follows`() = runTest {
+    for ((forced, shown) in listOf(true to SubtitleChoice.Off, false to SubtitleChoice.Addon("sid"))) {
+      val api = FakeApi()
+      api.descriptor = PlaybackDescriptorDto(
+        id = "p1", mode = "direct", url = "direct.mp4", offset = 0.0, duration = 600.0,
+        audioTracks = trackList("""[{"index":0,"language":"cs","codec":"aac","channels":2}]"""), audioTrack = 0,
+      )
+      val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
+
+      controller.start(
+        "src", "file:a", "A", "a", resume = false,
+        subtitles = listOf(AddonSubtitleDto(subtitleId = "sid", lang = "cs", addonName = "OpenSubtitles")),
+        audioPreference = "cs", subtitlePreference = "cs",
+        trackChoice = TrackPreferences("cs", "cs", subtitleOff = false, subtitleForced = forced),
+      )
+      runCurrent()
+
+      assertEquals(shown, controller.state.value.subtitle)
+    }
   }
 
   @Test
@@ -2562,12 +2639,12 @@ class PlaybackControllerTest {
 
       override suspend fun startPlayback(
         sourceId: String, capabilities: ClientCapabilitiesDto, time: Double, subtitleIds: List<String>,
-        audioLanguage: String?, subtitleLanguage: String?, subtitleOff: Boolean, quality: Int?,
+        audioLanguage: String?, subtitleLanguage: String?, subtitleOff: Boolean, subtitleForced: Boolean?, quality: Int?,
         addonSubtitleLanguages: List<String>,
       ): PlaybackDescriptorDto {
         if (refuse) throw ApiError(ApiFailure.NotFound, status = 410)
         return super.startPlayback(
-          sourceId, capabilities, time, subtitleIds, audioLanguage, subtitleLanguage, subtitleOff, quality,
+          sourceId, capabilities, time, subtitleIds, audioLanguage, subtitleLanguage, subtitleOff, subtitleForced, quality,
           addonSubtitleLanguages,
         )
       }
@@ -3377,4 +3454,9 @@ class PlaybackControllerTest {
 }
 
 /** What one start asked the server for: a null language is one the account's settings decide. */
-private data class StartLanguages(val audio: String?, val subtitle: String?, val subtitleOff: Boolean)
+private data class StartLanguages(
+  val audio: String?,
+  val subtitle: String?,
+  val subtitleOff: Boolean,
+  val subtitleForced: Boolean? = null,
+)
