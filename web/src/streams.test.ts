@@ -628,6 +628,12 @@ describe("addon notices", () => {
     expect(addonNotices([notice, other, playable]).map((item) => item.sourceId)).toEqual(["n1"]);
   });
 
+  it("takes a source that plays online only for neither a message nor an offer", () => {
+    const online = stream({ sourceId: "o1", kind: "unsupported", playable: false, onlineOnly: true, title: "1080p" });
+    expect(addonNotices([online])).toEqual([]);
+    expect(offeredStreams([online])).toEqual([]);
+  });
+
   it("drops a notice with nothing to say", () => {
     expect(addonNotices([stream({ kind: "unsupported", playable: false })])).toEqual([]);
   });

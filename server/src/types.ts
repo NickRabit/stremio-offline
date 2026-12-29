@@ -102,10 +102,25 @@ export interface StreamItem {
     videoHash?: string;
     proxyHeaders?: { request?: Record<string, string>; response?: Record<string, string> };
   };
+  /** A handle resolved again by the server at playback start. It is never a media or licence address. */
+  onlineSource?: OnlineSourceRef;
   addonKey?: string;
   addonName?: string;
   [key: string]: unknown;
 }
+
+export interface OnlineSourceRef {
+  version: 1;
+  kind: "online-clear" | "online-drm";
+  provider: string;
+  assetId: string;
+  sourceId: string;
+  /** The protections the title can be had under, when the addon says so. */
+  drm?: OnlineDrm[];
+}
+
+/** Widevine comes as DASH, FairPlay as HLS. */
+export type OnlineDrm = "widevine" | "fairplay";
 
 export interface SubtitleItem {
   id?: string;
@@ -161,4 +176,7 @@ export interface PublicStream {
   rules?: SourceRuleVerdicts;
   behaviorHints: { filename?: string; videoSize?: number; bingeGroup?: string };
   subtitles: PublicSubtitle[];
+  /** An online-only source cannot enter a download or a travel library. */
+  online?: OnlineSourceRef;
+  onlineOnly?: true;
 }

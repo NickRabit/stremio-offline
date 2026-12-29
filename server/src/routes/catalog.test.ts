@@ -77,6 +77,7 @@ const mount = async (records: AddonRecord[] = [], meta: MetaItem | null = null, 
   libraryTarget?: CatalogDeps["libraryTarget"];
   readSubtitleFile?: CatalogDeps["readSubtitleFile"];
   tmdbApiKey?: string;
+  protectedPlayback?: boolean;
   externalIds?: ExternalIdStore;
   imageProxy?: ImageProxy;
   catalogPages?: CatalogPageCache;
@@ -100,7 +101,7 @@ const mount = async (records: AddonRecord[] = [], meta: MetaItem | null = null, 
     users: () => (viewer ? [viewer] : []),
     // The caller's own addon priority, which every chooser list is ordered by.
     userData: (id: string) => ({ addonOrder: options.addonOrder?.[id] ?? [], addonOrders: options.personalAddonOrders?.[id] }),
-    settings: () => ({ tmdbApiKey: options.tmdbApiKey }),
+    settings: () => ({ tmdbApiKey: options.tmdbApiKey, ...(options.protectedPlayback ? { protectedPlayback: true } : {}) }),
   } as unknown as Store;
   const deps: CatalogDeps = {
     store,
@@ -2019,6 +2020,20 @@ test("GET /api/streams/:type/:id tells an addon that failed from one that found 
     assert.deepEqual(await ask("?addon=stream-empty"), [200, [], null]);
     assert.deepEqual(await ask(""), [200, [], null]);
   });
+});
+
+test("GET /api/streams/:type/:id names an online source's handle only while such films may be played", async (t) => {
+  const handle = { version: 1, kind: "online-drm", provider: "demo", assetId: "one", sourceId: "film", drm: ["widevine", "fairplay"] };
+  for (const protectedPlayback of [false, true]) {
+    const harness = await mount([addon("online", [], { role: "source", resources: ["stream"] })], null, { protectedPlayback });
+    t.after(harness.close);
+    await withStubbedAddons(() => json({ streams: [{ name: "Demo", title: "Online", onlineSource: handle }] }), async () => {
+      const [listed] = await (await api(harness.base, "/api/streams/movie/tt1")).json() as Array<Record<string, unknown>>;
+      assert.equal(listed?.playable, false);
+      assert.equal(listed?.onlineOnly, true);
+      assert.deepEqual(listed?.online, protectedPlayback ? handle : undefined);
+    });
+  }
 });
 
 test("GET /api/streams/:type/:id returns no source from an addon the caller may not use", async (t) => {

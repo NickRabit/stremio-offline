@@ -83,6 +83,8 @@ export function streamChannels(session: PlaybackSession): number[] | null {
 }
 
 export function soundEligible(session: PlaybackSession): boolean {
+  // Protected sound taken out of the element would come back silent.
+  if (session.online) return false;
   const counts = streamChannels(session);
   return counts !== null && counts.every((count) => (SPEAKER_COUNTS as readonly number[]).includes(count));
 }

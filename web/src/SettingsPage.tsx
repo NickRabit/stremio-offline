@@ -995,11 +995,16 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
       {section === "addons" && <section className="panel settings-section addons-section">
         <AddonManager embedded addons={addons} missing={addonsMissing} libraries={libraries} restricted={restricted} admin={admin} child={session.child}
           onChanged={onAddonsChanged} onOrderChanged={onAddonsChanged} onNotify={onNotify} onError={onError}
-          {...(!restricted ? { refreshSetting: <SettingControl title={t("settings.addonRefresh")} text={t("settings.addonRefreshHint")}>
+          {...(!restricted ? { refreshSetting: <><SettingControl title={t("settings.addonRefresh")} text={t("settings.addonRefreshHint")}>
             <select aria-label={t("settings.addonRefreshLabel")} value={settings.addonRefreshHours ?? 24} onChange={(event) => void onSave({ addonRefreshHours: Number(event.target.value) })}>
               {REFRESH_HOURS.map((hours) => <option key={hours} value={hours}>{refreshIntervalLabel(hours)}</option>)}
             </select>
-          </SettingControl> } : {})}/>
+          </SettingControl>
+          {admin && <SettingControl title={t("settings.protectedPlayback")} text={t("settings.protectedPlaybackHint")}>
+            <select aria-label={t("settings.protectedPlayback")} value={settings.protectedPlayback ? "1" : "0"} onChange={(event) => void onSave({ protectedPlayback: event.target.value === "1" })}>
+              <option value="0">{t("settings.protectedPlaybackOff")}</option><option value="1">{t("settings.protectedPlaybackOn")}</option>
+            </select>
+          </SettingControl>}</> } : {})}/>
       </section>}
       {section === "downloads" && <section className="panel settings-section download-settings-section">
         <SettingControl title={t("settings.concurrent")} text={t("settings.concurrentHint")}>

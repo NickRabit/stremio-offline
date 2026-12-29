@@ -4,14 +4,19 @@ import { noteServerVersion } from "./app-update";
 import { childRefuses, childSession } from "./child-policy";
 import type { SaveTarget } from "./save-target";
 import type { TripOffer } from "./trip";
-import type { StatsActivityPage, ActiveStream, ActivityItem, CalendarItem, UndatedCalendarItem, BulkDownloadOrigin, BulkPrepareResponse, ClientLogBundle, ClientLogSummary, Diagnostics, BuildInfo, AuthStatus, Avatar, StatsSummary, AccountRole, RoleRights, AdminRemoteLibrary, Addon, AddonDownloadSettings, AddonOrdersView, Capabilities, Catalog, CatalogSearchPollResult, CatalogSearchRequest, CatalogSearchSnapshot, DesktopRecoveryKey, DesktopRecoveryKeyStatus, DeviceList, Download, DownloadBulkAction, DownloadBulkResponse, DownloadRules, DownloadSelection, DownloadSnapshot, FavoriteFilter, FavoriteItem, FilmSeriesResponse, FollowDefaults, FollowEpisodeRow, FollowPreview, FollowStartMode, FollowView, Inspection, BrowseResult, IdentityPreview, IntroSegments, LibraryFolder, LibraryMatchResult, LibraryOp, LibraryOpsState, ListItemView, ListSort, ListSummary, MarkWatchedRequest, MediaServerConnection, MediaServerProvider, NewEpisode, PlexPin, PlexPinStatus, NotificationAdminView, NotificationKind, NotificationSettingsView, PairingApproved, PairingInspection, PairingStart, PersonFilmography, PersonHit, ProfileSelection, ProfilesAnswer, ProgressEntry, ProviderLibrary, PushSaveBody, RemoteBrowseMode, RemoteBrowseOrder, RemoteBrowseSort, RemoteDeletion, RemoteChangeRights, RemoteDeletionOutcome, RemoteMatches, RemoteMatchResult, RemotePlacement, RemoteHomeCard, RemoteItem, RemoteItemPage, RemoteItemState, RemoteItemType, RemoteLibrary, ResumeCard, ResumeFilter, UserViews, WatchlistEntry, WatchedTitleAnswer, TitleStatus, TitleStatusAnswer, GrantBrowse, LibraryEstimate, LibraryGrant, LibrarySummary, LibraryType, LibraryView, LiveAction, LiveResult, LiveTelevision, LiveTitle, PartyCommand, PartyListed, PartyPreview, PartyStatus, PartyTimeline, SplitPlan, Meta, PlaybackSession, PlaybackStatus, ScanState, SearchMemberPage, SearchPollResult, SearchPreferences, SearchResult, SearchSnapshot, SearchStartBody, SearchState, SearchableCatalog, SeasonRatings, SiteLink, SuggestionRow, Session, Settings, SettingsBackup, SettingsImportPreview, SettingsPatch, SettingsView, SourceProfile, AdminSourceProfile, Stream, Subtitle, TitleExtras, TrackerConnectStatus, TrackerOverview, Trailer, TvUpdateRequest, TwoFactorAppSetup, TwoFactorSetup, TwoFactorStatus, UserAccount, UserPermissions, UserRole, RenamePlanRow, SignInOutcome, SignInSummary, SignInPage, BanRule, AllowEntry, SignInRules, SignInLock, BanDuration, BackupSchedule, InstanceBackupStatus, RestorePreview, Unavailable, RemoteQualitySetting } from "./types";
+import type { StatsActivityPage, ActiveStream, ActivityItem, CalendarItem, UndatedCalendarItem, BulkDownloadOrigin, BulkPrepareResponse, ClientLogBundle, ClientLogSummary, Diagnostics, BuildInfo, AuthStatus, Avatar, StatsSummary, AccountRole, RoleRights, AdminRemoteLibrary, Addon, AddonDownloadSettings, AddonOrdersView, Capabilities, Catalog, CatalogSearchPollResult, CatalogSearchRequest, CatalogSearchSnapshot, DesktopRecoveryKey, DesktopRecoveryKeyStatus, DeviceList, Download, DownloadBulkAction, DownloadBulkResponse, DownloadRules, DownloadSelection, DownloadSnapshot, FavoriteFilter, FavoriteItem, FilmSeriesResponse, FollowDefaults, FollowEpisodeRow, FollowPreview, FollowStartMode, FollowView, Inspection, BrowseResult, IdentityPreview, IntroSegments, LibraryFolder, LibraryMatchResult, LibraryOp, LibraryOpsState, ListItemView, ListSort, ListSummary, MarkWatchedRequest, MediaServerConnection, MediaServerProvider, NewEpisode, PlexPin, PlexPinStatus, NotificationAdminView, NotificationKind, NotificationSettingsView, OnlineAccess, PairingApproved, PairingInspection, PairingStart, PersonFilmography, PersonHit, ProfileSelection, ProfilesAnswer, ProgressEntry, ProviderLibrary, PushSaveBody, RemoteBrowseMode, RemoteBrowseOrder, RemoteBrowseSort, RemoteDeletion, RemoteChangeRights, RemoteDeletionOutcome, RemoteMatches, RemoteMatchResult, RemotePlacement, RemoteHomeCard, RemoteItem, RemoteItemPage, RemoteItemState, RemoteItemType, RemoteLibrary, ResumeCard, ResumeFilter, UserViews, WatchlistEntry, WatchedTitleAnswer, TitleStatus, TitleStatusAnswer, GrantBrowse, LibraryEstimate, LibraryGrant, LibrarySummary, LibraryType, LibraryView, LiveAction, LiveResult, LiveTelevision, LiveTitle, PartyCommand, PartyListed, PartyPreview, PartyStatus, PartyTimeline, SplitPlan, Meta, PlaybackSession, PlaybackStatus, ScanState, SearchMemberPage, SearchPollResult, SearchPreferences, SearchResult, SearchSnapshot, SearchStartBody, SearchState, SearchableCatalog, SeasonRatings, SiteLink, SuggestionRow, Session, Settings, SettingsBackup, SettingsImportPreview, SettingsPatch, SettingsView, SourceProfile, AdminSourceProfile, Stream, Subtitle, TitleExtras, TrackerConnectStatus, TrackerOverview, Trailer, TvUpdateRequest, TwoFactorAppSetup, TwoFactorSetup, TwoFactorStatus, UserAccount, UserPermissions, UserRole, RenamePlanRow, SignInOutcome, SignInSummary, SignInPage, BanRule, AllowEntry, SignInRules, SignInLock, BanDuration, BackupSchedule, InstanceBackupStatus, RestorePreview, Unavailable, RemoteQualitySetting } from "./types";
 import type { HomeLayoutResponse, HomeResponse, HomeRowId } from "../../server/src/home";
 import { deviceName } from "./device-name";
 import { markSignedOut } from "./signed-out-notice";
 import { noteNetwork } from "./network-place";
+import { browserDrm, drmFor, offerOnline } from "./online-playback";
 import { tellApp, type CatalogueKeepRequest, type KeepRemote, type KeepSource } from "./embedded";
 import { catalogueKeepRequest, keepInPocket, pocketTitles } from "./pocket";
 import { askDevice, deviceAnswers, deviceCopies, forDevice, inDevice, withoutServer } from "./device-library";
+
+const ONLINE_SESSION = "online:";
+/** Where one playback is kept alive and ended. An online film has its own place on the server. */
+const sessionPath = (id: string) => id.startsWith(ONLINE_SESSION) ? `/api/online/${id.slice(ONLINE_SESSION.length)}` : `/api/playback/${id}`;
 
 /** The status code has to reach the top, or a sign-out is indistinguishable from an ordinary error. */
 export class ApiError extends Error {
@@ -502,7 +507,7 @@ export const api = {
     request<AdminSourceProfile>(`/api/admin/source-profiles/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteAdminSourceProfile: (id: string, revision: number) =>
     request<void>(`/api/admin/source-profiles/${encodeURIComponent(id)}?revision=${revision}`, { method: "DELETE" }),
-  streams: (type: string, id: string, addon?: string, signal?: AbortSignal) => request<Stream[]>(`/api/streams/${encodeURIComponent(type)}/${encodeURIComponent(id)}${addon ? `?addon=${encodeURIComponent(addon)}` : ""}`, { signal }),
+  streams: (type: string, id: string, addon?: string, signal?: AbortSignal) => request<Stream[]>(`/api/streams/${encodeURIComponent(type)}/${encodeURIComponent(id)}${addon ? `?addon=${encodeURIComponent(addon)}` : ""}`, { signal }).then(offerOnline),
   /** The copies in the libraries, those in this device first: they need no server and no data. */
   localStreams: async (type: string, id: string, signal?: AbortSignal): Promise<Stream[]> => {
     const asked = request<Stream[]>(`/api/local-streams/${encodeURIComponent(type)}/${encodeURIComponent(id)}`, { signal });
@@ -662,6 +667,17 @@ export const api = {
   // first segments (up to 40 s). A shorter deadline does not cancel the session, it only
   // leaves it running with nobody watching.
   startPlayback: (stream: Stream, capabilities: Capabilities, time = 0, subtitleIds: string[] = [], preferences?: { audioLanguage?: string; subtitleLanguage?: string | null; addonSubtitleLanguages?: string[]; audioTrack?: number; subtitleTrack?: number | null; quality?: number | null }) => request<PlaybackSession>("/api/playback", { method: "POST", body: JSON.stringify({ sourceId: stream.sourceId, capabilities, time, subtitleIds, ...preferences }), timeoutMs: PLAYBACK_START_MS }),
+  /** An online film comes as a session of its own shape: played directly, tracks not known yet. */
+  startOnline: async (stream: Stream): Promise<PlaybackSession> => {
+    const drm = drmFor(stream, await browserDrm());
+    const { id, ...online } = await request<OnlineAccess & { id: string }>("/api/online", { method: "POST", body: JSON.stringify({ sourceId: stream.sourceId, drm }), timeoutMs: PLAYBACK_START_MS });
+    return {
+      id: `${ONLINE_SESSION}${id}`, mode: "direct", url: online.manifestUrl, offset: 0, hardware: false, acceleration: false,
+      audioTracks: [], subtitleTracks: [], audioTrack: 0, subtitleTrack: null, quality: null, online,
+      // An addon's subtitles are asked for by their own ids, not by those of the playback before.
+      subtitleIds: {},
+    };
+  },
   setTrack: (id: string, changes: { audio?: number; subtitle?: number | null; quality?: number | null; maxAudioChannels?: number | null; note?: true; time: number }) => request<PlaybackSession>(`/api/playback/${id}/track`, { method: "POST", body: JSON.stringify(changes), timeoutMs: PLAYBACK_RESTART_MS }),
   subtitleSync: (id: string, body: { subtitleId: string; lang?: string; audioTrack: number; label?: string }, signal?: AbortSignal) =>
     request<{ outcome: "shifted"; shift: number; stretch: number } | { outcome: "inStep" | "unsure" | "unsupported" }>(
@@ -676,8 +692,8 @@ export const api = {
   /** The browser refused the stream: the server stops copying and really transcodes. */
   escalatePlayback: (id: string, time: number, stalled = false, channels: { maxAudioChannels?: 6 | null } = {}) => request<PlaybackSession>(`/api/playback/${id}/escalate`, { method: "POST", body: JSON.stringify(stalled ? { time, stalled, ...channels } : { time, ...channels }), timeoutMs: PLAYBACK_RESTART_MS }),
   pingPlayback: (id: string, body?: { paused?: boolean; waitingFor?: number }) =>
-    request<void>(`/api/playback/${id}/ping`, { method: "POST", ...(body === undefined ? {} : { body: JSON.stringify(body) }) }),
-  stopPlayback: (id: string) => request<void>(`/api/playback/${id}`, { method: "DELETE" }),
+    request<void>(`${sessionPath(id)}/ping`, { method: "POST", ...(body === undefined ? {} : { body: JSON.stringify(body) }) }),
+  stopPlayback: (id: string) => request<void>(sessionPath(id), { method: "DELETE" }),
   nextLibraryFile: (sourceId: string) => request<{ path: string; title: string } | null>(`/api/library/next/${encodeURIComponent(sourceId)}`),
   previousLibraryFile: (sourceId: string) => request<{ path: string; title: string } | null>(`/api/library/previous/${encodeURIComponent(sourceId)}`),
   startShuffle: (target: { path: string } | { remote: { libraryId: string; parentId?: string } }) =>
@@ -763,7 +779,7 @@ export const api = {
    *  keepalive request outlives the page that sent it, so the server hears that the film is
    *  over instead of converting and reading the source until it works out nobody is there. */
   stopPlaybackOnUnload: (id: string) => {
-    const url = `/api/playback/${id}`;
+    const url = sessionPath(id);
     if (childBlocks("DELETE", url)) return;
     if (forDevice(url)) { void askDevice(url, { method: "DELETE" }).catch(() => undefined); return; }
     void fetch(url, { method: "DELETE", keepalive: true }).catch(() => undefined);

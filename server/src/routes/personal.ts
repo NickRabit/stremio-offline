@@ -710,7 +710,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
   // one, so a forged key is refused at the door and a read of one never returns a row.
   const isRemoteProgressKey = (key: string) => key.startsWith("remote:");
   /** The handle a source is stored by: the one shape `stableSourceKey` mints, and nothing else. */
-  const STABLE_SOURCE_KEY = /^[mtfau]:[0-9a-f]{24}$/;
+  const STABLE_SOURCE_KEY = /^[mtfauo]:[0-9a-f]{24}$/;
   /** The stored key a client key stands for: a bound file's `file:` key becomes its title key. */
   type ResolvedProgressKey = {
     key: string;

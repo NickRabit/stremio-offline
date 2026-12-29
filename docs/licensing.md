@@ -135,7 +135,7 @@ user's distribution rather than bundled with the app.
 ## Web interface
 
 The browser interface bundles React, React DOM and Scheduler (MIT),
-lucide-react (ISC), hls.js (Apache-2.0) and the worker of JASSUB, which draws
+lucide-react (ISC), hls.js and Shaka Player (Apache-2.0) and the worker of JASSUB, which draws
 styled subtitles. The build writes their full
 licence texts to `third-party-licenses.txt` next to `index.html`. It is served
 by every install at `/third-party-licenses.txt`, and it is inside the image and

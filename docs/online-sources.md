@@ -1,0 +1,145 @@
+# Online-only sources
+
+An addon may offer a film that is played only while the service is online. The
+stream response carries a versioned handle instead of a media address:
+
+```json
+{
+  "onlineSource": {
+    "version": 1,
+    "kind": "online-drm",
+    "provider": "demo",
+    "assetId": "movie-123",
+    "sourceId": "film",
+    "drm": ["widevine", "fairplay"]
+  }
+}
+```
+
+`kind` is `online-clear` or `online-drm`. `drm` lists the protections the film comes
+in; without it the film counts as Widevine only. The handle contains no manifest URL,
+licence URL, token, cookie or header. The server asks the addon for those when
+playback starts.
+
+The server validates these fields, keeps the handle under the addon that offered
+it, and discards any URL, infohash, subtitle address and request headers in the
+same stream object. A listing exposes it as online-only and not playable, and names
+the handle only while the switch below is on; a client that can play it then offers
+it by itself. Inspection, ordinary playback and download admission refuse it.
+It cannot enter a download queue, a library or a travel package.
+
+## Switching it on
+
+Playback is off until an administrator turns on **Settings > Addons > Play
+protected sources**. Whoever may use the addon may play its online sources, on the
+account set up in the addon.
+
+## Where it plays
+
+| Browser | Protection | Format |
+| --- | --- | --- |
+| Chrome, Edge, Firefox | Widevine | DASH |
+| Safari | FairPlay | HLS |
+
+Browsers hand their protection only to a page opened over HTTPS or on `localhost`.
+Opened over plain `http://nas:8080`, the app shows a note in place of the source.
+The same note appears in a browser that has neither protection. The web page
+asks the browser what it has and requests that one; it never tries the other after
+a refusal. The Android TV, Apple TV and Kodi apps do not play these films yet.
+
+The film plays in the ordinary player with the same controls. Subtitles follow the
+viewer's own style, and the first sound and subtitles follow the viewer's languages.
+Quality is picked by the player from the speed of the connection. Saving, downloads,
+timeline previews and sound adjustments are not available for these films.
+
+## What the addon answers
+
+The server sends the handle to the address `online/resolve` next to the addon's
+manifest:
+
+```
+POST <addon>/online/resolve
+{ "version": 1, "kind": "online-drm", "provider": "demo",
+  "assetId": "movie-123", "sourceId": "film",
+  "drm": ["widevine", "fairplay"], "want": "widevine" }
+```
+
+`want` is the protection the viewer's browser has. The answer has to come in it.
+
+```json
+{
+  "version": 1,
+  "drm": "widevine",
+  "protocol": "dash",
+  "manifestUrl": "https://cdn.example/movie-123/manifest.mpd",
+  "headers": { "Referer": "https://demo.example/" },
+  "license": {
+    "url": "https://licence.example/widevine",
+    "headers": { "X-Example-Token": "..." }
+  },
+  "expiresAt": "2026-12-28T12:00:00Z"
+}
+```
+
+`headers` go with the manifest and every segment, `license.headers` with the
+licence request. A segment, playlist or certificate on another host than
+`manifestUrl` gets only what a browser would send anywhere (`User-Agent`, `Referer`,
+`Origin`, `Accept`, `Sec-*`), never a cookie, a token or another header of your own.
+Both are optional, and so is `expiresAt`: once it has passed, the server asks the
+addon again before the next licence.
+
+The picture has to be encrypted: a description or a variant list that marks no picture
+as protected is refused. A clear introduction, clear sound and clear subtitles are fine.
+
+Widevine comes as DASH. For FairPlay the answer has `"drm": "fairplay"`,
+`"protocol": "hls"`, a master playlist in `manifestUrl` and the service's certificate
+in `license.certificateUrl`, which is required:
+
+```json
+"license": {
+  "url": "https://licence.example/fairplay",
+  "headers": { "X-Example-Token": "..." },
+  "certificateUrl": "https://licence.example/fairplay.cer"
+}
+```
+
+The licence exchange carries raw bytes both ways. Playlists have to be of a finished
+film, and their keys FairPlay ones (`skd://`). The name of such a key reaches the
+browser unchanged, because the key exchange needs it. An addon must not offer a film
+whose key name carries a token.
+
+An addon that cannot answer returns `{ "error": "<code>" }`:
+
+| Code | Meaning |
+| --- | --- |
+| `sign-in` | the account is missing, or the service refused it |
+| `not-entitled` | the account may not play this title |
+| `not-available` | there is no such title or variant |
+
+Anything else counts as an outage.
+
+## Playback
+
+| Address | Purpose |
+| --- | --- |
+| `POST /api/online` | starts a playback from `sourceId` of a listed source; `drm` is `widevine` (default) or `fairplay` |
+| `GET /api/online/:id/manifest.mpd` | the DASH manifest, rewritten |
+| `GET /api/online/:id/manifest.m3u8` | the HLS master playlist, rewritten |
+| `GET /api/online/:id/playlist/:n.m3u8` | the playlists it names, rewritten |
+| `GET /api/online/:id/certificate` | the FairPlay certificate |
+| `GET /api/online/:id/media/...` | encrypted segments named by the manifest or a playlist |
+| `POST /api/online/:id/license` | the licence exchange, the raw bytes of the protection module |
+| `POST /api/online/:id/ping` | keeps the playback alive |
+| `DELETE /api/online/:id` | ends it |
+
+A playback belongs to the sign-in that started it. It ends when it is closed, when
+the account signs out or loses the addon, when the addon or the switch is turned
+off, or after five minutes without a request. It lives in memory only, so a restart
+ends it too.
+
+The media stays encrypted on its way through the server. The browser decrypts it
+with its own protection module, which browsers allow only over HTTPS or on
+`localhost`. The server stores no media, manifest, licence or token, and no answer to
+the browser names the service's addresses. It fetches only what the manifest names,
+over HTTPS, never from the home network. A refused licence is final: the server does
+not ask again and does not look for a weaker variant.

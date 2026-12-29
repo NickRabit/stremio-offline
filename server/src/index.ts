@@ -178,6 +178,9 @@ import { registerHomeRoutes } from "./routes/home.js";
 import { HomeCatalogCache, homeCatalogTargets } from "./home-catalogs.js";
 import { registerPairingRoutes } from "./routes/pairing.js";
 import { registerPlaybackRoutes } from "./routes/playback.js";
+import { registerOnlineRoutes } from "./routes/online.js";
+import { OnlinePlaybacks } from "./online-playback.js";
+import { onlineSourceOf } from "./online-source.js";
 import { registerBackupRoutes } from "./routes/backups.js";
 import { isSettingsImportPath, registerSettingsRoutes } from "./routes/settings.js";
 import { registerTrackerRoutes } from "./routes/trackers.js";
@@ -805,6 +808,20 @@ const playback = new PlaybackManager(DATA_DIR, (id) => {
   throughput.forget(id);
   sourcePace.forget(id);
 }, process.env.PLAYBACK_DIR);
+const online = new OnlinePlaybacks({
+  enabled: () => store.settings().protectedPlayback === true,
+  addon: (key) => store.addons().find((addon) => addon.key === key && addon.enabled),
+  onStop: (id, resourceId) => {
+    mediaResources.remove(resourceId, true);
+    for (const active of activeMedia) if (active.resourceId === resourceId) active.res.destroy();
+    playbackOwners.delete(id);
+    throughput.forget(id);
+  },
+});
+/** Whichever kind of playback the id names. */
+const stopPlayback = async (id: string): Promise<void> => {
+  if (!online.stop(id)) await playback.stop(id, "revoked");
+};
 const subtitleSync = new SubtitleSyncRunner({ playback, store: subtitleSyncStore });
 const stats = new StatsLog();
 const imageStats = new ImageStats(path.join(DATA_DIR, "image-stats.json"));
@@ -1094,6 +1111,7 @@ const sourceOf = (req: express.Request): StreamItem => {
 };
 const httpSourceOf = async (req: express.Request): Promise<StreamItem> => {
   const stream = sourceOf(req);
+  if (onlineSourceOf(stream)) throw new AppError("This online source cannot be played by this client yet.", "err.onlineNotSupported", 409);
   if (stream.url) return stream;
   throw new AppError("A torrent cannot be played directly. Add it with To library.", "err.torrentNotPlayable", 409);
 };
@@ -1170,7 +1188,7 @@ const revocations = new Revocations({
   playbackOwners,
   activeMedia,
   deviceTickets: deviceDownloadTickets,
-  stopPlayback: (id) => playback.stop(id, "revoked"),
+  stopPlayback,
   queue,
   follows: followStore,
 });
@@ -1668,8 +1686,9 @@ setInterval(() => {
     // Playback outliving the sign-in that started it is the one teardown nobody asked for.
     // Its late reads answer 410 like any other closed session, so said here or not at all.
     log("INFO", "Playback stopped, the viewer's session had expired", { id });
-    void playback.stop(id, "revoked");
+    void stopPlayback(id);
   }
+  online.sweep();
 }, 1000).unref();
 
 const routeContext: RouteContext = {
@@ -4531,6 +4550,7 @@ registerMediaServerRoutes(app, {
   language: () => prefsOf().uiLanguage,
 });
 registerPlaybackRoutes(app, { ...routeContext, mediaSources: mediaServerSources, mediaServerGuard, airplayAccess, airplayRequest, answerHeaders, countBytes, httpSourceOf, internalMediaRequest, libraryTarget, noteSourceQuiet, ownerOf, playback, playbackMeta, playbackOwners, playbackResponse, prefsOf, quietSources, rangeCache, remoteReadAhead, sharedReads, safeInspection, sleep, sourceIsQuiet, stats, subtitleDelay, subtitleSync, trackMedia, addonPlaybacks, SOURCE_ATTEMPTS, SOURCE_RETRY_MS, SOURCE_RESUMES, SOURCE_HEADER_MS, SOURCE_SILENT_MS, SOURCE_QUIET_HEADER_MS });
+registerOnlineRoutes(app, { ...routeContext, online, ownerOf, sourceOf, playbackOwners, trackMedia, countBytes, playbackMeta, stats });
 registerTvAddonRoutes(app, {
   ...routeContext,
   verifyAccount,

@@ -131,7 +131,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
     icon: PackagePlus,
     title: "settings.section.addons",
     text: "settings.section.addonsText",
-    terms: ["addons.refreshAll", "addons.manifestUrl", "addons.streamSources", "settings.addonRefresh"],
+    terms: ["addons.refreshAll", "addons.manifestUrl", "addons.streamSources", "settings.addonRefresh", "settings.protectedPlayback"],
   },
   {
     id: "rules",

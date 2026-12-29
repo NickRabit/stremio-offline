@@ -790,6 +790,7 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
         log("INFO", "The server log level was changed from the interface", { level: currentLevel(), user: currentUser(req)?.username });
       }
       if (req.body.secureMode !== undefined) state.settings.secureMode = Boolean(req.body.secureMode);
+      if (req.body.protectedPlayback !== undefined) state.settings.protectedPlayback = req.body.protectedPlayback === true;
       if (req.body.addonRefreshHours !== undefined) state.settings.addonRefreshHours = normalizeRefreshHours(req.body.addonRefreshHours);
       if (req.body.streamSort !== undefined) {
         const value = String(req.body.streamSort);
