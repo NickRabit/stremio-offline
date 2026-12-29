@@ -2036,6 +2036,22 @@ test("GET /api/streams/:type/:id names an online source's handle only while such
   }
 });
 
+test("GET /api/streams/:type/:id says what an online source lists about its picture", async (t) => {
+  const handle = { version: 1, kind: "online-drm", provider: "demo", assetId: "one", sourceId: "film", drm: ["widevine"] };
+  const harness = await mount([addon("online", [], { role: "source", resources: ["stream"] })], null, { protectedPlayback: true });
+  t.after(harness.close);
+  const listed = [
+    { name: "Demo", title: "1080p · HEVC · 5 Mb/s\n🔊 CZ", onlineSource: handle },
+    { name: "Demo", title: "Online", onlineSource: { ...handle, assetId: "two" } },
+  ];
+  await withStubbedAddons(() => json({ streams: listed }), async () => {
+    const [known, plain] = await (await api(harness.base, "/api/streams/movie/tt1")).json() as Array<Record<string, unknown>>;
+    assert.deepEqual(known?.videoFacts, { heightPixels: 1080, codec: "hevc" });
+    assert.equal(known?.playable, false, "still nothing to download");
+    assert.equal(plain && "videoFacts" in plain, false);
+  });
+});
+
 test("GET /api/streams/:type/:id returns no source from an addon the caller may not use", async (t) => {
   const records = [
     addon("open", [], { role: "source", allowedUsers: [alice.id], resources: ["stream"] }),
