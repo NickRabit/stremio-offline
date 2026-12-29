@@ -647,8 +647,18 @@ const cacheImdbTarget = (key: string, imdb: string | null): void => {
   imdbTargets.set(key, { imdb, at: Date.now() });
 };
 
+/** The IMDb id of what `id` names: the title itself, or one episode in the show's list. Nothing
+ *  for an episode the list gives no numbering for. */
+function numberedImdb(meta: MetaItem, id: string, imdb: string): string | null {
+  const video = Array.isArray(meta.videos) && meta.id !== id ? meta.videos.find((entry) => entry?.id === id) : undefined;
+  if (!video) return imdb;
+  const { season, episode } = video;
+  return Number.isInteger(season) && Number.isInteger(episode) ? `${imdb}:${season}:${episode}` : null;
+}
+
 /** The IMDb id a title of an addon with its own ids stands for: carried in the id itself
- *  (`mpa:webshare-index:tt2709692`) or named by the addon's metadata as `imdb_id`. */
+ *  (`mpa:webshare-index:tt2709692`) or named by the addon's metadata as `imdb_id`. An episode the
+ *  addon names in its own way (`<show>:p215`) gets its numbering from the show's list. */
 async function imdbTitle(addons: AddonRecord[], type: string, id: string, interactive: boolean, signal?: AbortSignal): Promise<string | null> {
   const carried = imdbOf(id);
   if (carried) return carried;
@@ -663,7 +673,9 @@ async function imdbTitle(addons: AddonRecord[], type: string, id: string, intera
     try {
       const meta = await addonMetadata(addon, type, id, interactive, signal);
       const named = [meta?.imdb_id, meta?.id].find((value): value is string => typeof value === "string" && /^tt\d+$/.test(value));
-      if (named) { imdb = named; break; }
+      if (!meta || !named) continue;
+      imdb = type === "series" ? numberedImdb(meta, id, named) : named;
+      if (imdb) break;
     } catch {
       if (signal?.aborted) return null;
       /* the next metadata addon may know it */
