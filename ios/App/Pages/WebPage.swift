@@ -25,6 +25,13 @@ struct BarState: Equatable {
 /// What of the web can lie over the whole page. A question is a small box in the middle of it.
 enum Cover: String { case player, dialog, question }
 
+struct PageLeave: Sendable {
+    let busy: Bool
+    let stand: PageStand?
+
+    static let free = PageLeave(busy: false, stand: nil)
+}
+
 @MainActor
 final class WebBrowser: NSObject, ObservableObject {
     let webView: WKWebView
@@ -168,7 +175,19 @@ final class WebBrowser: NSObject, ObservableObject {
     func setShown(_ value: Bool) {
         guard isShown != value else { return }
         isShown = value
-        if value { reportPlace() }
+        if value {
+            reportPlace()
+            if let stand = entrance.takeStand(for: session) { handOver(stand) }
+        }
+    }
+
+    private func handOver(_ stand: PageStand) {
+        guard isShown, belongs else { return }
+        webView.callAsyncJavaScript(
+            "window.stremioOfflineStand?.(stand);",
+            arguments: ["stand": stand.json.raw], in: nil, in: .page,
+            completionHandler: { _ in }
+        )
     }
 
     func open(_ target: WebAddress.Target) {
@@ -537,28 +556,31 @@ final class WebBrowser: NSObject, ObservableObject {
         return stays(url)
     }
 
-    func asksToLeave() async -> Bool {
-        if menuOpen { return true }
-        guard isShown, belongs, webView.url != nil else { return false }
+    func asksToLeave() async -> PageLeave {
+        if menuOpen { return PageLeave(busy: true, stand: nil) }
+        guard isShown, belongs, webView.url != nil else { return .free }
         return await withCheckedContinuation { continuation in
             let answer = LeaveAnswer(continuation)
             webView.callAsyncJavaScript(
                 """
                 const leave = window.stremioOfflineLeave;
-                if (typeof leave !== "function") return false;
-                const reply = await leave();
-                return reply?.busy === true;
+                if (typeof leave !== "function") return null;
+                return await leave();
                 """,
                 arguments: [:], in: nil, in: .page
             ) { result in
                 switch result {
-                case .success(let value): answer.finish(value as? Bool ?? false)
-                case .failure: answer.finish(false)
+                case .success(let value):
+                    let reply = JSON(value)
+                    let busy = reply["busy"].isTrue
+                    answer.finish(PageLeave(busy: busy, stand: busy ? nil : PageStand(reply)))
+                case .failure:
+                    answer.finish(.free)
                 }
             }
             Task {
                 try? await Task.sleep(for: .seconds(5))
-                answer.finish(false)
+                answer.finish(.free)
             }
         }
     }
@@ -813,13 +835,13 @@ private final class MessageBridge: NSObject, WKScriptMessageHandler {
 
 private final class LeaveAnswer: @unchecked Sendable {
     private let lock = NSLock()
-    private var continuation: CheckedContinuation<Bool, Never>?
+    private var continuation: CheckedContinuation<PageLeave, Never>?
 
-    init(_ continuation: CheckedContinuation<Bool, Never>) {
+    init(_ continuation: CheckedContinuation<PageLeave, Never>) {
         self.continuation = continuation
     }
 
-    func finish(_ value: Bool) {
+    func finish(_ value: PageLeave) {
         lock.lock()
         guard let continuation else {
             lock.unlock()

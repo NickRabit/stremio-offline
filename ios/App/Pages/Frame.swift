@@ -974,13 +974,13 @@ final class FrameCoordinator: ObservableObject {
         checking = true
         let target = waiting
         Task { @MainActor [weak self, weak browser] in
-            let answer = await browser?.asksToLeave() ?? false
+            let answer = await browser?.asksToLeave() ?? .free
             guard let self else { return }
             self.checked(answer, target: target, browser: browser)
         }
     }
 
-    private func checked(_ busyAnswer: Bool, target: Session?, browser: WebBrowser?) {
+    private func checked(_ answer: PageLeave, target: Session?, browser: WebBrowser?) {
         checking = false
         guard let browser, shownBrowser === browser else {
             checkAgain = false
@@ -998,7 +998,7 @@ final class FrameCoordinator: ObservableObject {
             checkAgain = false
             requestCheck()
             return
-        } else if busyAnswer, live || busy {
+        } else if answer.busy, live || busy {
             waiting = nil
             busy = true
             setHeld(true)
@@ -1012,7 +1012,7 @@ final class FrameCoordinator: ObservableObject {
             retry = nil
             if let waiting, entrance?.arriving === waiting {
                 setHeld(false)
-                entrance?.arrived(waiting)
+                entrance?.arrived(waiting, stand: answer.stand)
             } else if wasBusy {
                 setHeld(false)
             }
