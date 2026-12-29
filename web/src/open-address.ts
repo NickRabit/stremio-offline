@@ -2,16 +2,15 @@ import type { View } from "./App";
 import type { SettingsSectionId } from "./settings-sections";
 import type { FavoriteFilter, ResumeFilter } from "./types";
 
-type AddressFilter = ResumeFilter | FavoriteFilter | "movie";
-type AddressOver = { under?: View; list?: string; filter?: AddressFilter };
+type AddressFilter = ResumeFilter | FavoriteFilter;
 
 export type OpenAddress =
-  | ({ kind: "view"; view: View } & AddressOver)
+  | { kind: "view"; view: View; list?: string; filter?: AddressFilter }
   | { kind: "settings"; section?: SettingsSectionId }
-  | ({ kind: "title"; type: "movie" | "series"; id: string; season?: number; episode?: number } & AddressOver)
-  | ({ kind: "file"; path: string } & AddressOver)
-  | ({ kind: "folder"; path: string } & AddressOver)
-  | ({ kind: "item"; libraryId: string; itemId: string } & AddressOver)
+  | { kind: "title"; type: "movie" | "series"; id: string; season?: number; episode?: number; under?: View; list?: string; filter?: AddressFilter }
+  | { kind: "file"; path: string }
+  | { kind: "folder"; path: string }
+  | { kind: "item"; libraryId: string; itemId: string }
   | { kind: "party" }
   | { kind: "avatar" };
 
@@ -22,9 +21,7 @@ const SETTINGS_SECTIONS: readonly SettingsSectionId[] = [
   "general", "appearance", "home", "playback", "sources", "privacy", "notify", "account",
   "libraries", "addons", "rules", "downloads", "remote", "users", "security", "services", "backup", "diagnostics",
 ];
-const RESUME_FILTERS: readonly AddressFilter[] = ["all", "movie", "movies", "series"];
-const FAVORITE_FILTERS: readonly AddressFilter[] = ["all", "movies", "series"];
-const ALL_FILTERS: readonly AddressFilter[] = ["all", "movie", "movies", "series"];
+const FILTERS: readonly AddressFilter[] = ["all", "movies", "series"];
 const ADDRESS_PARAMETERS = new Set([
   "open", "section", "type", "id", "season", "episode", "path", "library", "item", "under", "list", "filter",
 ]);
@@ -55,8 +52,8 @@ export function readOpenAddress(search: string): OpenAddress | null {
   const under = chosen(VIEWS, params.get("under"));
   const listValue = params.get("list");
   const list = nonEmpty(listValue) ? listValue : undefined;
-  const filter = chosen(under === "favorites" ? FAVORITE_FILTERS : under === "resume" ? RESUME_FILTERS : ALL_FILTERS, params.get("filter"));
-  const over: AddressOver = {
+  const filter = chosen(FILTERS, params.get("filter"));
+  const underTitle = {
     ...(under ? { under } : {}),
     ...(list ? { list } : {}),
     ...(filter ? { filter } : {}),
@@ -71,7 +68,7 @@ export function readOpenAddress(search: string): OpenAddress | null {
   }
   if (VIEWS.includes(open as View)) {
     const view = open as View;
-    const pageFilter = chosen(view === "resume" ? RESUME_FILTERS : FAVORITE_FILTERS, params.get("filter"));
+    const pageFilter = chosen(FILTERS, params.get("filter"));
     return {
       kind: "view",
       view,
@@ -88,18 +85,18 @@ export function readOpenAddress(search: string): OpenAddress | null {
     if ((season === null) !== (episode === null)) return null;
     if (season !== null && episode !== null) {
       if (!wholeNumber(season) || !wholeNumber(episode)) return null;
-      return { kind: "title", type, id, season: Number(season), episode: Number(episode), ...over };
+      return { kind: "title", type, id, season: Number(season), episode: Number(episode), ...underTitle };
     }
-    return { kind: "title", type, id, ...over };
+    return { kind: "title", type, id, ...underTitle };
   }
   if (open === "file" || open === "folder") {
     const path = params.get("path");
-    return validPath(path) ? { kind: open, path, ...over } : null;
+    return validPath(path) ? { kind: open, path } : null;
   }
   if (open === "item") {
     const libraryId = params.get("library");
     const itemId = params.get("item");
-    return nonEmpty(libraryId) && nonEmpty(itemId) ? { kind: "item", libraryId, itemId, ...over } : null;
+    return nonEmpty(libraryId) && nonEmpty(itemId) ? { kind: "item", libraryId, itemId } : null;
   }
   if (open === "party" || open === "avatar") return { kind: open };
   return null;

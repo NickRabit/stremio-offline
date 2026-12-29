@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { resetProgressWaitsForTests, trackProgressSave, waitForProgressSaves } from "./progress-wait";
+import { reserveProgressSave, resetProgressWaitsForTests, trackProgressSave, waitForProgressSaves } from "./progress-wait";
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -17,6 +17,37 @@ describe("waiting for a progress save", () => {
     trackProgressSave(new Promise<void>((resolve) => { answer = resolve; }));
     let waited = false;
     const waiting = waitForProgressSaves().then(() => { waited = true; });
+    await Promise.resolve();
+    expect(waited).toBe(false);
+    answer();
+    await waiting;
+    expect(waited).toBe(true);
+  });
+
+  it("waits for every save on its way", async () => {
+    let first!: () => void;
+    trackProgressSave(new Promise<void>((resolve) => { first = resolve; }));
+    trackProgressSave(Promise.resolve());
+    await Promise.resolve();
+    await Promise.resolve();
+    let waited = false;
+    const waiting = waitForProgressSaves().then(() => { waited = true; });
+    await Promise.resolve();
+    expect(waited).toBe(false);
+    first();
+    await waiting;
+    expect(waited).toBe(true);
+  });
+
+  it("waits while a live player still owns its final save", async () => {
+    const handOver = reserveProgressSave();
+    let waited = false;
+    const waiting = waitForProgressSaves().then(() => { waited = true; });
+    await Promise.resolve();
+    expect(waited).toBe(false);
+    let answer!: () => void;
+    trackProgressSave(new Promise<void>((resolve) => { answer = resolve; }));
+    handOver();
     await Promise.resolve();
     expect(waited).toBe(false);
     answer();

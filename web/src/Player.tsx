@@ -24,6 +24,7 @@ import { applySpeed, formatSpeed, parseSpeed, readSpeed, SPEEDS, stepSpeed, writ
 import { bindMediaSession, claimMediaSession, clearMediaSession, mediaPositionState, mediaSession, ownsMediaSession, releaseMediaSession, setMediaMetadata } from "./player-media-session";
 import { PlaybackWakeLock, screenWakeLock } from "./playback-wake-lock";
 import { initialPlaybackPosition, progressToSave } from "./player-progress";
+import { reserveProgressSave } from "./progress-wait";
 import { remoteVersionKey, versionSavedRow } from "./source-progress";
 import { SourceChooser } from "./SourceChooser";
 import { inDevice, keptSubtitle } from "./device-library";
@@ -2572,6 +2573,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   // reports it from `pagehide` with a request that outlives the page.
   useEffect(() => {
     if (!open || !progressKey) return;
+    const handOver = reserveProgressSave();
     // Capture the playing source: closing can replace the prop with the browse panel's row
     // before this effect saves its final position. A switch flushes the old source first.
     const payload = () => progressToSave(reportRef.current, {
@@ -2600,7 +2602,12 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     const timer = setInterval(send, 10_000);
     saveNowRef.current = async () => { const body = payload(); if (body) await api.saveProgress({ ...body, final: true }); };
     window.addEventListener("pagehide", leaving);
-    return () => { saveNowRef.current = async () => undefined; clearInterval(timer); window.removeEventListener("pagehide", leaving); send(true); };
+    return () => {
+      saveNowRef.current = async () => undefined;
+      clearInterval(timer);
+      window.removeEventListener("pagehide", leaving);
+      try { send(true); } finally { handOver(); }
+    };
   }, [open, stream, progressKey, remoteItem, title, progressPoster, progressAddonKey, shuffle]);
 
   // The same cadence for a media-server version the catalogue cannot name: the only one that keeps
