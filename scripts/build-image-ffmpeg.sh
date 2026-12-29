@@ -47,6 +47,18 @@ doc="$out/share/doc/ffmpeg"
 mkdir -p "$out/bin" "$doc"
 install -s -m 755 ffmpeg ffprobe "$out/bin/"
 cp COPYING.GPLv2 LICENSE.md "$doc/"
+# The same notices as in the desktop builds: BSD-licensed files ask for theirs, LICENSE.md for the IJG's.
+{
+  echo "Notices for parts of FFmpeg $FFMPEG_VERSION under other licences than the GPL and LGPL."
+  echo
+  echo "This software is based in part on the work of the Independent JPEG Group."
+  grep -rlE "Redistributions in binary form" libavcodec libavfilter libavformat libavutil libswresample libswscale fftools \
+    --include='*.[chS]' --include='*.asm' | sort | while read -r file; do
+    echo
+    echo "== $file =="
+    awk '/\/\*/{inside=1} inside{print} /\*\//{if(inside) exit}' "$file"
+  done
+} > "$doc/THIRD-PARTY-NOTICES.txt"
 {
   echo "FFmpeg $FFMPEG_VERSION, licensed GPL-2.0-or-later as built here, linked with Ubuntu's own libraries."
   echo "Source: https://ffmpeg.org/releases/ffmpeg-$FFMPEG_VERSION.tar.xz (sha256 $FFMPEG_SHA256),"

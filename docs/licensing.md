@@ -25,18 +25,20 @@ The image uses an Ubuntu 24.04 runtime. The build stage uses
 dependencies into the runtime. **FFmpeg 9.1 (`ffmpeg`, `ffprobe`)** is built by
 `scripts/build-image-ffmpeg.sh` from the unchanged release, with `--enable-gpl`
 and linked dynamically with Ubuntu's libraries, among them **x264**. It is
-licensed **GPL-2.0-or-later**, as is x264. The packages the image installs keep
-their Ubuntu licences:
+licensed **GPL-2.0-or-later**, as is x264. The NVENC interface comes from Ubuntu's
+`libffmpeg-nvenc-dev` headers (MIT). The packages the image installs keep their
+Ubuntu licences:
 
 - `libdav1d` (BSD-2-Clause), `libgnutls` (LGPL-2.1-or-later), `libxml2` (MIT) and
-  `libzvbi` (LGPL-2.0-or-later, with GPL parts), which FFmpeg uses;
+  `libzvbi` (LGPL-2.0-or-later, with a GPL-2.0-only part), which FFmpeg uses;
 - `libva`, `vainfo`, and on amd64 `intel-media-va-driver` and `i965-va-driver`: MIT;
 - `util-linux`: mixed GPL/LGPL/BSD;
 - Node.js: MIT, with the licences of its bundled dependencies.
 
 - **Licence texts** are inside the image, one per package, at
-  `/usr/share/doc/<package>/copyright`. FFmpeg's own and the exact configure
-  line are in `/usr/share/doc/ffmpeg`.
+  `/usr/share/doc/<package>/copyright`. FFmpeg's own, the notices of its
+  parts under other licences and the exact configure line are in
+  `/usr/share/doc/ffmpeg`.
 - **Exact versions** of an image are listed by
   `docker run --rm --entrypoint dpkg <image> -l 'libx264*'`, and FFmpeg's by
   `docker run --rm --entrypoint ffmpeg <image> -version`.

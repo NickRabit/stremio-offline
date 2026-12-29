@@ -489,7 +489,7 @@ const VERSION_RETRY_MS = [60_000, 2 * 60_000, 5 * 60_000, 10 * 60_000];
 
 /** Neither the log nor the user may see the source address -- it often carries an addon token. */
 const redact = (text: string) => text.replace(/https?:\/\/\S+/g, "<zdroj>");
-const NOISE = /you should use tag|deprecated|Last message repeated|^\s*$/i;
+const NOISE = /you should use tag|deprecated|Last message repeated|Resumed reading at pts|^\s*$/i;
 export const SOURCE_UNREACHABLE = "The source could not be opened: it did not answer, or it refused the connection.";
 
 export const describeFailure = (stderr: string, code: number | null) => {

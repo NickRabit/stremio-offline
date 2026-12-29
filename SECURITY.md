@@ -58,8 +58,9 @@ build, and the app is built with a newer Kotlin; the
 it waits for. CodeQL does not read the Python of the Kodi add-on either. The
 weekly scan builds fresh images from `main`; it does not scan the images already
 published. Trivy reads the image's Ubuntu packages and Node.js packages. It does
-not recognise the Node.js program itself, which is copied into the image, or the
-libraries bundled into the web interface. For the Android TV app it reads the
+not recognise the Node.js program itself, which is copied into the image, FFmpeg,
+which is built in it, or the libraries bundled into the web interface. FFmpeg's
+own list is at <https://ffmpeg.org/security.html>. For the Android TV app it reads the
 libraries that go into the APK, not the plugins that build it. Nothing scans the
 desktop installers. The Trivy policy leaves out
 vulnerabilities without a fix and fails on every remaining `HIGH` or

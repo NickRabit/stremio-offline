@@ -172,7 +172,9 @@ test("an episode named in the addon's own way takes its numbering from the show'
     if (new URL(url).hostname !== "named-episode-meta.example") return json({ streams: [] });
     asked += 1;
     if (decodeURIComponent(String(url)).includes("mpa:renamed")) return json({ meta: { id: "tt7654321", type: "series", name: "Renamed", videos: [] } });
-    return json({ meta: { id: show, type: "series", name: "Show", imdb_id: "tt1234567", videos: [
+    const echoed = decodeURIComponent(String(url)).includes(":p14");
+    return json({ meta: { id: echoed ? `${show}:p14` : show, type: "series", name: "Show", imdb_id: "tt1234567", videos: [
+      { id: `${show}:p14`, season: 2, episode: 6 },
       { id: `${show}:p11`, season: 1, episode: 1 },
       { id: `${show}:p12`, season: 2, episode: 5 },
       { id: `${show}:p13`, title: "No numbering" },
@@ -189,6 +191,8 @@ test("an episode named in the addon's own way takes its numbering from the show'
   assert.equal(asked, 2, "the answer is remembered with its numbering");
   assert.deepEqual(await others(show), [[direct.key, show], [imdbOnly.key, "tt1234567"]], "the show itself has none");
   assert.deepEqual(await others(`${show}:p13`), [[direct.key, `${show}:p13`]], "an episode that cannot be told apart is not asked for elsewhere");
+  assert.deepEqual(await others(`${show}:p99`), [[direct.key, `${show}:p99`]], "nor is one the list does not have yet");
+  assert.deepEqual(await others(`${show}:p14`), [[direct.key, `${show}:p14`], [imdbOnly.key, "tt1234567:2:6"]], "a show answered under the episode's id");
   assert.deepEqual(await others("mpa:renamed:1:2"), [[direct.key, "mpa:renamed:1:2"], [imdbOnly.key, "tt7654321:1:2"]], "a show answered under its IMDb id");
 });
 

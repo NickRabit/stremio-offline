@@ -648,10 +648,10 @@ const cacheImdbTarget = (key: string, imdb: string | null): void => {
 };
 
 /** The IMDb id of what `id` names: the title itself, or one episode in the show's list. Nothing
- *  for an episode the list gives no numbering for. */
+ *  for an episode the list lacks or gives no numbering for. */
 function numberedImdb(meta: MetaItem, id: string, imdb: string): string | null {
-  const video = Array.isArray(meta.videos) && meta.id !== id ? meta.videos.find((entry) => entry?.id === id) : undefined;
-  if (!video) return imdb;
+  const video = Array.isArray(meta.videos) ? meta.videos.find((entry) => entry?.id === id) : undefined;
+  if (!video) return id.startsWith(`${meta.id}:`) ? null : imdb;
   const { season, episode = video.number } = video;
   return Number.isInteger(season) && Number.isInteger(episode) ? `${imdb}:${season}:${episode}` : null;
 }
