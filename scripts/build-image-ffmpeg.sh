@@ -15,13 +15,14 @@ cd "ffmpeg-$FFMPEG_VERSION"
 
 # Nothing is picked up by chance, so both architectures have the same parts. libdav1d decodes AV1,
 # which FFmpeg itself only does on a GPU; libzvbi reads teletext subtitles of recorded broadcasts.
-# lavfi stays: the server tries its encoders on a generated picture.
+# NVENC needs only headers here, its driver comes from the host. lavfi stays: the server tries
+# its encoders on a generated picture.
 set -- --prefix=/usr --toolchain=hardened --disable-autodetect --enable-gpl \
-  --enable-libx264 --enable-libdav1d --enable-vaapi --enable-libdrm --enable-gnutls --enable-libxml2 --enable-libzvbi \
+  --enable-libx264 --enable-libdav1d --enable-vaapi --enable-libdrm --enable-ffnvcodec --enable-nvenc --enable-gnutls --enable-libxml2 --enable-libzvbi \
   --enable-zlib --enable-iconv --enable-pthreads \
   --disable-devices --enable-indev=lavfi --disable-doc --disable-ffplay --disable-debug
 ./configure "$@" || { tail -n 60 ffbuild/config.log >&2; exit 1; }
-for part in H264_VAAPI_ENCODER LIBX264_ENCODER AAC_ENCODER LIBDAV1D_DECODER LIBZVBI_TELETEXT_DECODER SCALE_VAAPI_FILTER DASH_DEMUXER HTTPS_PROTOCOL; do
+for part in H264_VAAPI_ENCODER H264_NVENC_ENCODER LIBX264_ENCODER AAC_ENCODER LIBDAV1D_DECODER LIBZVBI_TELETEXT_DECODER SCALE_VAAPI_FILTER DASH_DEMUXER HTTPS_PROTOCOL; do
   grep -qx "#define CONFIG_$part 1" config_components.h || { echo "build-image-ffmpeg: $part is missing" >&2; exit 1; }
 done
 make -j"$(nproc)" >/dev/null
