@@ -171,7 +171,7 @@ is one. Home videos keep their folders.
   finish its last save, for up to 5 seconds. If the page is busy, the app waits and asks again.
 - The title, folder or list you had open stays open, if it is saved in the device.
 - The text you typed in Search stays, and Favourites, Continue watching and Lists stay scrolled to where
-  you were. New in 0.9.44.
+  you were. New in 0.9.46.
 
 Changing the pages by itself is new in 0.9.41.
 
@@ -192,7 +192,7 @@ the server the app can't know which episodes you mean. **Downloads** also say wh
 last matched with the server. New in 0.9.43, and the server needs that version too.
 
 A title you match on the server only after you saved it stays dimmed in a list until the app talks to
-the server again. It learns about the match within an hour, since 0.9.44.
+the server again. It learns about the match within an hour, since 0.9.46.
 
 To free some space, open **Downloads** and choose **Remove watched**. For single titles choose **Remove from this device** on the title, or select more of them in the
 library **In this device**. The files are deleted from the iPhone right away. Nothing changes on

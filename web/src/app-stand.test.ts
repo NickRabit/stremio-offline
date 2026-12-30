@@ -38,7 +38,7 @@ const advance = async (milliseconds: number) => {
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.useFakeTimers();
-  vi.spyOn(navigator, "userAgent", "get").mockReturnValue("StremioOfflinePhone/0.9.44");
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue("StremioOfflinePhone/0.9.46");
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
     setTimeout(() => callback(performance.now()), 16));
   vi.stubGlobal("cancelAnimationFrame", (handle: number) => clearTimeout(handle));
