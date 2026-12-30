@@ -9,7 +9,7 @@ import XCTest
     var happened: (EngineEvent) -> Void = { _ in }
     let name: String, shared: Diary
     var place: Double?
-    var isReady = true, realSpeed = 1.0
+    var isReady = true, realSpeed = 1.0, takesSound = true
     init(_ name: String, _ shared: Diary) { (self.name, self.shared) = (name, shared) }
     private func note(_ what: String) { shared.lines.append("\(name) \(what)") }
     func open(_ url: URL, cookies: [HTTPCookie], at: Double, sound: Int?, playing: Bool, picture: Bool) { note("open \(url.path) \(Int(at)) \(playing)") }
@@ -19,7 +19,7 @@ import XCTest
     func pause() { note("pause") }
     func seek(_ at: Double, exact: Bool) { note("seek \(Int(at))") }
     func setSpeed(_ speed: Double) { note("speed \(speed)") }
-    func takeSound(_ index: Int) -> Bool { note("sound \(index)"); return true }
+    func takeSound(_ index: Int) -> Bool { note("sound \(index)"); return takesSound }
     func takeSubtitle(_ index: Int?) { note("subtitle \(index ?? -1)") }
     func close() { note("close") }
 }
@@ -93,6 +93,49 @@ import XCTest
         // The same film does not make anybody wait for the same failure again.
         _ = await make(Self.remux())
         XCTAssertEqual(server.bodies("POST /api/playback").last?["capabilities"]["engine"], .null)
+    }
+
+    func testAServerThatWasAwayDoesNotBarTheFilm() async {
+        server.on("POST /api/playback/p1/escalate") { _ in throw URLError(.cannotConnectToHost) }
+        let (player, engine) = await make()
+        second.happened(.time(300))
+        diary.lines = []
+        second.happened(.lost)
+        await until("starts again") { self.log.contains { $0.hasPrefix("second whole") } }
+        XCTAssertTrue(engine.isSecond)
+        XCTAssertEqual(server.bodies("POST /api/playback").last?["capabilities"]["engine"], RoutedEngine.skills)
+        XCTAssertTrue(refused.films.isEmpty)
+        // A real failure later still costs only the repacking.
+        server.on("POST /api/playback/p1/escalate", Self.remux(300))
+        second.happened(.unreadable)
+        await until("goes back") { !engine.isSecond }
+        XCTAssertEqual(server.bodies("POST /api/playback/p1/escalate").last?["stalled"], true)
+        XCTAssertTrue(refused.films.contains("Films/One.mkv"))
+        XCTAssertNil(player.trouble)
+    }
+
+    func testASoundItDoesNotTakeComesFromTheServer() async {
+        server.on("POST /api/playback/p1/track", Self.whole.with("audioTrack", 0))
+        server.on("POST /api/playback/p1/escalate", Self.remux(50).with("audioTrack", 0))
+        let (player, engine) = await make()
+        second.happened(.time(50))
+        second.takesSound = false
+        await player.choose(.sound(0))
+        XCTAssertFalse(engine.isSecond)
+        XCTAssertEqual(server.bodies("POST /api/playback/p1/escalate").first?["audio"], 0)
+        XCTAssertEqual(player.sound, 0)
+        XCTAssertTrue(refused.films.isEmpty, "the film itself plays")
+        XCTAssertNil(player.trouble)
+    }
+
+    func testASoundMissingAtTheStartComesFromTheServer() async {
+        server.on("POST /api/playback/p1/track", Self.whole)
+        server.on("POST /api/playback/p1/escalate", Self.remux())
+        let (player, engine) = await make()
+        second.happened(.soundMissing(1))
+        await until("goes back") { !engine.isSecond }
+        XCTAssertNil(player.trouble)
+        XCTAssertEqual(server.bodies("POST /api/playback/p1/escalate").first?["audio"], 1)
     }
 
     func testAStallCountsAsAFailure() async {

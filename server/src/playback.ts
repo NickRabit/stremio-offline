@@ -1985,7 +1985,8 @@ export class PlaybackManager {
     if (session.copyRejected) return { ok: false, reason: "the client refused a copy" };
     const usual = this.usualDirect(session);
     const engine = session.capabilities.engine;
-    if (usual.ok || !engine || session.engineRefused) return usual;
+    // Only a client that puts the sound through Web Audio names a channel limit, and that hears nothing of the second engine.
+    if (usual.ok || !engine || session.engineRefused || session.capabilities.maxAudioChannels !== undefined) return usual;
     const second = this.directPlay(session.stream, session.info, engine, session.audioTrack);
     return second.ok ? { ok: true, reason: `second engine, because ${usual.reason}`, engine: true } : usual;
   }

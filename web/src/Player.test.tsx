@@ -5318,9 +5318,14 @@ describe("Player with a file the app opens", () => {
   let asked: Array<Record<string, any>>;
   let open: () => Promise<unknown>;
   let escalations: Array<Record<string, unknown>>;
+  /** What the app was asked for when the server was asked to take the film over. */
+  let before: Array<Record<string, any>>;
+  let escalateStatus: number;
   beforeEach(() => {
     asked = [];
     escalations = [];
+    before = [];
+    escalateStatus = 200;
     open = () => Promise.resolve({ address });
     vi.stubGlobal("webkit", { messageHandlers: { stremioFiles: { postMessage: (message: Record<string, unknown>) => { asked.push(message); return message.open ? open() : Promise.resolve({}); } } } });
     vi.spyOn(navigator, "userAgent", "get").mockReturnValue("StremioOfflinePhone/1");
@@ -5332,6 +5337,8 @@ describe("Player with a file the app opens", () => {
     vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       if (/\/escalate$/.test(String(input))) {
         escalations.push(JSON.parse(String(init!.body)) as Record<string, unknown>);
+        before = [...asked];
+        if (escalateStatus !== 200) return Promise.resolve(json({ error: "no" }, escalateStatus));
         return Promise.resolve(json({ ...session(), engine: undefined, mode: "remux", url: "/api/playback/sess1/2/master.m3u8" }));
       }
       return base(input, init);
@@ -5384,6 +5391,20 @@ describe("Player with a file the app opens", () => {
     await act(async () => { video().currentTime = 300; video().dispatchEvent(new Event("playing", { bubbles: true })); video().dispatchEvent(new Event("timeupdate", { bubbles: true })); });
     await fail();
     expect(escalations).toEqual([expect.objectContaining({ time: 300, stalled: true })]);
+    expect(before.at(-1), "the source is free before the server opens it").toEqual({ close: true });
+  });
+
+  it("starts the film again on Play when the server could not take it over", async () => {
+    escalateStatus = 500;
+    await render();
+    await settle();
+    await fail();
+    expect(host.querySelector(".player-error")).not.toBeNull();
+    seekGone = true;
+    await click(host.querySelector(".play-toggle")!);
+    await settle();
+    expect(playbackPosts).toHaveLength(2);
+    expect(asked.filter((one) => one.open)).toHaveLength(2);
   });
 
   it("opens the file again after the app slept, and only once", async () => {

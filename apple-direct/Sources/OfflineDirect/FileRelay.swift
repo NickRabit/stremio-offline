@@ -28,12 +28,17 @@ public actor FileRelay {
             place = places[sound]
         }
         let display = await MainActor.run { AetherEngine.displayCapabilities }
+        guard mine == turn else { throw CancellationError() }
         let made = HLSVideoEngine(url: url, sourceHTTPHeaders: headers, dvModeAvailable: display.supportsDolbyVision, displaySupportsHDR: display.supportsHDR,
                                   panelIsInHDRMode: display.supportsHDR, audioSourceStreamIndexOverride: place)
         if at > 0 { made.initialStartSeconds = at }
-        engine = made
         let address = try await Self.apart { try made.start() }
-        guard mine == turn else { throw CancellationError() }
+        // It must not be stopped while it starts, so one nobody waits for any more is stopped here.
+        guard mine == turn else {
+            Self.stop(made)
+            throw CancellationError()
+        }
+        engine = made
         return address
     }
 
@@ -41,8 +46,10 @@ public actor FileRelay {
         turn += 1
         guard let old = engine else { return }
         engine = nil
-        DispatchQueue.global(qos: .utility).async { old.stop() }
+        Self.stop(old)
     }
+
+    private static func stop(_ engine: HLSVideoEngine) { DispatchQueue.global(qos: .utility).async { engine.stop() } }
 
     /// The engine waits for the network where it is called.
     private static func apart<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {

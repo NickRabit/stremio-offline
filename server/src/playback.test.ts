@@ -2094,11 +2094,23 @@ test("a film the second engine gave up on is repacked and stays with the usual p
 
 test("another sound of a film in the second engine restarts nothing", async () => {
   const { manager, conversions } = withEngine("test-second-engine-sound", film("matroska,webm", "h264", "aac", "dts"));
-  const started = await manager.start({ url: "https://cdn.example/film.mkv" }, { ...playCaps, maxAudioChannels: 6, engine: engineCaps });
+  const started = await manager.start({ url: "https://cdn.example/film.mkv" }, { ...playCaps, engine: engineCaps });
   const other = await manager.track(started.id, { audio: 1, time: 40 });
   assert.deepEqual([other.mode, other.engine, other.audioTrack], ["direct", true, 1]);
-  await manager.track(started.id, { maxAudioChannels: 2, time: 40 });
   assert.deepEqual(conversions, []);
+});
+
+test("a film whose sound the client adjusts does not come back to the second engine", async () => {
+  const { manager, conversions } = withEngine("test-second-engine-adjusted", film("matroska,webm", "h264", "aac"));
+  const started = await manager.start({ url: "https://cdn.example/film.mkv" }, { ...playCaps, engine: engineCaps });
+  assert.equal(started.engine, true);
+  await manager.track(started.id, { quality: 720, time: 40 });
+  const adjusted = await manager.track(started.id, { quality: null, maxAudioChannels: 6, time: 50 });
+  assert.notEqual(adjusted.mode, "direct");
+  assert.equal(adjusted.engine, undefined);
+  assert.deepEqual(conversions.at(-1), { video: true, audio: true });
+  const free = await manager.track(started.id, { quality: null, maxAudioChannels: null, time: 60 });
+  assert.deepEqual([free.mode, free.engine], ["direct", true]);
 });
 
 test("what the second engine opens is read with the same care", () => {

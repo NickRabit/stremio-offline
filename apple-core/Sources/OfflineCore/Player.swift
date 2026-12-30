@@ -564,7 +564,7 @@ public final class PlayerModel {
         case .ended:
             let mine = turn
             Task { await ended(mine) }
-        case .soundMissing(let index): Task { await change(["audio": .number(Double(index))]) }
+        case .soundMissing(let index): Task { await askSound(index) }
         case .tracks(let film): name(film)
         case .refused(let key): fail(.online(key))
         case .unreadable: Task { await convert() }
@@ -607,22 +607,27 @@ public final class PlayerModel {
         }
     }
 
-    private func convert() async {
+    /// `barring` keeps the film from the second engine from now on, once the server has taken it over.
+    private func convert(barring: Bool = true) async {
         guard !closed, trouble == nil else { return }
         let direct = descriptor["mode"].string == "direct"
         if converted || isOnline || !descriptor.isObject { return fail(.unreadable) }
         let copy = direct && !repacked
         if copy { repacked = true } else { converted = true }
-        if descriptor["engine"].isTrue { refused.films.insert(Self.name(order)) }
+        let left = descriptor["engine"].isTrue ? Self.name(order) : nil
         let place = moving ?? position, mine = turn, wished = wishes
         loading = true
         do {
             let made = try await client.escalate(id, place, copy: copy, tracks: playedTracks)
+            if barring, let left { refused.films.insert(left) }
             if mine == turn, !closed { apply(made, at: place, wished: wished) }
         } catch let error as ApiError where copy && error.status != 0 && ![404, 410].contains(error.status) {
-            if mine == turn { await convert() }
+            if mine == turn { await convert(barring: barring) }
         } catch {
-            if mine == turn { await recover() }
+            guard mine == turn else { return }
+            // The server was away, so the engine may have failed only for that: the film starts again with it.
+            if left != nil { (repacked, converted) = (false, false) }
+            await recover()
         }
     }
 
@@ -1312,6 +1317,16 @@ public final class PlayerModel {
 
     public func choose(_ track: Track.Kind) async { await choose(track, byItself: false) }
 
+    /// The player did not take the sound, so the server prepares it. A file the second engine has open would only be named to it again.
+    private func askSound(_ index: Int, unlessPlayed: Bool = false) async {
+        if descriptor["engine"].isTrue {
+            descriptor = descriptor.with("audioTrack", .number(Double(index)))
+            return await convert(barring: false)
+        }
+        // What is playing is known only after the choices before this one.
+        await change(["audio": .number(Double(index))]) { [self] in !unlessPlayed || index != sound }
+    }
+
     private func choose(_ track: Track.Kind, byItself: Bool) async {
         switch track {
         case .sound(let index):
@@ -1322,8 +1337,7 @@ public final class PlayerModel {
                 if other, isRead, case .addon(let id) = subtitle { measure(id) }
                 return
             }
-            // What is playing is known only after the choices before this one.
-            await change(["audio": .number(Double(index))]) { [self] in index != sound }
+            await askSound(index, unlessPlayed: true)
         case .off, .embedded:
             let before = (subtitle, cues, automatic), whole = isRead, tuned = timing
             (subtitle, automatic) = (track, byItself)

@@ -1186,6 +1186,13 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     leavingRef.current = until;
   };
 
+  const dropDeviceFile = () => {
+    if (!deviceFileRef.current) return;
+    deviceFileRef.current();
+    deviceFileRef.current = null;
+    closeDeviceFile();
+  };
+
   const detach = () => {
     attachSeqRef.current += 1;
     cancelDirectWatchRef.current?.(); cancelDirectWatchRef.current = null;
@@ -1194,7 +1201,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     const leaving = protectedRef.current; protectedRef.current = null;
     if (leaving) letGo(leaving.destroy());
     releaseMediaElement(videoRef.current);
-    if (deviceFileRef.current) { deviceFileRef.current(); deviceFileRef.current = null; closeDeviceFile(); }
+    dropDeviceFile();
   };
 
   /** Stop for good: with hls.js attached the element keeps refusing new segments and
@@ -1978,7 +1985,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       recoveryInFlightRef.current = false;
       const message = value instanceof Error ? value.message : String(value);
       report("ERROR", `Seek failed: ${message}`, { ...context(), phase: "seek", target: Math.round(bounded) });
-      if (recovering || gaveUp) {
+      // A file the app has let go of has nothing left to play, so Play starts the film again.
+      if (recovering || gaveUp || (currentSessionRef.current?.engine && !deviceFileRef.current)) {
         abandon(describeError(value));
         return;
       }
@@ -2132,6 +2140,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     report("WARN", why === "stalled"
       ? "Direct play never loaded, asking for a conversion"
       : "Direct play refused before it started, asking for a conversion", { ...context(), ...details });
+    // The app lets go of the source before the server opens it: some hosts allow one reader.
+    dropDeviceFile();
     void seekTo(Math.max(timeRef.current, directStartRef.current), true, plays);
   };
 
