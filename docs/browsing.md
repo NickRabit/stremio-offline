@@ -78,6 +78,10 @@ Narrow it to catalogues or libraries, and to films or series. Which addons take
 part is set for each addon; see
 [Search scopes](downloads.md#search-scopes-and-addon-settings).
 
+The same title from several places is one result. Titles are joined by their ids,
+or by name and year. One that an addon lists without a year joins the only result
+of the same name; selecting that result asks which version to open.
+
 With a TMDB key, an adult who searches for a name also sees a **People** row with
 actors, directors and writers, as long as the search includes catalogues.
 Selecting one opens their **filmography**. What you
