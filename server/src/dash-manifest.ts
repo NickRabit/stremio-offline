@@ -49,7 +49,7 @@ const ADDRESSES: Record<string, ReadonlySet<string>> = {
   BitstreamSwitching: new Set(["sourceURL"]),
 };
 
-interface Element { name: string; local: string; attrs: Map<string, string>; children: Array<Element | string> }
+export interface Element { name: string; local: string; attrs: Map<string, string>; children: Array<Element | string> }
 interface Variant { id: string; bandwidth: string; base: string }
 type Entry =
   | { kind: "address"; reference: string; base: string }
@@ -62,7 +62,7 @@ export class ManifestRefused extends Error {}
 
 const localName = (name: string) => name.slice(name.indexOf(":") + 1);
 
-function parse(xml: string): Element {
+export function parse(xml: string): Element {
   const parser = new SaxesParser();
   const root: Element = { name: "", local: "", attrs: new Map(), children: [] };
   const open = [root];
@@ -89,7 +89,7 @@ function parse(xml: string): Element {
   return top;
 }
 
-const childrenOf = (element: Element, local?: string) =>
+export const childrenOf = (element: Element, local?: string) =>
   element.children.filter((child): child is Element => typeof child !== "string" && (local === undefined || child.local === local));
 
 export function resolveAddress(reference: string, base: string): string {
