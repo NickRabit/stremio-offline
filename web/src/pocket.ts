@@ -61,6 +61,8 @@ export interface PocketNetwork {
   free?: number;
   /** Whether the display stays on while a film comes. An older app does not say and cannot do it. */
   staysLit?: boolean;
+  /** The last complete comparison with the server; null before the first, absent in an older app. */
+  synced?: string | null;
 }
 const NETWORK_EVENT = "stremio-offline-pocket-network";
 let network: PocketNetwork | null = null;
@@ -68,7 +70,8 @@ let network: PocketNetwork | null = null;
 const heardNetwork = (event: Event) => {
   const next = (event as CustomEvent<PocketNetwork | null>).detail;
   if (typeof next?.mobileAllowed !== "boolean" || typeof next.onMobile !== "boolean") return;
-  if (network?.mobileAllowed === next.mobileAllowed && network.onMobile === next.onMobile && network.free === next.free && network.staysLit === next.staysLit) return;
+  if (network?.mobileAllowed === next.mobileAllowed && network.onMobile === next.onMobile
+    && network.free === next.free && network.staysLit === next.staysLit && network.synced === next.synced) return;
   network = next;
   for (const listener of listeners) listener();
 };

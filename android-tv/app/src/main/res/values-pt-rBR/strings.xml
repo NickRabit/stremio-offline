@@ -142,6 +142,8 @@
   <string name="player_play">Reproduzir</string>
   <string name="player_seek_restored">Não foi possível mudar de posição. A posição anterior foi mantida.</string>
   <string name="player_track_kept">Não foi possível trocar a faixa. A atual foi mantida.</string>
+  <string name="player_understand_sound">Entendo este som</string>
+  <string name="player_understand_sound_note">O arquivo não informa o idioma. As legendas não vão mais ligar sozinhas nele.</string>
   <string name="player_source_kept">Não foi possível iniciar a fonte. A original continua.</string>
   <string name="player_source_replaced">A fonte original não está mais disponível. Uma versão semelhante está sendo reproduzida.</string>
   <string name="favorite_add">Adicionar aos favoritos</string>
@@ -328,6 +330,8 @@
   <string name="settings_subtitle_menu_preferred">Só meus idiomas no menu de legendas</string>
   <string name="settings_subtitle_auto_sync">Sincronização automática de legendas</string>
   <string name="settings_subtitle_auto_sync_hint">Compara uma vez as legendas com o áudio de um filme da sua biblioteca e as desloca quando tem certeza. O servidor leva até um minuto por legenda.</string>
+  <string name="settings_ask_understood">Perguntar sobre idioma desconhecido</string>
+  <string name="settings_ask_understood_hint">Quando um arquivo não informa o idioma falado, o player pergunta por alguns segundos se você o entende. Você sempre pode indicar isso nas configurações de som do player.</string>
   <string name="player_subtitles_more_languages">Mais idiomas…</string>
   <string name="settings_stream_sort">Ordem de origem padrão</string>
   <string name="settings_default_rules_hint">“Recomendado” ordena as fontes por estas regras, e Reproduzir escolhe a primeira que as cumpre.</string>

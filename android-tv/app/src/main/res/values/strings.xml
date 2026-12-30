@@ -142,6 +142,8 @@
   <string name="player_play">Play</string>
   <string name="player_seek_restored">Could not seek. Kept the previous position.</string>
   <string name="player_track_kept">Could not switch the track. Kept the current one.</string>
+  <string name="player_understand_sound">I understand this sound</string>
+  <string name="player_understand_sound_note">The file does not say what language it is in. Subtitles won\'t start by themselves for it.</string>
   <string name="player_source_kept">The source could not be started. The original keeps playing.</string>
   <string name="player_source_replaced">The original source is gone. A similar version is playing.</string>
   <string name="favorite_add">Add to favorites</string>
@@ -328,6 +330,8 @@
   <string name="settings_subtitle_menu_preferred">Only my languages in the subtitle menu</string>
   <string name="settings_subtitle_auto_sync">Automatic subtitle timing</string>
   <string name="settings_subtitle_auto_sync_hint">Measures a subtitle against the audio of a film from your library once and shifts it when it is sure. Takes the server up to a minute per subtitle.</string>
+  <string name="settings_ask_understood">Ask about an unknown language</string>
+  <string name="settings_ask_understood_hint">When a file does not say what language its audio is in, the player asks for a few seconds whether you understand it. You can always say so yourself in the player\'s sound settings.</string>
   <string name="player_subtitles_more_languages">More languages…</string>
   <string name="settings_stream_sort">Default source order</string>
   <string name="settings_default_rules_hint">“Recommended” sorts sources by these rules, and Play picks the first one that meets them.</string>

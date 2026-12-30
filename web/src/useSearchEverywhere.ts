@@ -116,7 +116,7 @@ export function useSearchEverywhere(options: {
   const [error, setError] = useState<string | null>(null);
   const [focusAnchor, setFocusAnchorState] = useState<string | null>(null);
   const [pageFailed, setPageFailed] = useState<string | null>(null);
-  useUnsavedDraft(draft.trim() !== "" && draft.trim() !== committed.trim(), draft);
+  const draftId = useUnsavedDraft(draft.trim() !== "" && draft.trim() !== committed.trim(), draft);
 
   const slotRef = useRef<string | null>(null);
   if (slotRef.current === null) slotRef.current = slotId();
@@ -624,6 +624,7 @@ export function useSearchEverywhere(options: {
 
   return {
     draft,
+    draftId,
     setDraft,
     compositionStart,
     compositionEnd,

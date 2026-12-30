@@ -58,6 +58,8 @@ data class SettingsResponse(
   val stillWatching: String? = null,
   val skipSegmentsAuto: Boolean = false,
   val subtitleAutoSync: Boolean = false,
+  /** Ask in the player whether an audio track of an unnamed language is understood. */
+  val askUnderstood: Boolean = false,
   val hideSpoilers: Boolean = false,
   val skipBackSubtitles: Boolean = true,
   val resumeOpen: String? = null,

@@ -58,6 +58,7 @@ class RemotePlaybackReportTest {
       audioLanguage: String?,
       subtitleLanguage: String?,
       subtitleOff: Boolean,
+      subtitleForced: Boolean?,
       quality: Int?,
       addonSubtitleLanguages: List<String>,
     ): PlaybackDescriptorDto {
@@ -73,6 +74,8 @@ class RemotePlaybackReportTest {
 
     override suspend fun trackPlayback(id: String, change: TrackChange): PlaybackDescriptorDto =
       PlaybackDescriptorDto(id = id, url = "direct.mp4")
+
+    override suspend fun understoodSound(id: String, audioTrack: Int, understood: Boolean) {}
 
     override suspend fun escalatePlayback(id: String, time: Double, playing: PlayingTracks?, copy: Boolean): PlaybackDescriptorDto =
       PlaybackDescriptorDto(id = id, url = "direct.mp4")

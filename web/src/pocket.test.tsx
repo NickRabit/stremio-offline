@@ -5,6 +5,7 @@ import { savedText, saveToDevice } from "./api";
 import { HereMark, hereOf, type HereSubject } from "./HereMark";
 import { PocketSection } from "./PocketSection";
 import { dropFromPocket, isKept, keepInPocket, listenToPocket, pocketSaveAction, pocketTitleOf, pocketTitles, pocketTitlesUnder, runPocketAction, type PocketTitle } from "./pocket";
+import { localeTag } from "./i18n";
 import { viewAllowed } from "./view-allowed";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -279,6 +280,41 @@ it("says how much room is left, where the queue is and where a place is chosen",
   act(() => { window.dispatchEvent(new CustomEvent("stremio-offline-pocket-network", { detail: { mobileAllowed: true, onMobile: false, free: 12_300_000_000 } })); });
   await render(<PocketSection titles={[film({ state: "loading" })]} onOpen={() => undefined}/>);
   expect(host.querySelector(".dl-pocket-free")!.textContent).toContain("Free for films: 12.3");
+});
+
+it("shows the last complete comparison beside the free space and updates when it changes", async () => {
+  stop = listenToPocket();
+  const network = (detail: unknown) => act(() => {
+    window.dispatchEvent(new CustomEvent("stremio-offline-pocket-network", { detail }));
+  });
+  const when = (at: string) => new Intl.DateTimeFormat(localeTag(), {
+    day: "numeric", month: "long", hour: "2-digit", minute: "2-digit",
+  }).format(new Date(at));
+  const first = "2026-12-29T17:40:00.000Z";
+  const second = "2026-12-30T09:15:00.000Z";
+
+  network({ mobileAllowed: true, onMobile: false, free: 12_300_000_000, synced: first });
+  await render(<PocketSection titles={[film({ state: "loading" })]} onOpen={() => undefined}/>);
+  expect(host.querySelector(".dl-pocket-free")!.textContent).toContain(`Last matched with the server on ${when(first)}.`);
+  expect(host.querySelector(".dl-pocket-free")!.textContent).toContain("Free for films:");
+
+  network({ mobileAllowed: true, onMobile: false, free: 12_300_000_000, synced: second });
+  expect(host.querySelector(".dl-pocket-free")!.textContent).toContain(`Last matched with the server on ${when(second)}.`);
+
+  network({ mobileAllowed: true, onMobile: false, free: 12_300_000_000, synced: null });
+  expect(host.querySelector(".dl-pocket-free")!.textContent).toContain("Not matched with the server yet.");
+});
+
+it("says nothing about a comparison an older app leaves out or a damaged one", async () => {
+  stop = listenToPocket();
+  const network = (detail: unknown) => act(() => {
+    window.dispatchEvent(new CustomEvent("stremio-offline-pocket-network", { detail }));
+  });
+  await render(<PocketSection titles={[film({ state: "loading" })]} onOpen={() => undefined}/>);
+  network({ mobileAllowed: true, onMobile: false, free: 12_300_000_000 });
+  expect(host.querySelector(".dl-pocket-free")!.textContent).not.toContain("matched");
+  network({ mobileAllowed: true, onMobile: false, free: 12_300_000_000, synced: "not a time" });
+  expect(host.querySelector(".dl-pocket-free")!.textContent).not.toContain("matched");
 });
 
 it("marks what is in the device: the file, the folders above it, the title and its episode", async () => {

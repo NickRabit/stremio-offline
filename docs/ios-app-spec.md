@@ -162,6 +162,8 @@ looks the same as online, with only the saved titles in it**, not a separate lis
 - `PocketKeeper` saves titles: what the pages show of a title, its pictures and subtitles first, then
   the file, carried by the system even with the phone locked. A title is *Ready* only after the file was opened and its
   length checked.
+- A film from the library that nobody knew when it was saved is asked for again at a comparison, once an hour at most.
+  When the server has matched it since, its place and mark move from the file's key to the title's (since 0.9.53).
 - A film or an episode saved from a catalogue is filed as if it had been saved into the server's library, so the
   same library pages show it.
 - Files the system player cannot open are repacked **on the way** by the server (`fit: "apple"` of
@@ -186,7 +188,8 @@ looks the same as online, with only the saved titles in it**, not a separate lis
   passes it over like a film the device cannot play. A playlist and a source that does not tell its size are not judged.
   The title fails with *no matching source* after five unsuitable sources, or when none is left or the time runs out.
 - A switch in the *General* settings, off by default, keeps the display on while a film comes and the app is open. It
-  lets go two minutes after the last piece came. The Lock button always wins, and the transfer goes on anyway.
+  lets go two minutes after the last piece came. The Lock button always wins, and the transfer goes on anyway. The app
+  sleeps until something changes or those two minutes are over, instead of looking every few seconds.
 - The size of a film on its way is what the transfer says. Until then it is the guess of the server, and one that turns out too small is not shown.
 - What was watched is written down with its time and sent through `POST /api/progress/offline` when the server answers.
   The device sends its clock too, and a clock that is off by a minute or more is corrected by the difference.
@@ -205,15 +208,42 @@ server for the marks once more right before, so that a mark taken back keeps the
   the server they came from, and a show opens straight on its page. Home videos, which have no title in a catalogue,
   keep their folders.
 - *Watch offline* in the account menu opens the saved films while the server still answers, for example before a
-  flight. *Back to the server* in the top bar leads back, also after an outage, as soon as the server answers again.
+  flight. That is a choice by hand: the app stays on the saved films until *Back to the server* is chosen.
+- *Back to the server* in the top bar leads back as soon as the server answers again.
 - What was watched without a server is sent by itself once it answers. Nobody has to open anything, and a film that
   plays goes on.
-- When the server goes away while the app is open, *Watch offline* takes the place of the server's state in the top bar.
-  A change of the connection, such as airplane mode, is noticed at once. A page that finds no server tells the app, which
-  asks for the server itself, so *Watch offline* is there within a few seconds. An answer of a proxy without the server
-  behind it, or the sign-in page of a hotel, counts as no server and never signs anybody out. The app does not switch by itself. A page that takes long to open offers it as well.
-- A start opens the saved films by itself after two seconds without any answer. A server that did answer and is only
-  slow gets ten seconds more, and then *Back to the server* is there at once.
+- When the server stops answering while the app is open, the first failed check offers *Watch offline* in a strip under
+  the top bar. After 30 seconds without an answer the app opens the saved films by itself. With no network path it does
+  so after 2 seconds. A change of the connection, such as airplane mode, is noticed at once. A page that finds no server
+  tells the app, which asks for the server itself, so the offer is there within a few seconds. A page that takes long to open offers it as well. An answer of a proxy
+  without the server behind it, or the sign-in page of a hotel, counts as no server and never signs anybody out.
+- On the saved films the app keeps checking the server. When an ordinary change has opened them, a verified server
+  opens the server pages by itself. A refusal also ends the stay, including one chosen by hand. After a choice by hand,
+  a verified server offers *Back to the server* and does not switch until it is chosen.
+- A film is never interrupted by either change. Before a shown frame is replaced, the app asks its page
+  `stremioOfflineLeave()`, for at most 5 seconds. A player, or an answer of `busy`, holds the change. While a page is
+  busy, the app asks again whenever the cover changes and every 10 seconds until it is free and no player is open. A page
+  from an older server has no such function and is held only by the player.
+- A last place in a film that the server did not take, because it was already gone or did not answer within 4 seconds,
+  waits in the device and is sent when the server answers. A place in a film of a connected media server is not kept
+  this way.
+- When the server says that the session belongs to somebody else, the saved films stay closed until it knows the account
+  again, also when it falls silent meanwhile.
+- A change that was being prepared when the app went to the background starts anew when it comes back. When the page of
+  the saved films does not come, the app tries again after 30 seconds.
+- The arriving page loads in a hidden frame with the last place as its address. It is shown only after the page names the
+  right account and says `placed`; if `placed` does not come within 3 seconds after the session, that is enough. An
+  arrival that does not settle within 15 seconds, or fails, leaves the shown page alone. Messages and cookies from a
+  browser whose session is neither shown nor arriving are ignored.
+- A start opens the saved films by itself after 2 seconds without any answer. A server that did answer and is only slow
+  gets 10 seconds more. When that server answers, the automatically opened device returns to it by itself.
+- The strip after an automatic change says *You are offline* or *Back on the server* and disappears after 4 seconds or
+  when it is dismissed. It never covers a player.
+- Pages open at their last place. Since 0.9.53, the typed Search text is carried over and the search runs with it.
+  Favourites, Continue watching and Lists, also inside an open list, return to their scroll position. Other pages do
+  not carry their scroll position, and nothing is carried while a detail, player or dialog is open. The open list and
+  the Continue watching or Favourites filter are part of the place. Lists keep their sorting on the server, so sorting
+  is not lost. Other filters are not carried over.
 - Posters show a mark when the title is in the device (`HereMark`). A title is recognised by its catalogue id, and one
   from a media server also by its library and item there (`remote`, `remoteShow` in the app's list).
 - A media server's title that no catalogue knows lies in the device like a home video: a folder named after it, without
@@ -475,6 +505,33 @@ favourite, a list, a status. When the server answers, they are sent together.
 
 - The app draws its first page from its own data within two seconds, whatever the network does.
   The server is asked behind it.
+- Continue watching, Favourites and Lists stay in the pocket. Continue watching reaches
+  past the 20 cards on Home, with the same film and series filters and paging as the server.
+  Favourites and lists show what the pages draw, and each title that is here says which file
+  or show folder to open, and takes the device's own picture when the copy has none. A title that
+  is not here keeps its place and shows the usual placeholder.
+- A list opens only when its items were copied. Otherwise the place falls back to Lists. Lists
+  are read-only in the pocket. The side bar puts Continue watching, Favourites and Lists after
+  Library, and More contains them. A child account keeps the server's child pages and gains
+  only Downloads; it does not get Lists.
+- The device copies Favourites and Lists after the same account has been confirmed at sign-in,
+  at start, or on a return to the server. It does this behind the page and at most once every
+  15 minutes. It reads complete pages, keeps at most 2,000 favourites and 1,000 items of each
+  list, and replaces a copy only when the new copy is complete. A list whose items could not
+  be read keeps its former items.
+- A copy keeps only the fields those pages draw. It never keeps a source address, headers,
+  tokens, or an image address that needs a secret. A poster is kept only when its picture is
+  already in the device. A child account may have its Favourites copied when the server allows
+  them, but never Lists. A lost session keeps the copies, a missing right to Lists removes
+  that copy, and removing the account's device data or replacing the account removes both.
+- A single film that is not in the device can be asked for on these two pages while the server is away. The wish is an
+  ordinary title of the queue, stored before anything is sent, so it survives the end of the app and belongs to its
+  server and account. A catalogue film carries no rules: `POST /api/device-source` without `profile` takes the
+  account's own default for saving to a device at the moment its turn comes, so a wish never carries rules that have
+  changed since. A show, an episode of a media server and a folder without a film are not offered. A copy that a rule
+  brought stays the rule's.
+- `synced` is the time of the last comparison with the server in which every question was answered and nothing watched
+  was left to send. Downloads show it.
 - *Offline* is a quiet line, not an error. It tells *no network* from *the server does not answer*.
 - Two addresses, at home and away, each signed in to once. The app tries both, and makes sure it
   talks to its own server before it sends anything secret: not to the sign-in page of a hotel, and

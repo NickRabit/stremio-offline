@@ -534,19 +534,32 @@ automatically. The optional subtitle-menu filter hides other languages while
 keeping Off, the selected subtitles, untagged tracks and a **More languages…**
 entry for the rest of the title. See [Languages](languages.md).
 
+When a television starts the same film again, after an error or with another source, it brings back the
+subtitles you were watching, full or forced only. When the new source does not have them, an addon's subtitles
+in the same language fill in, also when they arrive after the start. New in 0.9.57 (Android TV and Apple TV).
+
 Some files do not say what language their audio is in, and nor does the source's
 listing. The player then cannot know that you understand it, so it starts
-subtitles. On the web and in the iPhone and iPad app it asks for a few seconds:
-**We don't know what language this is in**. Press **I understand it** and the
-subtitles go away, except for forced ones (in a film kept in the phone those go
-too). The server remembers it for your
-account, that file and that audio track, so next time it starts without
-subtitles, in the Android TV and Apple TV apps too once they are updated. Kodi
-shows subtitles by its own settings. Another source of the same film, or the
-next episode, is another file, and the player asks again; so it does when an
-addon gives the same file a new address each time. To take it back, turn off
-**I understand this sound** in the player's settings, under **Sound**. Subtitles
-you picked yourself are left alone. New in 0.9.30.
+subtitles. To say that you understand it, turn on **I understand this sound**: on
+the web and in the iPhone and iPad app it is in the player's settings, under
+**Sound**, on Android TV and Apple TV in the tracks panel, under the sound tracks.
+The subtitles go away, except for forced ones (in a film kept in the phone those
+go too). Turn it off to take it back.
+
+The player can also ask by itself. Turn on **Ask about an unknown language** in
+**Settings**, under playback and subtitles on the web and under audio and
+subtitles on a television. It is off until you do, and it holds for your account
+on every device. The web and the phone then ask for a few seconds: **We don't
+know what language this is in**. The televisions ask for 15 seconds in the
+corner: press OK on the remote while the controls are hidden, or choose the same
+button among the controls. New in 0.9.59.
+
+The server remembers the answer for your account, that file and that audio
+track, so next time it starts without subtitles. Another source of the same
+film, or the next episode, is another file, and so is a file an addon gives a
+new address each time. Subtitles you picked yourself are left alone. Protected
+online films do not offer the answer. Kodi shows subtitles by its own settings
+and does not ask.
 
 In the source list, language is guessed from the title the addon sent. The
 selected source also shows the real languages found by probing the file.

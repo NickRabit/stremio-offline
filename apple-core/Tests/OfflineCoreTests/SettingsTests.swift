@@ -60,7 +60,7 @@ private final class Notes: @unchecked Sendable {
         XCTAssertEqual(SettingsModel.Section.allCases.map(model.name), ["Account", "Appearance and browsing", "Audio and subtitles", "Playback", "Source selection", "This television"])
         XCTAssertEqual(model.rows(.account).map(\.id), ["server", "account", "avatar", "trakt", "profiles"])
         XCTAssertEqual(model.rows(.browsing).map(\.id), ["uiLanguage", "startView", "homeLayout", "resumeOpen", "hideSpoilers", "searches"])
-        XCTAssertEqual(model.rows(.languages).map(\.id), ["audioLanguage", "secondAudioLanguage", "subtitleLanguage", "secondSubtitleLanguage", "subtitleMenuPreferredOnly", "subtitleStyle", "subtitleAutoSync", "skipBackSubtitles"])
+        XCTAssertEqual(model.rows(.languages).map(\.id), ["audioLanguage", "secondAudioLanguage", "subtitleLanguage", "secondSubtitleLanguage", "subtitleMenuPreferredOnly", "subtitleStyle", "subtitleAutoSync", "askUnderstood", "skipBackSubtitles"])
         XCTAssertEqual(model.rows(.playback).map(\.id), ["upNextAt", "stillWatching", "skipSegmentsAuto", "conversion"])
         XCTAssertEqual(model.rows(.sources).map(\.id), ["streamSort", "deviceSort", "streamSortAway", "deviceSortAway", "network"])
         XCTAssertEqual(model.rows(.device).map(\.id), ["deviceName", "phone", "idle", "version", "device", "journal"])

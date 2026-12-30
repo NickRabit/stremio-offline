@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -47,7 +48,9 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
@@ -87,6 +90,7 @@ import cz.stremiooffline.tv.data.installPermission
 import cz.stremiooffline.tv.diagnostics.AppLog
 import cz.stremiooffline.tv.diagnostics.CrashReporter
 import cz.stremiooffline.tv.ui.components.BrandMark
+import cz.stremiooffline.tv.ui.components.LocalOpenCatalogue
 import cz.stremiooffline.tv.ui.components.outlineIcon
 import cz.stremiooffline.tv.ui.catalog.CatalogDetailArgs
 import cz.stremiooffline.tv.ui.catalog.CatalogDetailScreen
@@ -152,6 +156,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicBoolean
 
 enum class Section(val route: String) {
   Search("search"),
@@ -670,6 +675,10 @@ fun Shell(
     }
   }
 
+  // Where the button of an empty page led to the catalogue from; Back goes there again.
+  var catalogueFrom by rememberSaveable { mutableStateOf<Section?>(null) }
+  LaunchedEffect(current) { if (current != Section.Catalog && current != Section.Search) catalogueFrom = null }
+
   // A detail or the player covers the section it was opened from; the hidden section's own Back
   // handlers must not consume Back while it is up.
   val visibleDetail = when {
@@ -696,6 +705,7 @@ fun Shell(
         searchOrigin = SearchOrigin.Rail
         searchPreset = null
       }
+      catalogueFrom = null
       shellState.pick(section)
       true
     },
@@ -709,9 +719,16 @@ fun Shell(
     childCatalogue = childCatalogue,
     avatar = avatar,
     onAccountLongPress = ::openSwitcher,
+    openCatalogue = if (child && !childCatalogue) null else ({
+      catalogueFrom = current
+      shellState.pick(Section.Catalog)
+    }),
   ) { focusRequester ->
     val section = current
     val accountFocus = remember { FocusRequester() }
+    BackHandler(enabled = section == Section.Catalog && catalogueFrom != null && !overlayOpen) {
+      catalogueFrom?.let(shellState::pick)
+    }
     // The holder keeps each section's list state and selection across the swap.
     sectionStates.SaveableStateProvider(section) {
       when (section) {
@@ -1234,17 +1251,23 @@ fun ShellScaffold(
    *  Asked at the moment the focus moves, since the last cover is already gone when its focus is
    *  handed back. */
   covered: () -> Boolean = { false },
+  openCatalogue: (() -> Unit)? = null,
   content: @Composable (FocusRequester) -> Unit,
 ) {
   val railFocusRequesters = remember { Section.entries.associateWith { FocusRequester() } }
   val contentFocusRequester = remember { FocusRequester() }
   var focusedRail by remember { mutableStateOf<Section?>(null) }
+  // Set while the viewer is on the rail by their own keys: rows that land then do not take them away.
+  val railKept = remember { AtomicBoolean() }
   var exitArmed by remember { mutableStateOf(false) }
   val scope = rememberCoroutineScope()
 
   BackHandler {
     when (railBackAction(railFocused = focusedRail != null, exitArmed = exitArmed)) {
-      RailBackAction.FocusRail -> runCatching { railFocusRequesters.getValue(current).requestFocus() }
+      RailBackAction.FocusRail -> {
+        runCatching { railFocusRequesters.getValue(current).requestFocus() }
+        railKept.set(true)
+      }
       RailBackAction.Exit -> onBackToExit()
       RailBackAction.ArmExit -> {
         exitArmed = true
@@ -1264,11 +1287,15 @@ fun ShellScaffold(
         .focusProperties {
           // A player closing over a detail leaves the window to pick a focus; a hidden card it picked
           // would scroll the section and become the card it returns to.
-          onEnter = { if (covered()) cancelFocusChange() }
+          onEnter = {
+            val kept = railKept.get() && focusedRail != null && requestedFocusDirection == FocusDirection.Enter
+            if (kept || covered()) cancelFocusChange()
+          }
           onExit = {
             when (requestedFocusDirection) {
               FocusDirection.Left -> {
                 runCatching { railFocusRequesters.getValue(current).requestFocus() }
+                railKept.set(true)
                 cancelFocusChange()
               }
               // A short row has nothing past its last card; these would land on a rail icon beside it.
@@ -1278,11 +1305,13 @@ fun ShellScaffold(
           }
         }
         .focusRequester(contentFocusRequester)
+        .onFocusChanged { if (it.hasFocus) railKept.set(false) }
         .focusGroup(),
     ) {
       CompositionLocalProvider(
         LocalRailFocus provides railFocusRequesters.getValue(current),
         LocalChildAccount provides child,
+        LocalOpenCatalogue provides openCatalogue,
       ) {
         content(contentFocusRequester)
       }
@@ -1295,10 +1324,12 @@ fun ShellScaffold(
         downloading = downloading,
         requesters = railFocusRequesters,
         contentRequester = { contentFocusRequester },
+        onKept = railKept::set,
         onFocusChanged = { section, focused ->
           if (focused) focusedRail = section else if (focusedRail == section) focusedRail = null
         },
         onSelect = { section ->
+          railKept.set(false)
           if (section == Section.Account && (canSwitch || child)) {
             onAccountLongPress()
           } else if (section != current && !onSection(section)) {
@@ -1328,6 +1359,7 @@ private fun Rail(
   requesters: Map<Section, FocusRequester>,
   contentRequester: () -> FocusRequester,
   onFocusChanged: (Section, Boolean) -> Unit,
+  onKept: (Boolean) -> Unit,
   onSelect: (Section) -> Unit,
   canSwitch: Boolean = false,
   child: Boolean = false,
@@ -1336,11 +1368,20 @@ private fun Rail(
   onAccountLongPress: () -> Unit = {},
 ) {
   val sections = remember(child, childCatalogue) { sectionsFor(child, childCatalogue) }
+  DisposableEffect(Unit) { onDispose { onKept(false) } }
 
   Column(
     modifier = Modifier
       .fillMaxHeight()
       .width(CollapsedRail)
+      .onPreviewKeyEvent { event ->
+        if (event.type == KeyEventType.KeyDown) when (event.key) {
+          Key.DirectionUp, Key.DirectionDown -> onKept(true)
+          // Wanted in the page, which may have nothing to focus yet.
+          Key.DirectionRight -> onKept(false)
+        }
+        false
+      }
       .background(Brush.horizontalGradient(listOf(Tokens.Bg, Tokens.Bg, Color.Transparent)))
       .padding(vertical = Tokens.SafeY, horizontal = 11.dp),
     verticalArrangement = Arrangement.spacedBy(11.dp),

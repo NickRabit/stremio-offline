@@ -142,6 +142,8 @@
   <string name="player_play">Riproduci</string>
   <string name="player_seek_restored">Impossibile cambiare posizione. È stata mantenuta la posizione precedente.</string>
   <string name="player_track_kept">Impossibile cambiare traccia. È stata mantenuta quella attuale.</string>
+  <string name="player_understand_sound">Capisco questo audio</string>
+  <string name="player_understand_sound_note">Il file non indica la lingua. I sottotitoli non si attiveranno più da soli.</string>
   <string name="player_source_kept">Impossibile avviare la fonte. Continua quella originale.</string>
   <string name="player_source_replaced">La fonte originale non è più disponibile. È in riproduzione una versione simile.</string>
   <string name="favorite_add">Aggiungi ai preferiti</string>
@@ -328,6 +330,8 @@
   <string name="settings_subtitle_menu_preferred">Solo le mie lingue nel menu dei sottotitoli</string>
   <string name="settings_subtitle_auto_sync">Sincronizzazione automatica dei sottotitoli</string>
   <string name="settings_subtitle_auto_sync_hint">Confronta una volta i sottotitoli con l\'audio di un film della tua libreria e li sposta quando è sicuro. Il server impiega fino a un minuto per sottotitolo.</string>
+  <string name="settings_ask_understood">Chiedi per una lingua sconosciuta</string>
+  <string name="settings_ask_understood_hint">Quando un file non indica in che lingua si parla, il lettore chiede per qualche secondo se la capisci. Puoi sempre indicarlo nelle impostazioni audio del lettore.</string>
   <string name="player_subtitles_more_languages">Altre lingue…</string>
   <string name="settings_stream_sort">Ordine predefinito delle fonti</string>
   <string name="settings_default_rules_hint">«Consigliato» ordina le fonti secondo queste regole e Riproduci sceglie la prima che le rispetta.</string>

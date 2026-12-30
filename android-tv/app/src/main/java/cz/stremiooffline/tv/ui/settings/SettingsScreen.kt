@@ -142,6 +142,7 @@ const val TagSettingsRowUpNext = "settings_row_up_next"
 const val TagSettingsRowStillWatching = "settings_row_still_watching"
 const val TagSettingsRowSkipSegments = "settings_row_skip_segments"
 const val TagSettingsRowSubtitleAutoSync = "settings_row_subtitle_auto_sync"
+const val TagSettingsRowAskUnderstood = "settings_row_ask_understood"
 const val TagSettingsRowHideSpoilers = "settings_row_hide_spoilers"
 const val TagSettingsRowSkipBackSubtitles = "settings_row_skip_back_subtitles"
 const val TagSettingsRowSecondSubtitleLanguage = "settings_row_second_subtitle_language"
@@ -381,6 +382,7 @@ fun SettingsRoute(
     onStillWatching = viewModel::setStillWatching,
     onToggleSkipSegmentsAuto = viewModel::toggleSkipSegmentsAuto,
     onToggleSubtitleAutoSync = viewModel::toggleSubtitleAutoSync,
+    onToggleAskUnderstood = viewModel::toggleAskUnderstood,
     onToggleHideSpoilers = viewModel::toggleHideSpoilers,
     onToggleSkipBackSubtitles = viewModel::toggleSkipBackSubtitles,
     onToggleResumePlays = viewModel::toggleResumePlays,
@@ -480,6 +482,7 @@ fun SettingsScreen(
   onStillWatching: (String) -> Unit,
   onToggleSkipSegmentsAuto: () -> Unit,
   onToggleSubtitleAutoSync: () -> Unit = {},
+  onToggleAskUnderstood: () -> Unit = {},
   onToggleHideSpoilers: () -> Unit,
   onToggleSkipBackSubtitles: () -> Unit,
   onToggleResumePlays: () -> Unit = {},
@@ -833,6 +836,13 @@ fun SettingsScreen(
               value = stringResource(if (state.subtitleAutoSync) R.string.tv_on else R.string.tv_off),
               onToggle = onToggleSubtitleAutoSync,
               modifier = Modifier.testTag(TagSettingsRowSubtitleAutoSync).focusRequester(subtitleAutoSyncFocus),
+            )
+            ToggleRow(
+              label = stringResource(R.string.settings_ask_understood),
+              note = stringResource(R.string.settings_ask_understood_hint),
+              value = stringResource(if (state.askUnderstood) R.string.tv_on else R.string.tv_off),
+              onToggle = onToggleAskUnderstood,
+              modifier = Modifier.testTag(TagSettingsRowAskUnderstood),
             )
             ToggleRow(
               label = stringResource(R.string.tv_skip_back_subtitles),

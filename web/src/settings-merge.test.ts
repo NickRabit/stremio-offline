@@ -148,6 +148,20 @@ describe("SettingsSaves", () => {
     expect(run.screen.subtitleStyle).toEqual(cyan);
   });
 
+  it("takes a refused choice back when the save before it was answered without that key", () => {
+    const saves = new SettingsSaves();
+    const start = { uiLanguage: "en" } as unknown as Settings;
+    const first = saves.next();
+    let shown = saves.begin(first, start, { uiLanguage: "cs" } as never, { uiLanguage: "cs" } as never);
+    const second = saves.next();
+    shown = saves.begin(second, shown, { askUnderstood: true }, { askUnderstood: true });
+    shown = saves.saved(first, shown, { uiLanguage: "cs" } as Settings, { uiLanguage: "cs" } as never);
+    expect(shown.askUnderstood).toBe(true);
+    shown = saves.failed(second, shown);
+    expect(shown.askUnderstood).toBeUndefined();
+    expect(shown.uiLanguage).toBe("cs");
+  });
+
   it("shows the earlier edit when it went through and the later one failed", () => {
     const run = twoEdits();
     run.screen = run.saves.failed(run.second.seq, run.screen);

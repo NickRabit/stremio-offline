@@ -142,6 +142,8 @@
   <string name="player_play">Lire</string>
   <string name="player_seek_restored">Impossible de changer de position. La position précédente a été conservée.</string>
   <string name="player_track_kept">Impossible de changer de piste. La piste actuelle a été conservée.</string>
+  <string name="player_understand_sound">Je comprends ce son</string>
+  <string name="player_understand_sound_note">Le fichier n\'indique pas la langue. Les sous-titres ne s\'activeront plus tout seuls pour lui.</string>
   <string name="player_source_kept">Impossible de lancer la source. L’originale continue.</string>
   <string name="player_source_replaced">La source d’origine n’est plus disponible. Une version similaire est en cours de lecture.</string>
   <string name="favorite_add">Ajouter aux favoris</string>
@@ -328,6 +330,8 @@
   <string name="settings_subtitle_menu_preferred">Seulement mes langues dans le menu des sous-titres</string>
   <string name="settings_subtitle_auto_sync">Synchronisation automatique des sous-titres</string>
   <string name="settings_subtitle_auto_sync_hint">Compare une fois les sous-titres à l\'audio d\'un film de votre bibliothèque et les décale lorsqu\'il est sûr du résultat. Le serveur y passe jusqu\'à une minute par sous-titre.</string>
+  <string name="settings_ask_understood">Demander pour une langue inconnue</string>
+  <string name="settings_ask_understood_hint">Quand un fichier n\'indique pas la langue parlée, le lecteur demande pendant quelques secondes si vous la comprenez. Vous pouvez toujours l\'indiquer vous-même dans les réglages du son du lecteur.</string>
   <string name="player_subtitles_more_languages">Autres langues…</string>
   <string name="settings_stream_sort">Ordre source par défaut</string>
   <string name="settings_default_rules_hint">« Recommandé » trie les sources selon ces règles, et Lire choisit la première qui les respecte.</string>

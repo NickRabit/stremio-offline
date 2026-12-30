@@ -141,6 +141,8 @@ save.queued
 player.play
 player.seekRestored
 player.trackKept
+player.understandSound
+player.understandSoundNote
 player.sourceKept
 player.sourceReplaced
 favorite.add
@@ -318,6 +320,8 @@ settings.subtitleFallbackNone
 settings.subtitleMenuPreferred
 settings.subtitleAutoSync
 settings.subtitleAutoSyncHint
+settings.askUnderstood
+settings.askUnderstoodHint
 player.subtitlesMoreLanguages
 settings.streamSort
 settings.defaultRulesHint

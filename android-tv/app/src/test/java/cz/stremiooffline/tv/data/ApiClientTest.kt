@@ -946,6 +946,18 @@ class ApiClientTest {
   }
 
   @Test
+  fun `the understood sound call posts the sound and the answer`() = runTest {
+    server.enqueue(MockResponse().setBody("""{"understood":true}"""))
+
+    client(start()).understoodSound("p1", 2, understood = true)
+
+    val request = server.takeRequest()
+    assertEquals("POST", request.method)
+    assertEquals("/api/playback/p1/understood", request.path)
+    assertEquals("""{"audioTrack":2,"understood":true}""", request.body.readUtf8())
+  }
+
+  @Test
   fun `a subtitle change carries the null the server reads as Off`() = runTest {
     server.enqueue(MockResponse().setBody(DESCRIPTOR))
     client(start()).trackPlayback("p1", TrackChange.Subtitle(null, 60.0))
@@ -1052,6 +1064,36 @@ class ApiClientTest {
     val chosen = server.takeRequest().body.readUtf8()
     assertTrue(chosen, chosen.contains(""""audioLanguage":"cs""""))
     assertTrue(chosen, chosen.contains(""""subtitleLanguage":"cs""""))
+  }
+
+  @Test
+  fun `a start names whether an embedded subtitle is forced only when it is known`() = runTest {
+    val api = client(start())
+
+    for (forced in listOf(false, true)) {
+      server.enqueue(MockResponse().setBody(DESCRIPTOR))
+      api.startPlayback(
+        "src",
+        ClientCapabilitiesDto(),
+        0.0,
+        audioLanguage = "cs",
+        subtitleLanguage = "cs",
+        subtitleForced = forced,
+      )
+      val body = server.takeRequest().body.readUtf8()
+      assertTrue(body, body.contains(""""subtitleForced":$forced"""))
+    }
+
+    server.enqueue(MockResponse().setBody(DESCRIPTOR))
+    api.startPlayback(
+      "src",
+      ClientCapabilitiesDto(),
+      0.0,
+      audioLanguage = "cs",
+      subtitleLanguage = "cs",
+    )
+    val body = server.takeRequest().body.readUtf8()
+    assertTrue(body, !body.contains("subtitleForced"))
   }
 
   @Test

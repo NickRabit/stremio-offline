@@ -4763,6 +4763,37 @@ test("a viewer who understands the audio is given the forced lines and nothing e
   assert.equal(await subtitlePick("forced", [czechForced, czech, english], { audioLanguage: "cs", subtitleLanguage: "cs" }), 0);
 });
 
+test("a native restart tells the server whether the embedded subtitle it was reading was forced", async () => {
+  const full = { index: 0, codec: "subrip", language: "cs", title: "CZ" };
+  const forced = { index: 1, codec: "subrip", language: "cs", title: "CZ forced", forced: true };
+  const manager = new PlaybackManager(tmp("test-native-subtitle-forced")) as any;
+  const start = async (subtitleForced?: boolean, understoodSounds?: Set<number>, tracks = [full, forced], sound: string | undefined = "cs") => {
+    manager.inspect = async () => nativeInfo({
+      audioTracks: [{ index: 0, codec: "ac3", ...(sound === "none" ? {} : { language: sound }) }],
+      subtitleTracks: tracks,
+    });
+    return manager.start({ url: "https://cdn.example/movie.mkv" }, nativeCaps, {
+      audioLanguage: "cs",
+      subtitleLanguage: "cs",
+      subtitleAsked: true,
+      ...(subtitleForced === undefined ? {} : { subtitleForced }),
+      ...(understoodSounds === undefined ? {} : { understoodSounds }),
+    });
+  };
+
+  assert.equal((await start(false)).subtitleTrack, 0, "the full subtitle the viewer was reading stays on");
+  assert.equal((await start(true)).subtitleTrack, 1, "forced lines stay forced");
+  assert.equal((await start()).subtitleTrack, 1, "an older client keeps the existing rule");
+  assert.equal((await start(true, undefined, [full])).subtitleTrack, null, "there are no forced lines to restore");
+  assert.equal((await start(true, undefined, [full, forced], "en")).subtitleTrack, 0, "another source speaks a language they need subtitles for");
+  assert.equal((await start(true, new Set([0]), [full, forced], "none")).subtitleTrack, 1, "a sound they said they understand");
+  assert.equal(
+    (await start(false, new Set([0]))).subtitleTrack,
+    0,
+    "the television's own full subtitle overrides a sound the viewer said they understand",
+  );
+});
+
 test("understood audio with no forced track leaves the subtitles off", async () => {
   assert.equal(await subtitlePick("forced-none", [czech, english], { audioLanguage: "cs", subtitleLanguage: "cs" }), null);
 });

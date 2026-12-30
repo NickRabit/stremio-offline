@@ -44,6 +44,7 @@ data class SettingsState(
   val stillWatching: String? = null,
   val skipSegmentsAuto: Boolean = false,
   val subtitleAutoSync: Boolean = false,
+  val askUnderstood: Boolean = false,
   val hideSpoilers: Boolean = false,
   val skipBackSubtitles: Boolean = true,
   /** A Continue watching card plays at once instead of opening its detail. */
@@ -206,6 +207,7 @@ class SettingsViewModel(
       stillWatching = settings.stillWatching,
       skipSegmentsAuto = settings.skipSegmentsAuto,
       subtitleAutoSync = settings.subtitleAutoSync,
+      askUnderstood = settings.askUnderstood,
       hideSpoilers = settings.hideSpoilers,
       skipBackSubtitles = settings.skipBackSubtitles,
       resumePlays = resumeAfterRead(settings),
@@ -492,6 +494,11 @@ class SettingsViewModel(
   fun toggleSubtitleAutoSync() {
     val next = !state.subtitleAutoSync
     writeFlag("subtitleAutoSync", next, state.copy(subtitleAutoSync = next), { copy(subtitleAutoSync = it.subtitleAutoSync) }, { copy(subtitleAutoSync = it.subtitleAutoSync) })
+  }
+
+  fun toggleAskUnderstood() {
+    val next = !state.askUnderstood
+    writeFlag("askUnderstood", next, state.copy(askUnderstood = next), { copy(askUnderstood = it.askUnderstood) }, { copy(askUnderstood = it.askUnderstood) })
   }
 
   fun toggleHideSpoilers() {

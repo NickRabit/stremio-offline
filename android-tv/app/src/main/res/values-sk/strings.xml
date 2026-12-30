@@ -142,6 +142,8 @@
   <string name="player_play">Prehrať</string>
   <string name="player_seek_restored">Nepodarilo sa preskočiť. Zostáva predchádzajúca pozícia.</string>
   <string name="player_track_kept">Stopu sa nepodarilo prepnúť. Zostáva pôvodná.</string>
+  <string name="player_understand_sound">Tomuto zvuku rozumiem</string>
+  <string name="player_understand_sound_note">Súbor neuvádza, akým jazykom sa v ňom hovorí. Titulky sa pri ňom nebudú zapínať samy.</string>
   <string name="player_source_kept">Zdroj sa nepodarilo spustiť. Pôvodný hrá ďalej.</string>
   <string name="player_source_replaced">Pôvodný zdroj už nie je k dispozícii. Hrá podobná verzia.</string>
   <string name="favorite_add">Pridať k obľúbeným</string>
@@ -334,6 +336,8 @@
   <string name="settings_subtitle_menu_preferred">V ponuke titulkov len moje jazyky</string>
   <string name="settings_subtitle_auto_sync">Automatické načasovanie titulkov</string>
   <string name="settings_subtitle_auto_sync_hint">Raz porovná titulky so zvukom filmu z vašej knižnice a posunie ich, keď si je isté. Serveru to zaberie až minútu na jedny titulky.</string>
+  <string name="settings_ask_understood">Pýtať sa na neznámy jazyk</string>
+  <string name="settings_ask_understood_hint">Keď súbor neuvádza, akým jazykom sa v ňom hovorí, prehrávač sa na pár sekúnd opýta, či mu rozumiete. Sami to môžete povedať kedykoľvek v nastavení zvuku v prehrávači.</string>
   <string name="player_subtitles_more_languages">Ďalšie jazyky…</string>
   <string name="settings_stream_sort">Predvolené poradie zdroja</string>
   <string name="settings_default_rules_hint">Podľa nich sa radí „Odporúčané“ a Prehrať vyberie prvý zdroj, ktorý ich spĺňa.</string>

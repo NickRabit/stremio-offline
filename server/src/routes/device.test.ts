@@ -17,10 +17,12 @@ import { remoteSecretStamp, sealRemoteContent } from "../media-server-reference.
 import { MediaServerError } from "../media-server-types.js";
 import { mediaResources, ResourceError, type ResourceOwner } from "../media-resources.js";
 import type { MediaInfo } from "../probe.js";
-import type { Store } from "../store.js";
-import type { SourceAdmissionSnapshotV1 } from "../source-admission.js";
+import { SourceAdmissionValidationError, type SourceAdmissionSnapshotV1 } from "../source-admission.js";
+import { RULE_PRESETS, SOURCE_PROFILE_IDS } from "../source-profiles.js";
+import type { Store, StoredSourceProfile } from "../store.js";
 import type { RulesProfileResolution } from "../source-profile-resolver.js";
 import type { StreamItem, SubtitleItem } from "../types.js";
+import type { AddonRecord } from "../types.js";
 import type { UserPermissions, UserRecord } from "../users.js";
 import { registerDeviceRoutes, type DeviceDeps } from "./device.js";
 
@@ -39,6 +41,7 @@ interface Harness {
   permissions: UserPermissions;
   activities: Array<Record<string, unknown>>;
   resolverCalls: Array<{ tried: string[]; cursor?: unknown }>;
+  materialized: Array<{ reference: unknown; kind: "movie" | "episode" }>;
   close(): Promise<void>;
 }
 
@@ -57,6 +60,9 @@ const mount = async (options: {
   layout?: (stream: StreamItem, signal?: AbortSignal) => Promise<"split" | "ordinary" | "unknown">;
   localCopyForDevice?: (type: string, id: string) => Promise<{ path: string; libraryId: string } | undefined>;
   admission?: (reference: unknown, kind: "movie" | "episode") => SourceAdmissionSnapshotV1;
+  profiles?: StoredSourceProfile[];
+  preferredProfile?: string;
+  sourceProviders?: boolean;
   resolveSource?: (input: {
     tried: string[];
     cursor?: unknown;
@@ -77,6 +83,7 @@ const mount = async (options: {
   const tickets: DeviceDeps["deviceDownloadTickets"] = options.tickets ?? new Map();
   const transfers = new DeviceTransfers();
   const resolverCalls: Array<{ tried: string[]; cursor?: unknown }> = [];
+  const materialized: Array<{ reference: unknown; kind: "movie" | "episode" }> = [];
   let libraryCalls = 0;
   const ownerOf = (req: express.Request) => (req.header("x-user") === "bob" ? BOB : ADA);
   const permissions: UserPermissions = { downloadToLibrary: false, downloadToDevice: true };
@@ -91,10 +98,26 @@ const mount = async (options: {
 
   const deps: DeviceDeps = {
     store: {
-      addons: () => [],
+      addons: () => options.sourceProviders ? [{
+        key: "streams",
+        manifestUrl: "https://streams.example/manifest.json",
+        role: "source",
+        enabled: true,
+        globalSearch: true,
+        allowedUsers: [BOB_ID],
+        addedAt: "2026-01-01T00:00:00.000Z",
+        manifest: { id: "streams", name: "Streams", version: "1.0.0", resources: [{ name: "stream" }] },
+      } as AddonRecord] : [],
       libraries: () => [],
-      prefs: () => ({ audioLanguage: "cs", secondAudioLanguage: "en" }),
+      prefs: () => ({
+        audioLanguage: "cs",
+        subtitleLanguage: "en",
+        ...(options.preferredProfile === undefined ? {} : { downloadSourceProfile: options.preferredProfile }),
+      }),
+      sourceProfiles: () => options.profiles ?? [],
       remoteLibraries: () => options.remoteLibraries ?? [],
+      mediaConnections: () => [],
+      userData: () => ({ addonOrder: [] }),
     } as unknown as Store,
     needsSetup: () => false,
     currentSession: () => undefined,
@@ -140,6 +163,7 @@ const mount = async (options: {
       ? (type: string, id: string) => options.localCopyForDevice!(type, id)
       : async () => undefined,
     materializeDeviceSource: (_owner, reference: unknown, kind: "movie" | "episode") => {
+      materialized.push({ reference, kind });
       if (!options.admission) throw new Error("No device source admission configured");
       return options.admission(reference, kind);
     },
@@ -182,6 +206,7 @@ const mount = async (options: {
     permissions,
     activities,
     resolverCalls,
+    materialized,
     close: async () => {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -220,6 +245,23 @@ const rulesSnapshot = (): SourceAdmissionSnapshotV1 => ({
   providerKeys: ["addon:one"],
   policy: { constraints: {} } as SourceAdmissionSnapshotV1["policy"],
 });
+
+const storedRulesProfile = (id: string, revision = 1, unavailable = false): StoredSourceProfile => {
+  const balanced = structuredClone(
+    RULE_PRESETS.find((preset) => preset.id === SOURCE_PROFILE_IDS.balanced)!.rules,
+  );
+  return {
+    id,
+    revision,
+    template: "rules",
+    ...(id === SOURCE_PROFILE_IDS.balanced ? { nameKey: "rules.preset.balanced" } : { name: `Rules ${id}` }),
+    parameters: unavailable
+      ? { ...balanced, addons: { scope: { selected: ["missing"] }, order: "viewer" } }
+      : balanced,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  };
+};
 
 const selected = (
   stream: StreamItem,
@@ -1184,6 +1226,131 @@ test("POST /api/device-source has the device permission and accepts only the rul
   });
   assert.equal(unsupported.status, 400);
   assert.equal((await unsupported.json() as { messageKey?: string }).messageKey, "err.sourceProfileOperationUnavailable");
+});
+
+test("POST /api/device-source chooses the preferred usable device rules when profile is absent or null", async (t) => {
+  const preferred = "00000000-0000-4000-8000-000000000201";
+  const localCopy = async () => ({ path: "Films/Heat.mkv", libraryId: "lib_00000001" });
+  const harness = await mount({
+    admission: rulesSnapshot,
+    localCopyForDevice: localCopy,
+    profiles: [storedRulesProfile(preferred, 7), storedRulesProfile(SOURCE_PROFILE_IDS.balanced, 4)],
+    preferredProfile: preferred,
+    sourceProviders: true,
+  });
+  t.after(harness.close);
+
+  for (const profile of [undefined, null]) {
+    const response = await api(harness.base, "/api/device-source", {
+      method: "POST",
+      user: "bob",
+      body: {
+        type: "movie",
+        videoId: "tt0113277",
+        ...(profile === undefined ? {} : { profile }),
+      },
+    });
+    assert.equal(response.status, 200);
+  }
+  assert.deepEqual(harness.materialized.map(({ reference }) => reference), [
+    { profileId: preferred, revision: 7 },
+    { profileId: preferred, revision: 7 },
+  ]);
+});
+
+test("POST /api/device-source uses balanced, then the first usable rules, when the preferred one does not fit", async (t) => {
+  const preferred = "00000000-0000-4000-8000-000000000202";
+  const first = "00000000-0000-4000-8000-000000000203";
+  const second = "00000000-0000-4000-8000-000000000204";
+  const localCopy = async () => ({ path: "Films/Heat.mkv", libraryId: "lib_00000001" });
+  const request = (harness: Harness) => api(harness.base, "/api/device-source", {
+    method: "POST",
+    user: "bob",
+    body: { type: "movie", videoId: "tt0113277", profile: null },
+  });
+
+  const withBalanced = await mount({
+    admission: rulesSnapshot,
+    localCopyForDevice: localCopy,
+    profiles: [
+      storedRulesProfile(preferred, 2, true),
+      storedRulesProfile(SOURCE_PROFILE_IDS.balanced, 6),
+    ],
+    preferredProfile: preferred,
+    sourceProviders: true,
+  });
+  t.after(withBalanced.close);
+  assert.equal((await request(withBalanced)).status, 200);
+  assert.deepEqual(withBalanced.materialized[0]?.reference, {
+    profileId: SOURCE_PROFILE_IDS.balanced,
+    revision: 6,
+  });
+
+  const withoutBalanced = await mount({
+    admission: rulesSnapshot,
+    localCopyForDevice: localCopy,
+    profiles: [storedRulesProfile(first, 3), storedRulesProfile(second, 5)],
+    sourceProviders: true,
+  });
+  t.after(withoutBalanced.close);
+  assert.equal((await request(withoutBalanced)).status, 200);
+  assert.deepEqual(withoutBalanced.materialized[0]?.reference, { profileId: first, revision: 3 });
+});
+
+test("POST /api/device-source uses the same refusal as an unusable profile when no default fits", async (t) => {
+  const harness = await mount({
+    profiles: [storedRulesProfile(SOURCE_PROFILE_IDS.balanced, 1, true)],
+    preferredProfile: SOURCE_PROFILE_IDS.balanced,
+    sourceProviders: true,
+  });
+  t.after(harness.close);
+
+  const response = await api(harness.base, "/api/device-source", {
+    method: "POST",
+    user: "bob",
+    body: { type: "movie", videoId: "tt0113277" },
+  });
+  assert.equal(response.status, 400);
+  assert.equal((await response.json() as { messageKey?: string }).messageKey, "err.sourceProfileOperationUnavailable");
+  assert.deepEqual(harness.materialized, []);
+});
+
+test("POST /api/device-source still refuses malformed profiles after default selection was added", async (t) => {
+  const harness = await mount({
+    admission: () => { throw new SourceAdmissionValidationError(); },
+    profiles: [storedRulesProfile(SOURCE_PROFILE_IDS.balanced)],
+    sourceProviders: true,
+  });
+  t.after(harness.close);
+
+  for (const profile of [{}, false, 0, "", []]) {
+    const response = await api(harness.base, "/api/device-source", {
+      method: "POST",
+      user: "bob",
+      body: { type: "movie", videoId: "tt0113277", profile },
+    });
+    assert.equal(response.status, 400, JSON.stringify(profile));
+    assert.equal((await response.json() as { messageKey?: string }).messageKey, "err.invalidSourceProfileReference");
+  }
+  assert.equal(harness.materialized.length, 5);
+});
+
+test("POST /api/device-source checks the device right before choosing a default profile", async (t) => {
+  const harness = await mount({
+    profiles: [],
+    sourceProviders: true,
+  });
+  t.after(harness.close);
+  harness.permissions.downloadToDevice = false;
+
+  const response = await api(harness.base, "/api/device-source", {
+    method: "POST",
+    user: "bob",
+    body: { type: "movie", videoId: "tt0113277", profile: null },
+  });
+  assert.equal(response.status, 403);
+  assert.equal((await response.json() as { messageKey?: string }).messageKey, "err.downloadDeviceNotAllowed");
+  assert.deepEqual(harness.materialized, []);
 });
 
 test("POST /api/device-source skips a source that will not fit and publishes the chosen one", async (t) => {

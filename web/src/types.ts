@@ -14,9 +14,25 @@ import type { MediaServerConfigurationExport } from "../../server/src/media-serv
 import type { DownloadRules as ServerDownloadRules, RulePreference, RuleResolution } from "../../server/src/download-rules";
 import type { SourcePolicyV1 } from "../../server/src/source-policy";
 import type { SubtitleStyle } from "./subtitle-style";
-export type { FavoriteCatalogItem, FavoriteItem, FavoriteLibraryItem, FavoriteRemoteItem } from "../../server/src/favorites";
+import type {
+  FavoriteCatalogItem as ServerFavoriteCatalogItem,
+  FavoriteLibraryItem as ServerFavoriteLibraryItem,
+  FavoriteRemoteItem as ServerFavoriteRemoteItem,
+} from "../../server/src/favorites";
+import type {
+  ListItemView as ServerListItemView,
+  ListSort as ServerListSort,
+  ListSummary as ServerListSummary,
+} from "../../server/src/lists";
 export type { RemoteHomeCard, ResumeCard } from "../../server/src/home";
-export type { ListItemView, ListSort, ListSummary } from "../../server/src/lists";
+export interface PocketHere { path: string; folder: boolean; episodes?: number }
+export type FavoriteLibraryItem = ServerFavoriteLibraryItem & { here?: PocketHere };
+export type FavoriteCatalogItem = ServerFavoriteCatalogItem & { here?: PocketHere };
+export type FavoriteRemoteItem = ServerFavoriteRemoteItem & { here?: PocketHere };
+export type FavoriteItem = FavoriteLibraryItem | FavoriteCatalogItem | FavoriteRemoteItem;
+export type ListItemView = ServerListItemView & { here?: PocketHere };
+export type ListSort = ServerListSort;
+export type ListSummary = ServerListSummary;
 /** What the interface offers: the kind of title. The server keeps answering the card kinds an
  *  older TV build asks for, and the web app never sends them. */
 export type FavoriteFilter = "all" | "movies" | "series";
@@ -739,7 +755,7 @@ export interface ActiveStream {
 export interface Settings {
   concurrentDownloads: number; parallelPerProvider: number; downloadSegments: number; uiLanguage: Locale; audioLanguage: string; secondAudioLanguage?: string; subtitleLanguage: string; secondSubtitleLanguage?: string; downloadTitleLanguage: "ui" | string;
   mergeByName: boolean; streamSort: string; streamSortAway?: string; defaultRulesProfileId?: string; trackProgress: boolean; showResumeRow: boolean; libraryAutoScan: boolean; libraryScanPauseOnDownload: boolean;
-  upNextAt: UpNextAt; skipSegmentsAuto: boolean; subtitleAutoSync?: boolean; styledSubtitles?: boolean; hideSpoilers?: boolean; skipBackSubtitles?: boolean; subtitleMenuPreferredOnly?: boolean; stillWatching?: StillWatching;
+  upNextAt: UpNextAt; skipSegmentsAuto: boolean; subtitleAutoSync?: boolean; askUnderstood?: boolean; styledSubtitles?: boolean; hideSpoilers?: boolean; skipBackSubtitles?: boolean; subtitleMenuPreferredOnly?: boolean; stillWatching?: StillWatching;
   /** This account's subtitle appearance; absent keeps the player's original look. */
   subtitleStyle?: SubtitleStyle;
   /** The HDR-specific subtitle appearance; absent follows `subtitleStyle`. */

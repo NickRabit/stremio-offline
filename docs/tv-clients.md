@@ -23,7 +23,7 @@ a difference from it needs a reason, and the reason is here.
 | People and everything they made | Yes | Yes | Yes | Yes |
 | Play random from a library or a folder | Yes | Yes | Yes | Yes |
 | Continue watching, Favourites, Lists | Yes | Yes | Yes | Yes |
-| A way to the catalogue from an empty Continue watching, Favourites or list | No [16] | Not yet | Yes | Not yet |
+| A way to the catalogue from an empty Continue watching, Favourites or list | No [16] | Yes | Yes | Not yet |
 | Continue watching on the home screen of the television | – | Yes | Not yet [4] | No [5] |
 
 ## A title
@@ -56,7 +56,8 @@ a difference from it needs a reason, and the reason is here.
 | [Protected films](online-sources.md) that play only online | Yes | Yes [13] | Yes [13] | No [14] |
 | Audio, subtitles, their look, size and position | Yes | Yes | Yes | System |
 | Moving subtitles by hand | Yes | Yes | Yes, except those inside the file [9] | System |
-| Saying that you understand a sound nothing names, so its subtitles stay off | Yes | Not yet [15] | Not yet [15] | Not yet [15] |
+| Saying that you understand a sound nothing names, so its subtitles stay off | Yes | Yes | Yes | Not yet [15] |
+| Being asked about such a sound, off until turned on in the settings | Yes | Yes | Yes | Not yet [15] |
 | Timing of subtitles by itself | Yes | Yes | Yes | Not yet |
 | Subtitles for the seconds replayed after a skip back | Yes | Yes | Yes | Not yet |
 | ASS subtitles with their own look | Yes, off at first | Not yet [10] | Not yet [10] | System |
@@ -111,7 +112,7 @@ says. It gets a column of its own once its pages are native. Until then these ar
 | Sign-in, second factor, accounts and PIN, bars and menus | Native, copied from the web |
 | Notifications from the server | Not yet. Web Push does not work inside an app, and Apple's push needs a paid developer account. The web on the Home Screen has them |
 | Saving a film or a backup to the device | Through the share sheet of the system |
-| Films without the server | Films, episodes, seasons and whole shows from the library, media servers and the catalogue, more at once, with a mark on the posters of what is in the device, on the same pages as online, and a library of their own in Library, on Home, in search and among the sources. Next episodes and lists that keep themselves, a choice for a trip, and what was watched removed in one step. Tried on one iPhone, not yet on a real iPad. See [the pocket](ios-app-spec.md#the-pocket) |
+| Films without the server | Films, episodes, seasons and whole shows from the library, media servers and the catalogue, more at once, with a mark on the posters of what is in the device, on the same pages as online, and a library of their own in Library, on Home, in search and among the sources. Next episodes and lists that keep themselves, a choice for a trip, and what was watched removed in one step. Continue watching, Favourites and Lists open without the server too, for reading only (0.9.51), and a single film can be asked for there to come when the server is back (0.9.52). Tried on one iPhone, not yet on a real iPad. See [the pocket](ios-app-spec.md#the-pocket) |
 | The next episodes of a show, or a whole list, by themselves | Yes, only here. The other clients have the server's own automatic downloads, which fill a library |
 | Updating itself | No [12] |
 
@@ -135,9 +136,9 @@ says. It gets a column of its own once its pages are native. Until then these ar
     their frame rate. A television without that protection does not offer them.
 14. Kodi plays them only through an extra component with a separately downloaded Widevine
     library, which nobody has tried with this add-on.
-15. The televisions do not ask themselves. The server keeps what was said on the web or in the
-    phone and marks the sound with `said`; Android TV and Apple TV then start that file without
-    subtitles. Kodi hands the subtitles it found to its own player whatever the sound is.
+15. Kodi does not ask itself. The web, Android TV and Apple TV keep the answer on the server, for
+    the account, the file and the sound. Kodi hands the subtitles it found to its own player
+    whatever the sound is.
 16. The menu of the web is always in sight, with the catalogue one click away.
 
 ## Keeping it true

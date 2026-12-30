@@ -12,7 +12,7 @@ export function mergeSettings(current: Settings, update: Partial<Settings>, patc
 }
 
 /** Optional keys one account's settings carry only when that account set them. */
-const ACCOUNT_OPTIONAL = ["subtitleAutoSync", "styledSubtitles", "subtitleStyle", "subtitleStyleHdr", "remoteQuality", "streamSortAway"] as const;
+const ACCOUNT_OPTIONAL = ["subtitleAutoSync", "askUnderstood", "styledSubtitles", "subtitleStyle", "subtitleStyleHdr", "remoteQuality", "streamSortAway"] as const;
 
 /** A full settings answer laid over `current`: an optional key the answer leaves out is the
  *  signed-in account's default, never a value kept from whoever was signed in before. */
@@ -33,6 +33,9 @@ export function withoutAccountSettings(current: Settings): Settings {
   for (const key of ACCOUNT_OPTIONAL) delete next[key];
   return next;
 }
+
+/** Keys whose absence in an answer means that the server holds none. */
+const LEFT_OUT: ReadonlySet<string> = new Set([...CLEARABLE_SETTINGS, ...ACCOUNT_OPTIONAL]);
 
 type SaveState = "pending" | "saved" | "failed";
 interface KeyTrack { /** What the server holds as far as we know, and from which save's answer. */ confirmed: unknown; confirmedSeq: number; saves: Map<number, SaveState> }
@@ -110,7 +113,7 @@ export class SettingsSaves {
     if (patch.homeNetworks !== undefined && !("homeNetworks" in answer)) delete next.homeNetworks;
     for (const [key, track] of this.keys) {
       if (track.saves.has(seq)) track.saves.set(seq, "saved");
-      const value = key in answer ? answer[key] : (CLEARABLE_SETTINGS as readonly string[]).includes(key) ? undefined : current[key];
+      const value = key in answer ? answer[key] : LEFT_OUT.has(key) ? undefined : current[key];
       if (seq >= track.confirmedSeq) { track.confirmed = value; track.confirmedSeq = seq; }
       if (this.superseded(track, seq)) restore(next, key, current[key]);
       else restore(next, key, value);

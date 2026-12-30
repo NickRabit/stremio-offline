@@ -24,6 +24,7 @@ import { applySpeed, formatSpeed, parseSpeed, readSpeed, SPEEDS, stepSpeed, writ
 import { bindMediaSession, claimMediaSession, clearMediaSession, mediaPositionState, mediaSession, ownsMediaSession, releaseMediaSession, setMediaMetadata } from "./player-media-session";
 import { PlaybackWakeLock, screenWakeLock } from "./playback-wake-lock";
 import { initialPlaybackPosition, progressToSave } from "./player-progress";
+import { reserveProgressSave } from "./progress-wait";
 import { remoteVersionKey, versionSavedRow } from "./source-progress";
 import { SourceChooser } from "./SourceChooser";
 import { inDevice, keptSubtitle } from "./device-library";
@@ -101,7 +102,7 @@ export interface PlayerSources {
 }
 
 interface Props { /** The title a television is asked for; a library file or a media-server version names itself. */
-  tvTitle?: LiveTitle | null; previousTitle?: string; onPrevious?: () => Promise<boolean>; nextTitle?: string; nextBusy?: boolean; onNext?: () => Promise<boolean>; autoNext?: boolean; open: boolean; title: string; stream: Stream | null; subtitles: Subtitle[]; subtitleLanguage: string; secondSubtitleLanguage?: string; subtitleMenuPreferredOnly?: boolean; subtitleAutoSync?: boolean; styledSubtitles?: boolean; audioLanguage: string; secondAudioLanguage?: string; onPreferences?: (preferences: { audioLanguage?: string; subtitleLanguage?: string | null }) => void; progressKey?: string; progressPoster?: string; progressAddonKey?: string; favorite?: boolean; fromBeginning?: boolean; onToggleFavorite?: () => void; onDownload: () => Promise<boolean>; onSaveElsewhere?: () => void; onDeviceDownload: () => Promise<boolean>; pocketTarget?: PocketTarget; onProgressSaved?: (key: string) => void; onClose: () => void; upNextAt?: UpNextAt; skipSegmentsAuto?: boolean; skipBackSubtitles?: boolean; stillWatching?: StillWatching; shuffle?: boolean;
+  tvTitle?: LiveTitle | null; previousTitle?: string; onPrevious?: () => Promise<boolean>; nextTitle?: string; nextBusy?: boolean; onNext?: () => Promise<boolean>; autoNext?: boolean; open: boolean; title: string; stream: Stream | null; subtitles: Subtitle[]; subtitleLanguage: string; secondSubtitleLanguage?: string; subtitleMenuPreferredOnly?: boolean; askUnderstood?: boolean; subtitleAutoSync?: boolean; styledSubtitles?: boolean; audioLanguage: string; secondAudioLanguage?: string; onPreferences?: (preferences: { audioLanguage?: string; subtitleLanguage?: string | null }) => void; progressKey?: string; progressPoster?: string; progressAddonKey?: string; favorite?: boolean; fromBeginning?: boolean; onToggleFavorite?: () => void; onDownload: () => Promise<boolean>; onSaveElsewhere?: () => void; onDeviceDownload: () => Promise<boolean>; pocketTarget?: PocketTarget; onProgressSaved?: (key: string) => void; onClose: () => void; upNextAt?: UpNextAt; skipSegmentsAuto?: boolean; skipBackSubtitles?: boolean; stillWatching?: StillWatching; shuffle?: boolean;
   /** The catalogue title on screen (`series:tt…:1:2`) when the progress key names a library file instead. */
   catalogueKey?: string;
   /** The playing title's sources; absent for a place that offers none at all. */
@@ -290,7 +291,7 @@ const addonSubtitleLabels = (subtitles: Subtitle[]) => {
 const addonSubtitleLabel = (subtitle: Subtitle) =>
   `${t(subtitle.embedded ? "player.embedded" : "player.fromAddon")} · ${trackLanguage(subtitle.lang)}${subtitle.addonName ? ` · ${subtitle.addonName}` : ""}`;
 
-export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious, nextTitle: ownNextTitle, nextBusy, onNext: ownNext, autoNext: ownAutoNext, open, title, stream, subtitles, subtitleLanguage, secondSubtitleLanguage = "en", subtitleMenuPreferredOnly = false, subtitleAutoSync = false, styledSubtitles = false, audioLanguage, secondAudioLanguage = "en", onPreferences, progressKey, progressPoster, progressAddonKey, favorite, fromBeginning = false, onToggleFavorite, onDownload, onSaveElsewhere, onDeviceDownload, pocketTarget, onProgressSaved, onClose, sources, startAtSeconds, sourceProfiles = null, defaultSort, homeSort, upNextAt, skipSegmentsAuto: ownSkipSegments = false, skipBackSubtitles = false, stillWatching, shuffle = false, catalogueKey, subtitleStyle, subtitleStyleHdr }: Props) {
+export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious, nextTitle: ownNextTitle, nextBusy, onNext: ownNext, autoNext: ownAutoNext, open, title, stream, subtitles, subtitleLanguage, secondSubtitleLanguage = "en", subtitleMenuPreferredOnly = false, askUnderstood = false, subtitleAutoSync = false, styledSubtitles = false, audioLanguage, secondAudioLanguage = "en", onPreferences, progressKey, progressPoster, progressAddonKey, favorite, fromBeginning = false, onToggleFavorite, onDownload, onSaveElsewhere, onDeviceDownload, pocketTarget, onProgressSaved, onClose, sources, startAtSeconds, sourceProfiles = null, defaultSort, homeSort, upNextAt, skipSegmentsAuto: ownSkipSegments = false, skipBackSubtitles = false, stillWatching, shuffle = false, catalogueKey, subtitleStyle, subtitleStyleHdr }: Props) {
   const { child, pocket: withoutServer = false } = useChildMode();
   const pocket = usePocket();
   // Subscribes the whole overlay to the language, so a switch behind it redraws every label.
@@ -2575,6 +2576,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   // reports it from `pagehide` with a request that outlives the page.
   useEffect(() => {
     if (!open || !progressKey) return;
+    const handOver = reserveProgressSave();
     // Capture the playing source: closing can replace the prop with the browse panel's row
     // before this effect saves its final position. A switch flushes the old source first.
     const payload = () => progressToSave(reportRef.current, {
@@ -2603,13 +2605,19 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     const timer = setInterval(send, 10_000);
     saveNowRef.current = async () => { const body = payload(); if (body) await api.saveProgress({ ...body, final: true }); };
     window.addEventListener("pagehide", leaving);
-    return () => { saveNowRef.current = async () => undefined; clearInterval(timer); window.removeEventListener("pagehide", leaving); send(true); };
+    return () => {
+      saveNowRef.current = async () => undefined;
+      clearInterval(timer);
+      window.removeEventListener("pagehide", leaving);
+      try { send(true); } finally { handOver(); }
+    };
   }, [open, stream, progressKey, remoteItem, title, progressPoster, progressAddonKey, shuffle]);
 
   // The same cadence for a media-server version the catalogue cannot name: the only one that keeps
   // the position in the remote-state store of its own item.
   useEffect(() => {
     if (!open || !remoteItem || progressKey) return;
+    const handOver = reserveProgressSave();
     const payload = () => {
       const { position, duration } = reportRef.current;
       if (!duration || position < 5) return null;
@@ -2633,7 +2641,12 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     const timer = setInterval(send, 10_000);
     saveNowRef.current = async () => { const body = payload(); if (body) await api.saveRemoteState(remoteItem.libraryId, remoteItem.itemId, { ...body, final: true }); };
     window.addEventListener("pagehide", leaving);
-    return () => { saveNowRef.current = async () => undefined; clearInterval(timer); window.removeEventListener("pagehide", leaving); send(true); };
+    return () => {
+      saveNowRef.current = async () => undefined;
+      clearInterval(timer);
+      window.removeEventListener("pagehide", leaving);
+      try { send(true); } finally { handOver(); }
+    };
   }, [open, remoteItem, progressKey]);
 
   useEffect(() => {
@@ -3414,7 +3427,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   shownPausedRef.current = shownPaused;
 
   // Only subtitles that came by themselves raise the question: whoever chose theirs has answered it.
-  const offersSound = soundUnnamed && !playingSound?.said && soundOfferGone !== soundKey && autoSubtitleRef.current
+  const offersSound = askUnderstood && soundUnnamed && !playingSound?.said && soundOfferGone !== soundKey && autoSubtitleRef.current
     && subtitleValue !== "off" && !subtitlesOut && !resumedFrom && !seekKept && !buffering && !error;
   useEffect(() => {
     if (!offersSound) return;

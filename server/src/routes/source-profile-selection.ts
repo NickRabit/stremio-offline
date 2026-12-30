@@ -7,9 +7,10 @@ import {
   SourceAdmissionValidationError,
   type SourceAdmissionRejectionCode,
   type SourceAdmissionSnapshotV1,
+  type SourceProfileReference,
   type SourceProfileSnapshot,
 } from "../source-admission.js";
-import { viewerOfProfileAccount } from "../source-profiles.js";
+import { SOURCE_PROFILE_IDS, viewerOfProfileAccount } from "../source-profiles.js";
 import type { Store, StoredSourceProfile } from "../store.js";
 import type { UserRecord } from "../users.js";
 
@@ -125,6 +126,51 @@ export function materializeSourceProfileAdmission(
     if (error instanceof SourceAdmissionRejected) throw sourceAdmissionError(error.code);
     throw error;
   }
+}
+
+export function defaultDeviceSourceProfileReference(
+  deps: SourceProfileSelectionDeps,
+  owner: Pick<UserRecord, "id" | "role" | "permissions" | "disabled">,
+  mediaKind: "episode" | "movie",
+): SourceProfileReference | undefined {
+  const preferences = deps.store.prefs(owner.id);
+  const profiles = deps.store.sourceProfiles();
+  const context = {
+    viewer: viewerOfProfileAccount(owner),
+    profiles,
+    addons: deps.store.addons(),
+    libraries: deps.store.libraries(),
+    remoteLibraries: deps.store.remoteLibraries(),
+    mediaConnections: deps.store.mediaConnections(),
+    addonOrder: deps.store.userData(owner.id).addonOrder,
+    preferences: {
+      audioLanguage: preferences.audioLanguage,
+      subtitleLanguage: preferences.subtitleLanguage,
+    },
+    operation: "downloadToDevice" as const,
+    mediaKind,
+  };
+  const wanted = [
+    ...(typeof preferences.downloadSourceProfile === "string" ? [preferences.downloadSourceProfile] : []),
+    SOURCE_PROFILE_IDS.balanced,
+    ...profiles.map((profile) => profile.id),
+  ];
+  const seen = new Set<string>();
+  for (const id of wanted) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const profile = profiles.find((candidate) => candidate.id === id && candidate.template === "rules");
+    if (!profile) continue;
+    const reference = { profileId: profile.id, revision: profile.revision };
+    try {
+      materializeSourceAdmission(reference, context);
+      return reference;
+    } catch (error) {
+      if (error instanceof SourceAdmissionRejected) continue;
+      throw error;
+    }
+  }
+  return undefined;
 }
 
 /** Whether an admission may reach a remote library, so it needs no addon to be queued. */
