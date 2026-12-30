@@ -141,6 +141,29 @@ Windows uses NVENC or Media Foundation. On Linux, Settings can select a
 system FFmpeg built with libx264 when available; that copy is supplied by the
 user's distribution rather than bundled with the app.
 
+## Apps for Apple TV, iPhone and iPad
+
+The apps open MKV and similar files with these parts, each unchanged and at the version named here:
+
+| Part | Licence | Source |
+| --- | --- | --- |
+| **AetherEngine 7.87.0** | LGPL-3.0 with an exception for app stores | [tag 7.87.0](https://github.com/superuser404notfound/AetherEngine/tree/7.87.0) |
+| **FFmpeg 9.1**, as FFmpegBuild 4.4.0 | LGPL-2.1-or-later, built without `--enable-gpl` | [tag 4.4.0](https://github.com/superuser404notfound/FFmpegBuild/tree/4.4.0), with the build script and the patches |
+| dav1d, zimg and libzvbi, in the same build | BSD-2-Clause, WTFPL, LGPL-2.0-or-later (`ure.c` MIT) | The same tag |
+| LibDovi 2.3.0 | MIT | [tag 2.3.0](https://github.com/superuser404notfound/LibDovi/tree/2.3.0) |
+| SMBClient 0.3.1 | MIT | [tag 0.3.1](https://github.com/kishikawakatsumi/SMBClient/tree/0.3.1) |
+
+- FFmpeg and its libraries are dynamic frameworks in the `Frameworks` folder of the app.
+- AetherEngine is linked into the app. The app's whole source is in this repository, so anyone can
+  build it again with a changed engine: point `apple-direct/Package.swift` at the changed copy.
+- All the licence texts are inside the app, in `licences.txt` of `OfflineDirect_OfflineDirect.bundle`.
+  The file is `apple-direct/Sources/OfflineDirect/Resources/licences.txt`.
+- If a source above is no longer obtainable, open an issue and we will provide it.
+- If a fault in the engine is not fixed there, a fork of our own is possible under the same licence.
+  Its source then has to be public and named here instead.
+- A new version of the engine needs this table and `licences.txt` checked again. Security fixes of
+  its FFmpeg come only with a new version of the engine.
+
 ## Web interface
 
 The browser interface bundles React, React DOM and Scheduler (MIT),

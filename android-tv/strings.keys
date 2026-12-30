@@ -439,6 +439,8 @@ player.loudnessLevel
 tv.loudnessLevelNote
 tv.soundPassthrough
 tv.fillScreenNote
+tv.directFiles
+tv.directFilesNote
 tv.preferConversion
 tv.preferConversionNote
 tv.matchFrameRate

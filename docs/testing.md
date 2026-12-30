@@ -467,7 +467,7 @@ pull request branch, so updating them is not a local-environment chore.
 
 ### Apple apps
 
-`.github/workflows/apple.yml` runs when `apple-core`, `apple-tv` or `ios` changes, on GitHub's
+`.github/workflows/apple.yml` runs when `apple-core`, `apple-direct`, `apple-tv` or `ios` changes, on GitHub's
 machine with the newest Xcode. It runs `swift test` in `apple-core` and in `ios/Phone`, and builds
 both apps with `scripts/testflight.sh ios|tvos archive`, the same way as for
 [TestFlight](apple-testflight.md) but without a signature or an account. The pages in the apps

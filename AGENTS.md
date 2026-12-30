@@ -28,7 +28,8 @@ The single set of rules for any coding agent working in this repository.
 
 The product has several clients: the web (`web/`), Android TV (`android-tv/`), Kodi
 (`kodi/`), Apple TV (`apple-tv/`, source only) and the app for iPhone and iPad (`ios/`, source
-only, its first part). The two Apple apps share the Swift package `apple-core/`.
+only, its first part). The two Apple apps share the Swift package `apple-core/` and, for
+the engine that opens MKV, `apple-direct/`.
 
 - A change people can see, or one that alters behaviour, goes to every client it makes
   sense on, in the same pull request where possible. Otherwise the pull request says which

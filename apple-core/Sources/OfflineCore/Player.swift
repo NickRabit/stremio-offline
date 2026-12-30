@@ -7,6 +7,8 @@ public protocol Engine: AnyObject {
     var happened: (EngineEvent) -> Void { get set }
     /// Opens a stream and stands at `at`, playing when `playing`. `sound` is the wanted sound of a file with more of them.
     func open(_ url: URL, cookies: [HTTPCookie], at: Double, sound: Int?, playing: Bool, picture: Bool)
+    /// Opens a file the player of the system does not. The server names such a file `engine`.
+    func open(whole url: URL, cookies: [HTTPCookie], at: Double, sound: Int?, playing: Bool)
     /// Opens a protected film under the protection of this device. It then names its tracks.
     func open(online url: URL, cookies: [HTTPCookie], _ licence: OnlineLicence, at: Double, playing: Bool)
     func play()
@@ -29,6 +31,7 @@ public protocol Engine: AnyObject {
 
 extension Engine {
     func seek(_ at: Double) { seek(at, exact: false) }
+    public func open(whole url: URL, cookies: [HTTPCookie], at: Double, sound: Int?, playing: Bool) { open(url, cookies: cookies, at: at, sound: sound, playing: playing, picture: true) }
     func open(online url: URL, cookies: [HTTPCookie], _ licence: OnlineLicence, at: Double, playing: Bool) {}
     func takeSubtitle(_ index: Int?) {}
 }
@@ -121,6 +124,7 @@ public final class PlayerModel {
     let texts: Texts
     private let preferences: Preferences
     private let capabilities: JSON
+    var refused = Refused.sinceStart
     private let clock: @Sendable () -> Double
 
     private var streamStart = 0.0
@@ -249,7 +253,7 @@ public final class PlayerModel {
         var left = waits[...], made = prepared
         while made == nil {
             do {
-                let answer = try await client.play(order.source.id, capabilities, at: place, subtitles: addonTracks.map { $0["subtitleId"].words }, asked(addonTracks))
+                let answer = try await client.play(order.source.id, skills(order), at: place, subtitles: addonTracks.map { $0["subtitleId"].words }, asked(addonTracks))
                 guard mine == turn, !closed else { try? await client.stop(answer["id"].words); return }
                 made = answer
             } catch {
@@ -275,6 +279,11 @@ public final class PlayerModel {
         keepAlive()
         if let found = try? await client.segments(order.key), mine == turn { segments = Segments(found, duration: duration) }
     }
+
+    /// Films the second engine gave up on, until the app ends: nobody waits for the same failure twice.
+    @MainActor public final class Refused { public init() {}; var films: Set<String> = []; public static let sinceStart = Refused() }
+    private static func name(_ order: PlayOrder) -> String { order.source.path ?? order.source.stableKey ?? order.source.id }
+    private func skills(_ order: PlayOrder) -> JSON { refused.films.contains(Self.name(order)) ? capabilities.with("engine", .null) : capabilities }
 
     /// What a start says besides the source: tracks and quality to go on with, and the languages an addon can fill in.
     private func asked(_ addons: [JSON]) -> [String: JSON] {
@@ -442,7 +451,10 @@ public final class PlayerModel {
         if seat?.party != nil { wants = false }
         seat?.opened()
         if isOnline { engine.open(online: url, cookies: client.playerCookies, client.licence(made), at: max(0, place), playing: wants) } else {
-            engine.open(url, cookies: client.playerCookies, at: max(0, place - streamStart), sound: !isStream && descriptor["audioTracks"].items.count > 1 ? sound : nil, playing: wants, picture: hasPicture)
+            let track = !isStream && descriptor["audioTracks"].items.count > 1 ? sound : nil
+            if made["engine"].isTrue { engine.open(whole: url, cookies: client.playerCookies, at: max(0, place), sound: track, playing: wants) } else {
+                engine.open(url, cookies: client.playerCookies, at: max(0, place - streamStart), sound: track, playing: wants, picture: hasPicture)
+            }
         }
         readSubtitles()
         watchSoundOffer()
@@ -601,6 +613,7 @@ public final class PlayerModel {
         if converted || isOnline || !descriptor.isObject { return fail(.unreadable) }
         let copy = direct && !repacked
         if copy { repacked = true } else { converted = true }
+        if descriptor["engine"].isTrue { refused.films.insert(Self.name(order)) }
         let place = moving ?? position, mine = turn, wished = wishes
         loading = true
         do {
@@ -998,7 +1011,7 @@ public final class PlayerModel {
         let tracks = Self.named(order.source.raw["subtitles"].items) + addonTracks.filter { one in !self.order.source.raw["subtitles"].items.contains { $0["subtitleId"] == one["subtitleId"] } }
         var wanted = order
         func attempt() async throws -> JSON {
-            try await client.play(wanted.source.id, capabilities, at: wanted.start, subtitles: tracks.map { $0["subtitleId"].words }, asked(tracks))
+            try await client.play(wanted.source.id, skills(wanted), at: wanted.start, subtitles: tracks.map { $0["subtitleId"].words }, asked(tracks))
         }
         var made: JSON?
         do {
@@ -1090,7 +1103,7 @@ public final class PlayerModel {
             let sent = descriptor["playing"], channels = descriptor["audioTracks"].items[index]["channels"].int
             if let made = sent["audioCodec"].text { return made == codec.string && (channels == nil || sent["audioChannels"].int == nil || sent["audioChannels"].int == channels) }
         }
-        return isOnline || capabilities["audioDecode"].items.contains(codec)
+        return isOnline || (capabilities["audioDecode"].items + (descriptor["engine"].isTrue ? capabilities["engine"]["audioDecode"].items : [])).contains(codec)
     }
     /// The language of what is heard, short enough for a button.
     public var soundLanguage: String { heard.flatMap { $0 == "und" ? nil : Words.label(String($0.prefix(2)).lowercased()) } ?? "" }
@@ -1375,11 +1388,11 @@ public final class PlayerModel {
         // A new stream begins at the place that was asked for, so a move that still waits is not needed.
         let taken = moves != nil && (body["audio"].int != nil || body.fields?["quality"] != nil)
         if taken { moves?.cancel(); (moves, steppedFrom) = (nil, nil) }
-        let place = taken ? moving ?? position : position, url = descriptor["url"], wished = wishes
+        let place = taken ? moving ?? position : position, before = descriptor, wished = wishes
         do {
             let made = try await client.track(id, body.with("time", .number(place)))
             guard mine == turn, !closed else { return true }
-            if made["url"] == url {
+            if made["url"] == before["url"], made["engine"] == before["engine"] {
                 if taken, wished == wishes { seek(place) }
                 // Only a subtitle changed; the picture goes on.
                 // The sound of a file is chosen in the player, and the server does not know of it.

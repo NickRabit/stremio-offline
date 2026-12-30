@@ -48,10 +48,10 @@ a difference from it needs a reason, and the reason is here.
 
 | Function | Web | Android TV | Apple TV | Kodi |
 | --- | --- | --- | --- | --- |
-| Plays the original file | What the browser can | Yes | MP4; MKV is repacked by the server [7] | Yes |
+| Plays the original file | What the browser can | Yes | Yes since 0.9.76, with a second engine [7] and a switch | Yes |
 | Sound handed to an amplifier unchanged | No | Yes | No [8] | System |
-| DTS and TrueHD | Converted | Yes | Converted to 5.1 [7] | Yes |
-| HDR | Yes | Yes | Yes; Dolby Vision as HDR10 [7] | System |
+| DTS and TrueHD | Converted | Yes | Converted to 5.1, in the device or on the server [7] | Yes |
+| HDR | Yes | Yes | Yes; Dolby Vision as HDR10 when the server converts [7] | System |
 | Screen at the frame rate of the film | No [2] | Yes, off at first | System, *Match Content* | System |
 | [Protected films](online-sources.md) that play only online | Yes | Yes [13] | Yes [13] | No [14] |
 | Audio, subtitles, their look, size and position | Yes | Yes | Yes | System |
@@ -113,6 +113,7 @@ says. It gets a column of its own once its pages are native. Until then these ar
 | --- | --- |
 | Sign-in, second factor, accounts and PIN, bars and menus | Native, copied from the web |
 | Changing the server | Yes, next to the server address in Settings → Account. Nobody is signed out, and going back returns to the account that was active |
+| Playing MKV and similar files as they are | Yes since 0.9.76, with a switch in Settings → Playback. A browser needs the server to convert them |
 | Notifications from the server | Not yet. Web Push does not work inside an app, and Apple's push needs a paid developer account. The web on the Home Screen has them |
 | Saving a film or a backup to the device | Through the share sheet of the system |
 | Films without the server | Films, episodes, seasons and whole shows from the library, media servers and the catalogue, more at once, with a mark on the posters of what is in the device, on the same pages as online, and a library of their own in Library, on Home, in search and among the sources. Next episodes and lists that keep themselves, a choice for a trip, and what was watched removed in one step. Continue watching, Favourites and Lists open without the server too, for reading only (0.9.51), and a single film can be asked for there to come when the server is back (0.9.52). Tried on one iPhone, not yet on a real iPad. See [the pocket](ios-app-spec.md#the-pocket) |
@@ -128,10 +129,10 @@ says. It gets a column of its own once its pages are native. Until then these ar
 5. Kodi's own home screen belongs to its skin.
 6. tvOS has no web page view, so a trailer is offered only when the YouTube app is there.
 7. The player of tvOS opens neither MKV nor DTS and TrueHD. See the
-   [Apple TV specification](apple-tv-spec.md#the-player) for the engine that could.
+   [Apple TV specification](apple-tv-spec.md#an-embedded-engine) for the second engine that does.
 8. The player of tvOS decodes the sound itself and lets nobody change it.
 9. The player of tvOS draws subtitles inside the file itself.
-10. Waits for a stable library on Android, and for the engine from [7] on Apple TV.
+10. Waits for a stable library on Android. On Apple TV the engine from [7] could draw them, but does not yet.
 11. A film on a television is watched on the whole screen.
 12. Apple allows it only through the App Store or TestFlight. The app is built from the source.
 13. The television plays them with its own protection: Widevine on Android TV, FairPlay on Apple

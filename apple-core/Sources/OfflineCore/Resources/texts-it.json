@@ -724,6 +724,8 @@
 "tv_diagnostics_failed": "Impossibile inviare la diagnostica.",
 "tv_diagnostics_sent": "Inviato · %1$s",
 "tv_dialogue_boost_note": "Attenua il resto per far risaltare le voci.",
+"tv_direct_files": "Apri i file su questo dispositivo",
+"tv_direct_files_note": "L'app apre da sola i file MKV e simili, quindi il server non deve convertirli né salvarli. Disattivalo se i film si vedono male.",
 "tv_download_all_episodes": "Tutti gli episodi",
 "tv_download_from_episode": "Da questo episodio",
 "tv_download_settings": "Impostazioni di download",

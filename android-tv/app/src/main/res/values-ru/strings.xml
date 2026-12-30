@@ -455,6 +455,8 @@
   <string name="tv_loudness_level_note">Делает громкие сцены тише, а тихие громче.</string>
   <string name="tv_sound_passthrough">Звук идёт на усилитель без изменений, поэтому здесь его нельзя настроить.</string>
   <string name="tv_fill_screen_note">Обрезает края, чтобы изображение заполнило экран.</string>
+  <string name="tv_direct_files">Открывать файлы на этом устройстве</string>
+  <string name="tv_direct_files_note">Приложение само открывает MKV и похожие файлы, поэтому серверу не нужно их конвертировать и сохранять. Выключите, если фильмы воспроизводятся плохо.</string>
   <string name="tv_prefer_conversion">Предпочитать конвертацию на сервере</string>
   <string name="tv_prefer_conversion_note">Каждое воспроизведение начинается как в браузере, поэтому сервер конвертирует то, что телевизор не может воспроизвести. Медленнее запуск и выше нагрузка на сервер.</string>
   <string name="tv_match_frame_rate">Подстраивать частоту под фильм</string>

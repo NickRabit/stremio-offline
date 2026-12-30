@@ -80,6 +80,9 @@ export interface ClientCapabilities {
   surroundAac?: boolean;
   /** The player draws ASS subtitles itself and its account wants them drawn. */
   styledSubtitles?: boolean;
+  /** What a second engine beside the usual player opens as a whole file. It never says anything about a conversion:
+   *  that one is made for the usual player. */
+  engine?: Omit<ClientCapabilities, "engine">;
 }
 
 const CAPABILITY_BOOLEANS = ["h264", "hevc", "hevc10", "vp8", "vp9", "av1", "aac", "mp3", "opus", "vorbis", "ac3", "eac3", "flac", "startsInside", "surroundAac", "styledSubtitles"] as const;
@@ -89,7 +92,7 @@ const CAPABILITY_LIST_LIMIT = 32;
 
 /** What the client claims it can play. A native client sends lists so the file can be handed over
  *  untouched; anything malformed or unknown is dropped rather than taken on trust. */
-export function clientCapabilities(raw: unknown): ClientCapabilities {
+export function clientCapabilities(raw: unknown, nested = true): ClientCapabilities {
   const caps: ClientCapabilities = {};
   if (typeof raw !== "object" || raw === null) return caps;
   const source = raw as Record<string, unknown>;
@@ -114,6 +117,10 @@ export function clientCapabilities(raw: unknown): ClientCapabilities {
       if (kept.length === CAPABILITY_LIST_LIMIT) break;
     }
     caps[key] = kept;
+  }
+  if (nested) {
+    const engine = clientCapabilities(source.engine, false);
+    if (engine.containers?.length) caps.engine = engine;
   }
   return caps;
 }
@@ -202,6 +209,8 @@ export interface PlaybackDescriptor {
    * the difference decides whether the element can be handed the address at all.
    */
   playlist?: boolean;
+  /** The file is one for the second engine of the client, named in `ClientCapabilities.engine`. */
+  engine?: boolean;
 }
 
 export interface PlaybackStatus {
@@ -340,6 +349,10 @@ interface Session {
   copyRejected?: boolean;
   /** An MP4 whose media is split into many top-level boxes: a browser never opens it as it is. */
   splitLayout?: boolean;
+  /** The direct file is one only the second engine of the client opens. */
+  engine?: boolean;
+  /** That engine could not play it, so the film stays with the usual player. */
+  engineRefused?: boolean;
   ending?: { generation: number; short: boolean; failed?: boolean; reached?: number };
   ledger?: ConversionLedger;
   conversionStarting?: boolean;
@@ -1078,14 +1091,15 @@ export class PlaybackManager {
       // client renders them itself: muxing WebVTT into fMP4 HLS makes the muxer die with
       // "timescale not set".
       let direct = this.directAllowed(session);
-      if (direct.ok && await this.checkLayout(session, signal)) direct = this.directAllowed(session);
+      if (direct.ok && !direct.engine && await this.checkLayout(session, signal)) direct = this.directAllowed(session);
       reason = direct.reason;
       // A place past the end was reached in a longer version; the last seconds of this one would only count it as seen.
       const wanted = info?.duration && (options.startTime ?? 0) >= info.duration ? 0 : options.startTime ?? 0;
       if (direct.ok) {
         signal?.throwIfAborted();
+        session.engine = direct.engine;
         if (subtitleTrack !== null && !this.clientRendersSubtitle(session)) this.extractSidecar(session, wanted);
-        log("INFO", "Direct play from source", { id, reason: direct.reason, away: options.away === true, limit: session.limit, ...summary });
+        log("INFO", "Direct play from source", { id, engine: direct.engine, reason: direct.reason, away: options.away === true, limit: session.limit, ...summary });
         return this.describe(session, source);
       }
 
@@ -1177,6 +1191,7 @@ export class PlaybackManager {
       // A direct start that never loaded says nothing against the codecs: the file is copied into
       // a stream the browser can take, and only a refusal of that copy costs a transcode.
       if (stalled && session.mode === "direct" && !session.copyRejected) {
+        if (session.engine) session.engineRefused = true;
         return this.restart(session, time, "Direct play never started, converting instead", false, restore);
       }
       const first = !session.copyRejected;
@@ -1239,8 +1254,11 @@ export class PlaybackManager {
         else if (changes.maxAudioChannels !== undefined) session.capabilities.maxAudioChannels = changes.maxAudioChannels;
         // A native direct session plays the new track as it is: no restart while the container and
         // the new codec are still among those the client declared.
-        if (session.mode === "direct" && native(session.capabilities) && changes.quality === undefined
-          && (changes.audio !== undefined || changes.subtitle !== undefined) && this.directAllowed(session).ok) {
+        const other = session.mode === "direct" && (native(session.capabilities) || session.engine) && changes.quality === undefined
+          && (changes.audio !== undefined || changes.subtitle !== undefined) ? this.directAllowed(session) : undefined;
+        if (other?.ok) {
+          // The second engine keeps the film also for a sound the usual player could take.
+          session.engine ||= other.engine;
           if (session.subtitleTrack !== null && !this.clientRendersSubtitle(session)) this.extractSidecar(session, changes.time ?? 0);
           else await this.sidecars.stop(id);
           log("INFO", "Direct play track switched", { id, audioTrack: session.audioTrack, subtitleTrack: session.subtitleTrack });
@@ -1264,7 +1282,10 @@ export class PlaybackManager {
           return this.describe(session, this.currentUrl(session));
         }
         // Going back to the original may satisfy the conditions for direct play again.
-        if (this.directAllowed(session).ok && !await this.checkLayout(session)) {
+        let direct = this.directAllowed(session);
+        if (direct.ok && !direct.engine && await this.checkLayout(session)) direct = this.directAllowed(session);
+        if (direct.ok) {
+          session.engine = direct.engine;
           session.pendingKill = this.kill(session);
           session.mode = "direct"; session.offset = 0;
           this.releaseConversion(session);
@@ -1732,6 +1753,7 @@ export class PlaybackManager {
       copy: copy ? { video: copy.copyVideo, audio: audioCopied } : undefined,
       ...(chapters?.length ? { chapters } : {}),
       ...(Object.values(playing).some((value) => value !== undefined) ? { playing } : {}),
+      ...(session.mode === "direct" && session.engine ? { engine: true } : {}),
       playlist: session.mode === "direct" ? isPlaylistSource(session.stream, session.info) : true,
     };
   }
@@ -1950,8 +1972,9 @@ export class PlaybackManager {
   }
   /** Which session may hand the file over untouched right now. A native client picks its own
    *  tracks; a browser only ever gets the default one, and a chosen quality or a refused copy
-   *  rules direct play out for either. */
-  private directAllowed(session: Session): { ok: boolean; reason: string } {
+   *  rules direct play out for either. What the usual player does not open may still be one for
+   *  the second engine of the client. */
+  private directAllowed(session: Session): { ok: boolean; reason: string; engine?: boolean } {
     if (session.requestedQuality !== null) return { ok: false, reason: "a quality was chosen" };
     if (session.limit !== null && !fitsQuality(session.info, session.limit)) {
       return { ok: false, reason: "the source does not fit the away quality limit" };
@@ -1960,6 +1983,14 @@ export class PlaybackManager {
       return { ok: false, reason: "the source has more than one playable video stream" };
     }
     if (session.copyRejected) return { ok: false, reason: "the client refused a copy" };
+    const usual = this.usualDirect(session);
+    const engine = session.capabilities.engine;
+    if (usual.ok || !engine || session.engineRefused) return usual;
+    const second = this.directPlay(session.stream, session.info, engine, session.audioTrack);
+    return second.ok ? { ok: true, reason: `second engine, because ${usual.reason}`, engine: true } : usual;
+  }
+
+  private usualDirect(session: Session): { ok: boolean; reason: string } {
     const channelLimit = session.capabilities.maxAudioChannels;
     if (channelLimit !== undefined && (session.info?.audioTracks ?? []).some((track) => !layoutWithin(track.channels, channelLimit))) {
       return { ok: false, reason: "an audio track has more channels than the client takes" };
@@ -2175,6 +2206,8 @@ export class PlaybackManager {
    *  or the copied track of a conversion. */
   private outputWithinChannels(session: Session, limit: number): boolean {
     if (session.mode === "direct") {
+      // The second engine mixes the channels of the file itself.
+      if (session.engine) return true;
       const tracks = session.info?.audioTracks ?? [];
       return tracks.every((track) => layoutWithin(track.channels, limit));
     }

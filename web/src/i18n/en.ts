@@ -3265,6 +3265,8 @@ export const en = {
   "tv.loudnessLevelNote": "Quiets loud scenes and lifts quiet ones.",
   "tv.soundPassthrough": "The sound goes to the amplifier unchanged, so this cannot adjust it.",
   "tv.fillScreenNote": "Crops the edges so the picture fills the screen.",
+  "tv.directFiles": "Open files on this device",
+  "tv.directFilesNote": "The app opens MKV and similar files itself, so the server does not have to convert or store them. Turn it off if films play badly.",
   "tv.preferConversion": "Prefer server conversion",
   "tv.preferConversionNote": "Every playback starts like a browser, so the server converts what the TV cannot play. Slower to start and heavier on the server.",
   "tv.matchFrameRate": "Match the film's frame rate",

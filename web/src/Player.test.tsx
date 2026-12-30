@@ -5313,6 +5313,94 @@ describe("Player lost playback session", () => {
   });
 });
 
+describe("Player with a file the app opens", () => {
+  const address = "http://127.0.0.1:5000/x/master.m3u8";
+  let asked: Array<Record<string, any>>;
+  let open: () => Promise<unknown>;
+  let escalations: Array<Record<string, unknown>>;
+  beforeEach(() => {
+    asked = [];
+    escalations = [];
+    open = () => Promise.resolve({ address });
+    vi.stubGlobal("webkit", { messageHandlers: { stremioFiles: { postMessage: (message: Record<string, unknown>) => { asked.push(message); return message.open ? open() : Promise.resolve({}); } } } });
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("StremioOfflinePhone/1");
+    window.stremioOfflineApp = { files: { h264: true, containers: ["mkv"], audioDecode: ["aac"] } };
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((type: string) => /mpegurl/i.test(type) ? "maybe" : "");
+    sessionShape = { engine: true, url: "/api/media/film" };
+    pingStatus = 204;
+    const base = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (/\/escalate$/.test(String(input))) {
+        escalations.push(JSON.parse(String(init!.body)) as Record<string, unknown>);
+        return Promise.resolve(json({ ...session(), engine: undefined, mode: "remux", url: "/api/playback/sess1/2/master.m3u8" }));
+      }
+      return base(input, init);
+    }));
+    return () => { delete window.stremioOfflineApp; localStorage.removeItem("device-files"); vi.restoreAllMocks(); };
+  });
+  const video = () => host.querySelector<HTMLVideoElement>("video")!;
+  const fail = async () => {
+    Object.defineProperty(video(), "error", { configurable: true, get: () => ({ code: 4, message: "" }) });
+    await act(async () => { video().dispatchEvent(new Event("error")); });
+    await settle();
+  };
+
+  it("plays the address the app answers with and lets the file go at the end", async () => {
+    await render({ startAtSeconds: 42 });
+    await settle();
+    expect(playbackPosts[0]!.capabilities).toMatchObject({ engine: { containers: ["mkv"] } });
+    expect(asked).toEqual([{ open: { url: "/api/media/film", at: 42, sound: 0, sounds: session().audioTracks.length } }]);
+    expect(video().getAttribute("src")).toBe(address);
+    await act(async () => { root.render(null); });
+    expect(asked.at(-1)).toEqual({ close: true });
+  });
+
+  it("does not ask for it when it is turned off here or the sound is being adjusted", async () => {
+    localStorage.setItem("device-files", "0");
+    await render();
+    expect(playbackPosts[0]!.capabilities).not.toHaveProperty("engine");
+    localStorage.removeItem("device-files");
+    await act(async () => { root.render(null); });
+    soundMock.captured = true;
+    await render();
+    expect(playbackPosts[1]!.capabilities).not.toHaveProperty("engine");
+  });
+
+  it("leaves the film to the server from the same place when the app cannot open it", async () => {
+    open = () => Promise.reject(new Error("HLSVideoEngineError"));
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play");
+    await render({ startAtSeconds: 42 });
+    await settle();
+    expect(play).toHaveBeenCalledTimes(1);
+    play.mockRestore();
+    expect(escalations).toEqual([expect.objectContaining({ time: 42, stalled: true })]);
+    expect(video().getAttribute("src")).toBe("/api/playback/sess1/2/master.m3u8");
+    expect(host.querySelector(".player-error")).toBeNull();
+  });
+
+  it("leaves a film that fails later to the server as well", async () => {
+    await render();
+    await settle();
+    await act(async () => { video().currentTime = 300; video().dispatchEvent(new Event("playing", { bubbles: true })); video().dispatchEvent(new Event("timeupdate", { bubbles: true })); });
+    await fail();
+    expect(escalations).toEqual([expect.objectContaining({ time: 300, stalled: true })]);
+  });
+
+  it("opens the file again after the app slept, and only once", async () => {
+    await render();
+    await settle();
+    await act(async () => { video().currentTime = 300; video().dispatchEvent(new Event("timeupdate", { bubbles: true })); });
+    const seen = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    seen.mockReturnValue("visible");
+    await fail();
+    expect(escalations).toEqual([]);
+    expect(asked.filter((one) => one.open).map((one) => one.open.at)).toEqual([0, 300]);
+    await fail();
+    expect(escalations).toHaveLength(1);
+  });
+});
+
 describe("Player handing over to a television", () => {
   const title = { kind: "title", type: "movie", id: "tt1" } as const;
   let sent: Array<Record<string, unknown>>;
