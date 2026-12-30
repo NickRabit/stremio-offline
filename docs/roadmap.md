@@ -37,6 +37,7 @@ Simkl was declined on 2026-12-19.
 | Proposed | [Subtitles](#subtitles) | Automatic timing for addon and media-server sources; own fonts, outline width and subtitles on trailers. |
 | Proposed | Sources and library | A [source filter by description text](#rechecked-on-2026-11-29), a [bulk rename](#library) that swaps names, and the open [media-server follow-ups](#next-media-server-work). |
 | Later | Films in a TV box for travelling | After the library in the iPhone, on the same server part. Android TV first, in its memory or on a USB disk. Apple TV only if a trial on a real box shows that the system does not delete the files; until then AirPlay from the phone. [Analysis](ios-app-analysis.md#boxes-that-travel). |
+| Later | [Native Mac app](#native-mac-app) | Direction approved on 2026-12-30: a Swift app in place of the Electron one on the Mac, with the server inside and films kept for a trip from a server elsewhere. It waits for direct playback on Apple TV, iPhone and iPad. A trial comes first. [Specification](mac-app-spec.md). |
 | Later | [Access and multi-instance](#access-and-multi-instance), [*arr](#external-automation), [desktop](#desktop) | Age filter, locking a device to a child, a home-network address, one instance using another, the *arr bridge, signed packages. |
 
 Much of what shipped since 0.8.0 was tried only in browsers, emulators and
@@ -997,6 +998,24 @@ There is no Intel Mac build. Update checks announce a release and open its page;
 they do not install updates. Keep clean-install and upgrade evidence current on
 real systems using [the Windows checklist](testing-windows.md) and the Mac and
 Linux install guides.
+
+### Native Mac app
+
+The owner wants the Mac app closer to the one for iPhone and iPad, because films for a
+trip are useful on a MacBook too, and wants the server to stay inside it. It is taken up
+only after direct playback is finished and proven on Apple TV, iPhone and iPad. The
+[specification](mac-app-spec.md) was approved on 2026-12-30 and nothing is built.
+
+- A small Swift app of its own shows the web's pages, runs the same server under a plain
+  Node, and shares the code for kept films with the iPhone app. Apple silicon and
+  macOS 14.4 or newer.
+- First a throwaway trial: does the web client play in Apple's web view at least as well
+  as in Electron? If not, the Electron app is signed and stays.
+- Then the server inside, servers elsewhere, moving over from Electron with updates, films
+  for a trip, AetherEngine, and only then the end of Electron on the Mac.
+- Windows and Linux stay on Electron.
+- Independent of all that, today's Mac app is to be signed and notarised now. A Developer ID
+  certificate exists since 2026-12-29; its secrets are not in the repository yet.
 
 ## Ideas from comparable apps
 
