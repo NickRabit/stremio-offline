@@ -744,6 +744,34 @@ final class PocketKeeperTests: XCTestCase {
         XCTAssertTrue(try trimmed(film + box("mdat", 100, body: 10)) == (nil, 162))
     }
 
+    func testRestartOnlyReplacesAPartialTransferMissingFromTheSystem() async throws {
+        let server = FakeServer(), carrier = Carrier()
+        libraryHandlers(server, rows: ["Film.mp4": libraryVideo("Film.mp4")])
+        let first = keeper(store(), server, carrier)
+        first.keep([["kind": "library", "path": "Film.mp4"]])
+        await until("first transfer") { carrier.handed.count == 1 }
+        let id = try XCTUnwrap(carrier.handed.first?.id)
+        carrier.told?(id, .received(40, of: 100))
+
+        let attached = keeper(PocketStore(root, server: "http://tv.test:8090", account: "ada"), server, carrier)
+        await attached.resume()
+        XCTAssertEqual(carrier.handed.count, 1)
+        XCTAssertTrue(carrier.stopped.isEmpty)
+
+        let fresh = Carrier()
+        let disk = PocketStore(root, server: "http://tv.test:8090", account: "ada")
+        let restarted = keeper(disk, server, fresh)
+        await restarted.resume()
+        XCTAssertEqual(fresh.handed.map(\.id), [id])
+        XCTAssertFalse(try XCTUnwrap(fresh.handed.first).resume)
+        XCTAssertEqual(server.bodies("POST /api/device-download").count, 2)
+        let bytes = Data(repeating: 7, count: 100)
+        fresh.arrive(id, bytes, length: bytes.count)
+        await until("complete copy after restart") { restarted.titles.first?.isReady == true }
+        XCTAssertEqual(disk.titles.count, 1)
+        XCTAssertEqual(try Data(contentsOf: disk.file(XCTUnwrap(disk.title(id)))), bytes)
+    }
+
     func testABrokenConversionGoesOnWhereItStoppedButNotForEverAtTheSamePlace() async {
         let server = FakeServer(), carrier = Carrier(), store = store()
         libraryHandlers(server, rows: ["Film.mp4": libraryVideo("Film.mp4")])
@@ -1354,7 +1382,7 @@ final class PocketKeeperTests: XCTestCase {
     }
 
     func testMeetReadsUniqueProgressKeysInBoundedBatches() async {
-        for count in [1, 20, 100] {
+        for count in [1, 20, 100, 101] {
             let server = FakeServer()
             let store = PocketStore(root.appending(path: "\(count)"), server: "http://tv.test:8090", account: "ada")
             store.write("account", ["username": "ada", "role": "admin", "language": "en"])
@@ -1368,6 +1396,12 @@ final class PocketKeeperTests: XCTestCase {
                     "items": .array(body["keys"].items.map { ["key": $0, "progress": .null] }),
                 ]).data)
             })
+            server.on("POST /api/watched/batch", { request in
+                let body = try! JSON(data: request.httpBody!)
+                let items = body["titles"].items.reversed().map { $0.with("state", $0.with("enabled", true).with("watched", true)) }
+                return Reply(body: JSON.object(["items": .array(items)]).data)
+            })
+            server.on("GET /api/watched/title/movie/tt0", ["enabled": true, "watched": true])
             for number in 0..<count {
                 let path = "A/Film\(number).mp4"
                 var title = PocketTitle(path: path, addedAt: "2026-01-01T00:00:00.000Z")
@@ -1380,8 +1414,12 @@ final class PocketKeeperTests: XCTestCase {
             await keeper.meet()
 
             let batches = server.bodies("POST /api/progress/batch")
-            XCTAssertEqual(server.lines.filter { $0.hasPrefix("GET /api/watched/title/") }.count, count)
-            XCTAssertEqual(batches.count, count <= 50 ? 1 : 2, "\(count) titles")
+            let watched = server.bodies("POST /api/watched/batch")
+            XCTAssertEqual(server.lines.filter { $0.hasPrefix("GET /api/watched/title/") }.count, count == 1 ? 1 : 0)
+            XCTAssertEqual(watched.count, count == 1 ? 0 : (count + 99) / 100)
+            XCTAssertTrue(watched.allSatisfy { $0["titles"].items.count <= 100 })
+            XCTAssertEqual(store.read("marks").fields?.count, count)
+            XCTAssertEqual(batches.count, (count * 2 + 99) / 100, "\(count) titles")
             XCTAssertEqual(batches.flatMap { $0["keys"].items.map(\.text) }.compactMap { $0 }.count, count * 2)
             XCTAssertTrue(server.lines.filter { $0.hasPrefix("GET /api/progress/") }.isEmpty)
         }

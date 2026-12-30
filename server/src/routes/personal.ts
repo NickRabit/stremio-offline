@@ -953,6 +953,11 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       items: await mapBounded(unique, 4, async (key) => ({ key, progress: await progressByKey(req, key) })),
     });
   }));
+  const readWatched = async (req: express.Request, type: "movie" | "series", id: string) => {
+    if (!watchHistoryEnabled()) return { enabled: false };
+    const resolved = await watchedTitleIds(type, id, req);
+    return resolved ? watchedTitleAnswer(dataOf(req), type, id, resolved.ids) : { enabled: false };
+  };
   app.get("/api/watched/title/:type/:id", asyncRoute(async (req, res) => {
     res.set("Cache-Control", "no-store");
     if (!watchHistoryEnabled()) return void res.json({ enabled: false });
@@ -960,10 +965,31 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     if (type !== "movie" && type !== "series") {
       throw new AppError("The request is invalid.", "err.invalidRequest", 400);
     }
-    const requested = String(req.params.id);
-    const resolved = await watchedTitleIds(type, requested, req);
-    if (!resolved) return void res.json({ enabled: false });
-    res.json(watchedTitleAnswer(dataOf(req), type, requested, resolved.ids));
+    res.json(await readWatched(req, type, String(req.params.id)));
+  }));
+  app.post("/api/watched/batch", asyncRoute(async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    const titles: unknown = req.body?.titles;
+    if (!Array.isArray(titles) || !titles.length || titles.length > PROGRESS_BATCH_LIMIT) {
+      throw new AppError("The request is invalid.", "err.invalidRequest", 400);
+    }
+    const unique = new Map<string, { type: "movie" | "series"; id: string }>();
+    for (const title of titles) {
+      const { type, id } = title ?? {};
+      if ((type !== "movie" && type !== "series") || typeof id !== "string" || !id.trim() || id.length > PROGRESS_KEY_MAX) {
+        throw new AppError("The request is invalid.", "err.invalidRequest", 400);
+      }
+      unique.set(type + ":" + id, { type, id });
+    }
+    const items = await mapBounded([...unique.values()], 4, async ({ type, id }) => {
+      try {
+        return { type, id, state: await readWatched(req, type, id) };
+      } catch (error) {
+        if (error instanceof AppError && error.messageKey === "err.invalidPath") return { type, id, state: null };
+        throw error;
+      }
+    });
+    res.json({ items });
   }));
   app.get("/api/title-status/:type/:id", asyncRoute(async (req, res) => {
     res.set("Cache-Control", "no-store");

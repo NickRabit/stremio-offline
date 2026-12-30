@@ -69,6 +69,58 @@ final class PocketSyncTests: XCTestCase {
         keeper.retire()
     }
 
+    private func twoFilms(_ store: PocketStore, _ server: FakeServer) {
+        allowComparison(server)
+        for id in ["tt1", "tt2"] {
+            var title = PocketTitle(path: id + ".mp4", addedAt: "2026-01-01T00:00:00.000Z")
+            title["trail"] = [["kind": "file", "titleType": "movie", "titleId": .string(id)]]
+            title.state = .ready
+            store.put(title)
+        }
+        server.on("POST /api/progress/batch", { request in
+            let body = try! JSON(data: request.httpBody!)
+            let items: [JSON] = body["keys"].items.map { ["key": $0, "progress": .null] }
+            return Reply(body: JSON.object(["items": .array(items)]).data)
+        })
+    }
+
+    func testPartialWatchedComparisonDoesNotAdvanceSyncOrEraseOldMarks() async {
+        let server = FakeServer(), store = store()
+        twoFilms(store, server)
+        store.write("marks", ["movie:tt2": true])
+        server.on("POST /api/watched/batch", ["items": [
+            ["type": "movie", "id": "tt1", "state": ["enabled": true, "type": "movie", "id": "tt1", "watched": true]],
+            ["type": "movie", "id": "tt2", "state": ["enabled": true, "type": "movie", "id": "tt3", "watched": false]],
+        ]])
+        let phone = keeper(store, server, clock: Clock())
+        await phone.meet()
+        XCTAssertEqual(store.read("marks"), ["movie:tt1": true, "movie:tt2": true])
+        XCTAssertTrue(phone.network["synced"].isNull)
+        server.on("POST /api/watched/batch", [:], status: 503)
+        await phone.meet()
+        XCTAssertEqual(server.bodies("POST /api/watched/batch").count, 2)
+        XCTAssertFalse(server.lines.contains { $0.hasPrefix("GET /api/watched/title") })
+        XCTAssertTrue(phone.network["synced"].isNull)
+        XCTAssertEqual(store.titles.count, 2)
+    }
+
+    func testOldWatchedEndpointIsProbedOnceAndCleanupAlwaysChecksAgain() async {
+        let server = FakeServer(), store = store()
+        twoFilms(store, server)
+        server.on("POST /api/watched/batch", [:], status: 404)
+        for id in ["tt1", "tt2"] {
+            server.on("GET /api/watched/title/movie/" + id, ["enabled": true, "watched": true])
+        }
+        let phone = keeper(store, server, clock: Clock())
+        await phone.meet()
+        await phone.meet()
+        XCTAssertEqual(server.bodies("POST /api/watched/batch").count, 1)
+        XCTAssertEqual(store.read("marks"), ["movie:tt1": true, "movie:tt2": true])
+        server.on("GET /api/watched/title/movie/tt2", [:], status: 503)
+        await phone.dropWatched(store.titles.map(\.id))
+        XCTAssertEqual(store.titles.map(\.path), ["tt2.mp4"])
+    }
+
     func testAnAwayAnswerHalfwayLeavesTheFormerTime() async {
         let server = FakeServer(), store = store(), clock = Clock()
         allowComparison(server)
