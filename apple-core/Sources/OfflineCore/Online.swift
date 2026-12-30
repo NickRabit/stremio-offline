@@ -3,8 +3,14 @@ import Foundation
 /// How a protected film gets its licence: through the server, which knows the service. The device keeps none.
 public struct OnlineLicence: Sendable {
     public let certificate: @Sendable () async throws -> Data
-    /// Turns the request of the device's own protection into the service's answer.
-    public let ask: @Sendable (Data) async throws -> Data
+    /// Turns the request of the device's own protection into the service's answer. The second value is the id of the key, for a service that has to be told.
+    public let ask: @Sendable (Data, String?) async throws -> Data
+
+    /// The key's id in the name a list gives it, where the name is one.
+    public static func key(_ name: String) -> String? {
+        let id = name.replacing("skd://", with: "", maxReplacements: 1).lowercased()
+        return id.count == 32 && id.allSatisfy { "0123456789abcdef".contains($0) } ? id : nil
+    }
 }
 
 /// What a protected film says about itself once the player has read it; the server does not know its tracks.
@@ -28,12 +34,17 @@ public enum Online {
         return key
     }
 
+    /// The server lists a film described in DASH as HLS for this player, so the protection alone decides.
+    private static func plays(_ handle: JSON) -> Bool {
+        handle["drm"].items.contains(.string(drm)) || handle["variants"].items.contains { $0["drm"].string == drm }
+    }
+
     /// Sources this device can play under its own protection become ones to pick. The server leaves the handle out while that is switched off.
     static func offer(_ raws: [JSON], protected: Bool) -> [JSON] {
         guard protected else { return raws }
         return raws.map { one in
             let handle = one["online"]
-            guard one["kind"].string == "unsupported", handle["kind"].string == "online-drm", handle["drm"].items.contains(.string(drm)), let id = one["sourceId"].text else { return one }
+            guard one["kind"].string == "unsupported", handle["kind"].string == "online-drm", plays(handle), let id = one["sourceId"].text else { return one }
             return one.with("sourceId", .string(prefix + id)).with("kind", .string(kind)).with("playable", true)
         }
     }
@@ -66,7 +77,7 @@ public enum Online {
 
 extension Client {
     func startOnline(_ source: String) async throws -> JSON {
-        let made = try await json("/api/online", ["sourceId": .string(source), "drm": .string(Online.drm)], timeout: 90)
+        let made = try await json("/api/online", ["sourceId": .string(source), "drm": .string(Online.drm), "protocol": "hls"], timeout: 90)
         return made.with("id", .string(Online.prefix + made["id"].words)).with("mode", .string(Online.kind)).with("url", made["manifestUrl"])
             // Addon subtitles are asked for by their own ids, not by those of the playback before.
             .with("subtitleIds", .object([:]))
@@ -74,6 +85,6 @@ extension Client {
 
     func licence(_ made: JSON) -> OnlineLicence {
         let certificate = made["certificateUrl"].words, licence = made["licenseUrl"].words
-        return OnlineLicence(certificate: { [self] in try await data(certificate) }, ask: { [self] in try await exchange(licence, $0) })
+        return OnlineLicence(certificate: { [self] in try await data(certificate) }, ask: { [self] in try await exchange($1.map { "\(licence)?key=\($0)" } ?? licence, $0) })
     }
 }

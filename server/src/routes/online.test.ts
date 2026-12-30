@@ -235,6 +235,51 @@ test("a FairPlay DASH variant keeps its DASH manifest through the server", async
   assert.equal(await (await h.license("ada-phone", id)).text(), "licence-bytes");
 });
 
+test("a film the service describes in DASH is listed as HLS for a player that reads nothing else", async (t) => {
+  const h = await mount(t);
+  const KEY = "01007f44922051faf544dfae6afc2594";
+  const manifest = `<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" xmlns:cenc="urn:mpeg:cenc:2013" type="static">
+    <Period duration="PT30S"><AdaptationSet contentType="video"><Representation id="t" codecs="avc1.4d401f" bandwidth="1"><BaseURL>trailer.mp4</BaseURL><SegmentBase indexRange="10-20"><Initialization range="0-9"/></SegmentBase></Representation></AdaptationSet></Period>
+    <Period duration="PT8S"><AdaptationSet contentType="video"><ContentProtection schemeIdUri="urn:mpeg:dash:mp4protection:2011" value="cbcs" cenc:default_KID="01007F44-9220-51FA-F544-DFAE6AFC2594"/>
+    <Representation id="v" codecs="avc1.4d401f" bandwidth="900"><BaseURL>film.mp4?token=media-token</BaseURL><SegmentBase indexRange="700-755"><Initialization range="0-699"/></SegmentBase></Representation></AdaptationSet></Period></MPD>`;
+  h.upstream.addon = () => Response.json({ ...FAIRPLAY_ANSWER, protocol: "dash", leadIn: 30, manifestUrl: "https://cdn.example/one/manifest.mpd", license: { ...FAIRPLAY_ANSWER.license, exchange: "json" } });
+  const index = Buffer.alloc(56);
+  index.writeUInt32BE(56, 0); index.write("sidx", 4, "latin1"); index.writeUInt32BE(1000, 16); index.writeUInt16BE(2, 30);
+  for (const [at, size, time] of [[32, 5000, 5000], [44, 3000, 3000]]) { index.writeUInt32BE(size, at); index.writeUInt32BE(time, at + 4); }
+  let whole = false;
+  h.upstream.public = (url, init) => url.endsWith(".mpd") ? new Response(manifest)
+    : url.endsWith(".cer") ? new Response("certificate")
+      : url.startsWith("https://licence.example") ? Response.json({ ckc: Buffer.from("content-key").toString("base64") })
+        : (init.headers as Record<string, string>).range === "bytes=700-755" && !whole ? new Response(index, { status: 206 }) : new Response("encrypted");
+  const source = { ...HANDLE, variants: [{ drm: "fairplay" as const, protocol: "dash" as const }] };
+  const response = await h.start("ada-phone", h.list("ada-phone", { onlineSource: source }), "fairplay", "hls");
+  assert.equal(response.status, 201);
+  const { id, ...rest } = await response.json();
+  const base = `/api/online/${id}`;
+  assert.deepEqual(rest, { drm: "fairplay", protocol: "hls", manifestUrl: `${base}/manifest.m3u8`, licenseUrl: `${base}/license`, certificateUrl: `${base}/certificate` }, "the film begins at zero");
+  assert.equal(JSON.parse(String(h.asked[0].init.body)).protocol, "dash");
+
+  const master = await h.call("ada-phone", "GET", rest.manifestUrl);
+  assert.match(master.headers.get("content-type") ?? "", /mpegurl/);
+  const [list] = (await master.text()).match(/^\.\/playlist\/\d+\.m3u8$/m)!;
+  whole = true;
+  assert.equal((await h.call("ada-phone", "GET", new URL(list, `http://x${rest.manifestUrl}`).pathname)).status, 502, "a file that does not come in parts");
+  whole = false;
+  const at = new URL(list, `http://x${rest.manifestUrl}`).pathname;
+  const pieces = await (await h.call("ada-phone", "GET", at)).text();
+  assert.match(pieces, new RegExp(`URI="skd://${KEY}"`));
+  assert.match(pieces, /#EXT-X-MAP:URI="([^"]+)",BYTERANGE="700@0"/);
+  assert.match(pieces, /#EXTINF:5\.00000,\n#EXT-X-BYTERANGE:5000@756\n.*\n#EXTINF:3\.00000,\n#EXT-X-BYTERANGE:3000@5756\n/);
+  assert.doesNotMatch(pieces + list, /cdn\.example|token/);
+  const piece = new URL(/URI="(\.\.[^"]+)"/.exec(pieces)![1], `http://x${at}`).pathname;
+  assert.equal(await (await h.call("ada-phone", "GET", piece)).text(), "encrypted");
+  assert.equal(h.asked.at(-1)!.url, "https://cdn.example/one/film.mp4?token=media-token");
+
+  assert.equal((await h.license("ada-phone", id)).status, 400, "the service has to be told the key");
+  const licence = await h.call("ada-phone", "POST", `${rest.licenseUrl}?key=${KEY}`, new Uint8Array([1, 2, 3]));
+  assert.equal(await licence.text(), "content-key");
+});
+
 test("a service with a JSON licence exchange is told the key and its answer is unwrapped", async (t) => {
   const h = await mount(t);
   const KEY = "01007f44922051faf544dfae6afc2594";
@@ -304,8 +349,8 @@ test("a protection the film or the player does not have starts nothing", async (
   const h = await mount(t);
   const only = h.list("ada-phone", { onlineSource: { ...HANDLE, drm: ["widevine"] } });
   assert.equal((await h.start("ada-phone", only, "fairplay")).status, 409);
-  const dashOnly = h.list("ada-phone", { onlineSource: { ...HANDLE, variants: [{ drm: "fairplay", protocol: "dash" }] } });
-  assert.equal((await h.start("ada-phone", dashOnly, "fairplay", "hls")).status, 409);
+  const widevineOnly = h.list("ada-phone", { onlineSource: { ...HANDLE, variants: [{ drm: "widevine", protocol: "dash" }] } });
+  assert.equal((await h.start("ada-phone", widevineOnly, "fairplay", "hls")).status, 409);
   for (const drm of ["none", "", 1, ["fairplay"]]) assert.equal((await h.start("ada-phone", h.list("ada-phone"), drm)).status, 400);
   assert.equal((await h.start("ada-phone", h.list("ada-phone"), "widevine", "hls")).status, 400);
   assert.equal(h.asked.length, 0, "the addon is not asked");

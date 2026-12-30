@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { DashHlsFilm } from "./dash-hls.js";
 import { ManifestRefused, rewriteDashManifest, type RewrittenManifest } from "./dash-manifest.js";
 import { AppError } from "./errors.js";
 import { HlsFilm } from "./hls-manifest.js";
@@ -27,6 +28,8 @@ const LICENSE_ANSWER_MAX = 256 * 1024;
 const CERTIFICATE_MAX = 64 * 1024;
 const LICENSES_PER_MINUTE = 30;
 const SESSIONS_PER_SIGN_IN = 4;
+/** The index in front of one file of a film, which is a few dozen kilobytes for two hours. */
+const INDEX_MAX = 1024 * 1024;
 const PLAYLIST_TYPE = "application/vnd.apple.mpegurl";
 
 /** Longer than any trailer a service puts before a film, in seconds. */
@@ -44,7 +47,7 @@ interface OnlineSession {
   source: OnlineSourceRef;
   drm: OnlineDrm;
   resolved: Resolved;
-  film: RewrittenManifest | HlsFilm;
+  film: RewrittenManifest | HlsFilm | DashHlsFilm;
   certificate?: Buffer;
   refused: boolean;
   licensedAt: number[];
@@ -56,7 +59,7 @@ interface OnlineSession {
 }
 
 /** Everything a playback needs before it exists. */
-interface Prepared { source: OnlineSourceRef; drm: OnlineDrm; resolved: Resolved; text: string; address: string; certificate?: Buffer }
+interface Prepared { source: OnlineSourceRef; drm: OnlineDrm; resolved: Resolved; text: string; address: string; certificate?: Buffer; /** Described in DASH, wanted in HLS. */ listed?: boolean }
 export interface OnlineStarted { id: string; drm: OnlineDrm; protocol: OnlineProtocol; manifestUrl: string; licenseUrl: string; certificateUrl?: string; /** Seconds of something else before the film itself. */ leadIn?: number }
 
 export interface OnlinePlaybackDeps {
@@ -268,8 +271,10 @@ export class OnlinePlaybacks {
   async prepare(addonKey: string, value: unknown, drm: OnlineDrm, protocol: OnlineProtocol, signal: AbortSignal): Promise<Prepared> {
     if (!this.deps.enabled()) throw onlineDisabled();
     const source = onlineSourceOf({ onlineSource: value });
-    if (source?.kind !== "online-drm" || !offers(source, drm, protocol)) throw notAvailable();
-    const resolved = await this.ask(addonKey, source, drm, protocol, signal);
+    // Apple's own player reads HLS only. The pieces are the same in both, so a list is made of what there is.
+    const listed = source !== undefined && drm === "fairplay" && protocol === "hls" && !offers(source, drm, "hls") && offers(source, drm, "dash");
+    if (source?.kind !== "online-drm" || (!offers(source, drm, protocol) && !listed)) throw notAvailable();
+    const resolved = await this.ask(addonKey, source, drm, listed ? "dash" : protocol, signal);
     try {
       const [{ body, address }, certificate] = await Promise.all([
         this.read(resolved.manifestUrl, resolved, MANIFEST_MAX, signal),
@@ -277,15 +282,19 @@ export class OnlinePlaybacks {
           : this.read(resolved.license.certificateUrl, resolved, CERTIFICATE_MAX, signal).then((answer) => answer.body),
       ]);
       if (certificate?.length === 0) throw unavailable();
-      return { source, drm, resolved, text: body.toString("utf8"), address, certificate };
+      return { source, drm, resolved, text: body.toString("utf8"), address, certificate, ...(listed ? { listed } : {}) };
     } catch (error) { throw this.failed("manifest", addonKey, error); }
   }
 
-  /** A short document of the service's, whole. */
-  private async read(url: string, resolved: Resolved, max: number, signal: AbortSignal): Promise<{ body: Buffer; address: string }> {
-    const { response, url: address } = await this.fetchPublic(url, { headers: mediaHeaders(resolved, url), signal: AbortSignal.any([signal, AbortSignal.timeout(HEADERS_MS)]) });
-    if (!response.ok) {
+  /** A short document of the service's, whole, or the part of a file that `range` names. */
+  private async read(url: string, resolved: Resolved, max: number, signal: AbortSignal, range?: string): Promise<{ body: Buffer; address: string }> {
+    const { response, url: address } = await this.fetchPublic(url, {
+      headers: { ...mediaHeaders(resolved, url), ...(range ? { range, "accept-encoding": "identity" } : {}) },
+      signal: AbortSignal.any([signal, AbortSignal.timeout(HEADERS_MS)]),
+    });
+    if (!response.ok || (range && response.status !== 206)) {
       void response.body?.cancel().catch(() => undefined);
+      if (response.ok) throw unavailable();
       throw response.status >= 500 ? unavailable() : notAvailable();
     }
     return { body: await readUpTo(response, max), address };
@@ -295,13 +304,14 @@ export class OnlinePlaybacks {
     if (!this.deps.enabled()) throw onlineDisabled();
     const id = randomBytes(24).toString("base64url");
     const base = `/api/online/${id}`;
-    const { source, drm, resolved, text, address, certificate } = prepared;
+    const { source, drm, resolved, text, address, certificate, listed } = prepared;
     const fairplay = drm === "fairplay";
-    const hls = resolved.protocol === "hls";
+    const protocol = listed ? "hls" : resolved.protocol;
+    const hls = protocol === "hls";
     let film: OnlineSession["film"];
     // Relative, for a server that answers under a path of a proxy. In DASH a piece may be the base of
     // another, so the description lies as deep as the pieces do.
-    try { film = hls ? new HlsFilm(text, address, ".", "..") : rewriteDashManifest(text, address, "../../media", drm); }
+    try { film = listed ? new DashHlsFilm(rewriteDashManifest(text, address, "../media", drm)) : hls ? new HlsFilm(text, address, ".", "..") : rewriteDashManifest(text, address, "../../media", drm); }
     catch (error) { throw this.failed("manifest", addonKey, error); }
     const mine = [...this.sessions.values()].filter((session) => session.owner.sid === owner.sid);
     for (const old of mine.slice(0, Math.max(0, mine.length - SESSIONS_PER_SIGN_IN + 1))) this.stop(old.id);
@@ -310,9 +320,9 @@ export class OnlinePlaybacks {
       refused: false, licensedAt: [], lastAccess: this.now(), stop: new AbortController(), seen: new Set(),
     });
     return {
-      id, drm, protocol: resolved.protocol, manifestUrl: hls ? `${base}/manifest.m3u8` : `${base}/dash/film/manifest.mpd`, licenseUrl: `${base}/license`,
+      id, drm, protocol, manifestUrl: hls ? `${base}/manifest.m3u8` : `${base}/dash/film/manifest.mpd`, licenseUrl: `${base}/license`,
       ...(fairplay ? { certificateUrl: `${base}/certificate` } : {}),
-      ...(resolved.leadIn ? { leadIn: resolved.leadIn } : {}),
+      ...(resolved.leadIn && !listed ? { leadIn: resolved.leadIn } : {}),
     };
   }
 
@@ -337,7 +347,7 @@ export class OnlinePlaybacks {
 
   manifest(id: string, sid: string | undefined): { text: string; type: string } {
     const { film } = this.session(id, sid);
-    return film instanceof HlsFilm ? { text: film.text, type: PLAYLIST_TYPE } : { text: film.xml, type: "application/dash+xml" };
+    return "text" in film ? { text: film.text, type: PLAYLIST_TYPE } : { text: film.xml, type: "application/dash+xml" };
   }
 
   /** What FairPlay needs before it can ask for a licence. The same for everybody, so no secret. */
@@ -354,7 +364,8 @@ export class OnlinePlaybacks {
     const list = session.film instanceof HlsFilm ? session.film.list(index, async (url) => {
       const { body, address } = await this.read(url, session.resolved, MANIFEST_MAX, session.stop.signal);
       return { text: body.toString("utf8"), address };
-    }) : undefined;
+    }) : session.film instanceof DashHlsFilm ? session.film.list(index, async (url, range) =>
+      (await this.read(url, session.resolved, INDEX_MAX, session.stop.signal, range)).body) : undefined;
     if (!list) throw gone();
     try { return { text: await list, type: PLAYLIST_TYPE }; }
     catch (error) {
