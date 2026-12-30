@@ -3264,7 +3264,8 @@ test("a title that comes back is awaited as if it had just moved, and is followe
     harness.local.onDisk = new Set([`${LOCAL}/Alien (1979)/Alien.mkv`]);
     harness.server.files = [];
     await harness.local.pass();
-    assert.deepEqual([await harness.local.pass(), harness.local.timers.at(-1)!.ms <= 15_000], [62_000, true], "put back by hand it is looked for often again");
+    // The wait is counted from the clock, which may tick between the two readings.
+    assert.deepEqual([Math.round(await harness.local.pass() / 1_000), harness.local.timers.at(-1)!.ms <= 15_000], [62, true], "put back by hand it is looked for often again");
     harness.local.onDisk = new Set([`${LOCAL}/Alien/Alien.mkv`]);
     await harness.moves.relocated(title.paths[0]!, `${LOCAL}/Alien`);
     harness.server.files = [placed("n1", "Alien/Alien.mkv", 11)];
