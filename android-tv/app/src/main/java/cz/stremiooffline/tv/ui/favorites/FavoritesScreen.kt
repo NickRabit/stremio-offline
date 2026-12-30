@@ -50,6 +50,8 @@ import cz.stremiooffline.tv.ui.catalog.CatalogDetailArgs
 import cz.stremiooffline.tv.ui.components.CardRowInset
 import cz.stremiooffline.tv.ui.components.FocusButton
 import cz.stremiooffline.tv.ui.components.LoadError
+import cz.stremiooffline.tv.ui.components.LocalOpenCatalogue
+import cz.stremiooffline.tv.ui.components.OpenCatalogueButton
 import cz.stremiooffline.tv.ui.components.FocusButtonKind
 import cz.stremiooffline.tv.ui.components.PosterCard
 import cz.stremiooffline.tv.ui.components.ShimmerCards
@@ -93,6 +95,8 @@ fun FavoritesRoute(
   val state = viewModel.state
   val scope = rememberCoroutineScope()
   val gridFocus = remember { FocusRequester() }
+  val catalogueFocus = remember { FocusRequester() }
+  val offersCatalogue = LocalOpenCatalogue.current != null && state.filter == FavoriteFilter.All && !state.partial
   val filterFocus = remember { FavoriteFilter.entries.associateWith { FocusRequester() } }
   val cardFocus = remember { mutableMapOf<String, FocusRequester>() }
   // Read while composing: a closing detail first hands focus to the first card, which would then
@@ -105,7 +109,8 @@ fun FavoritesRoute(
     if (state.loading) return@LaunchedEffect
     val keys = state.items.map { it.key }
     if (keys.isEmpty()) {
-      runCatching { filterFocus.getValue(state.filter).requestFocus() }
+      val wanted = if (offersCatalogue && !state.error) catalogueFocus else filterFocus.getValue(state.filter)
+      runCatching { wanted.requestFocus() }
       return@LaunchedEffect
     }
     val wanted = selectedKey.takeIf { it in keys } ?: keys.first()
@@ -162,6 +167,7 @@ fun FavoritesRoute(
             color = Tokens.Muted,
             fontSize = 12.sp,
           )
+          if (offersCatalogue) OpenCatalogueButton(catalogueFocus)
         }
         else -> BoxWithConstraints(Modifier.fillMaxSize()) {
           val columns = (((maxWidth.value + 18f) / 128f).toInt()).coerceAtLeast(1)

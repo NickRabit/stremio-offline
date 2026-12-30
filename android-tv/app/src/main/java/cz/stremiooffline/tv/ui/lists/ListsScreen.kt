@@ -44,6 +44,8 @@ import cz.stremiooffline.tv.ui.catalog.posterKey
 import cz.stremiooffline.tv.ui.components.CardRowInset
 import cz.stremiooffline.tv.ui.components.FocusButton
 import cz.stremiooffline.tv.ui.components.LoadError
+import cz.stremiooffline.tv.ui.components.LocalOpenCatalogue
+import cz.stremiooffline.tv.ui.components.OpenCatalogueButton
 import cz.stremiooffline.tv.ui.components.FocusButtonKind
 import cz.stremiooffline.tv.ui.components.PosterCard
 import cz.stremiooffline.tv.ui.components.ShimmerCards
@@ -73,6 +75,9 @@ fun ListsRoute(
 
   val state = viewModel.state
   val pinFocus = remember { FocusRequester() }
+  val catalogueFocus = remember { FocusRequester() }
+  // A linked list is filled where it comes from.
+  val offersCatalogue = LocalOpenCatalogue.current != null && state.items.isEmpty() && state.opened?.source == null
   val gridFocus = remember { FocusRequester() }
   val firstPosterFocus = remember { FocusRequester() }
   val openedItemFocus = remember { FocusRequester() }
@@ -104,7 +109,7 @@ fun ListsRoute(
   LaunchedEffect(state.opened?.id, state.detailLoading) {
     if (state.opened == null || state.detailLoading || state.detailFailed) return@LaunchedEffect
     awaitFrame()
-    runCatching { pinFocus.requestFocus() }
+    runCatching { (if (offersCatalogue) catalogueFocus else pinFocus).requestFocus() }
   }
 
   LaunchedEffect(restoreToken) {
@@ -135,6 +140,7 @@ fun ListsRoute(
       state = state,
       modifier = modifier,
       pinFocus = pinFocus,
+      catalogueFocus = catalogueFocus.takeIf { offersCatalogue },
       gridFocus = gridFocus,
       firstPosterFocus = firstPosterFocus,
       restoreKey = openedItemKey,
@@ -271,6 +277,7 @@ private fun ListItemView.toMeta() = MetaDto(
 private fun ListDetail(
   state: ListsState,
   pinFocus: FocusRequester,
+  catalogueFocus: FocusRequester?,
   gridFocus: FocusRequester,
   firstPosterFocus: FocusRequester,
   restoreKey: String?,
@@ -319,7 +326,7 @@ private fun ListDetail(
         .focusRequester(pinFocus)
         .focusProperties {
           // Without the grid nothing holds that requester, and Down would lead nowhere.
-          if (!state.detailFailed) down = firstPosterFocus
+          if (state.items.isNotEmpty()) down = firstPosterFocus
         }
         .testTag(TagListsPin),
     )
@@ -328,7 +335,7 @@ private fun ListDetail(
       when {
         state.detailLoading -> ShimmerCards()
         state.detailFailed -> LoadError(onRetry, TagListsDetailRetry)
-        state.items.isEmpty() -> Note(R.string.lists_empty_list)
+        state.items.isEmpty() -> Note(R.string.lists_empty_list) { catalogueFocus?.let { OpenCatalogueButton(it) } }
         else -> PosterGrid(
           items = state.items.map { it.toMeta() },
           imageUrl = imageUrl,
@@ -360,8 +367,11 @@ private fun SectionTitle(text: Int) {
 }
 
 @Composable
-private fun Note(text: Int) {
+private fun Note(text: Int, action: @Composable () -> Unit = {}) {
   Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-    Text(stringResource(text), color = Tokens.Muted, fontSize = 12.sp)
+    Column(verticalArrangement = Arrangement.spacedBy(9.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+      Text(stringResource(text), color = Tokens.Muted, fontSize = 12.sp)
+      action()
+    }
   }
 }

@@ -10,6 +10,7 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.input.key.Key
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -23,6 +24,7 @@ import cz.stremiooffline.tv.data.HomeRowDto
 import cz.stremiooffline.tv.ui.FakeTvApi
 import cz.stremiooffline.tv.ui.home.homeCardTag
 import cz.stremiooffline.tv.ui.library.TagLibraryBreadcrumb
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.serialization.json.JsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -148,5 +150,61 @@ class HomeStartTest {
     scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
     compose.waitForIdle()
     compose.onNodeWithTag(TagLibraryBreadcrumb).assertDoesNotExist()
+  }
+
+  private fun resumeRow(vararg keys: String) = HomeResponseDto(
+    order = listOf(HomeOrderEntry("resume")),
+    rows = mapOf(
+      "resume" to HomeRowDto(
+        items = keys.map {
+          HomeCardsJson.encodeToJsonElement(
+            HomeCard.serializer(),
+            HomeCard.ResumeFile(key = it, title = it, path = "browse/$it", progress = null),
+          ) as JsonObject
+        },
+      ),
+    ),
+  )
+
+  private fun openHome(api: FakeTvApi) {
+    scenario.onActivity { activity ->
+      activity.setContent { Shell(start = Section.Home, api = api, username = "demo", onSignOut = {}) }
+    }
+    compose.waitForIdle()
+  }
+
+  @Test
+  fun `rows that land late leave a viewer who walks the rail there`() {
+    val api = FakeTvApi()
+    val answer = CompletableDeferred<Unit>()
+    api.homeGates[listOf("resume")] = answer
+    api.homeHandler = { asked -> if (asked.isEmpty()) HomeResponseDto(order = listOf(HomeOrderEntry("resume"))) else resumeRow("k1") }
+    openHome(api)
+    compose.onNodeWithTag(railTag(Section.Home)).requestFocus()
+    compose.onNodeWithTag(railTag(Section.Home)).performKeyInput { pressKey(Key.DirectionDown) }
+    compose.onNodeWithTag(railTag(Section.Catalog)).assertIsFocused()
+
+    answer.complete(Unit)
+    compose.waitForIdle()
+    compose.onNodeWithTag(railTag(Section.Catalog)).assertIsFocused()
+
+    compose.onNodeWithTag(railTag(Section.Catalog)).performKeyInput { pressKey(Key.DirectionRight) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(homeCardTag("k1")).assertIsFocused()
+  }
+
+  @Test
+  fun `picking Home on the rail hands the remote to its first card`() {
+    val api = FakeTvApi()
+    api.homeHandler = { asked -> if (asked.isEmpty()) HomeResponseDto(order = listOf(HomeOrderEntry("resume"))) else resumeRow("k1") }
+    scenario.onActivity { activity ->
+      activity.setContent { Shell(start = Section.Downloads, api = api, username = "demo", onSignOut = {}) }
+    }
+    compose.waitForIdle()
+    compose.onNodeWithTag(railTag(Section.Catalog)).requestFocus()
+    compose.onNodeWithTag(railTag(Section.Catalog)).performKeyInput { pressKey(Key.DirectionUp) }
+    compose.onNodeWithTag(railTag(Section.Home)).performKeyInput { pressKey(Key.DirectionCenter) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(homeCardTag("k1")).assertIsFocused()
   }
 }
