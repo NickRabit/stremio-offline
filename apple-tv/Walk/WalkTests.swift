@@ -288,6 +288,41 @@ import XCTest
         XCTAssertTrue(app.buttons["All"].exists)
     }
 
+    /// ATV_OTHER is a second server; typing its address must change nothing of the first one.
+    func testTheServerAddressOffersAnotherServer() throws {
+        let other = ProcessInfo.processInfo.environment["ATV_OTHER"]
+        if let other { app.launchEnvironment["ATV_TYPED"] = other }
+        try open("account")
+        stands(on: "Account")
+        press(.right)
+        for _ in 0..<8 where !focused("Server address").exists { press(.down) }
+        stands(on: "Server address")
+        press(.select)
+        stands(on: "Cancel")
+        picture("server-panel")
+        press(.right, .select)
+        see("You are on this server now")
+        XCTAssertFalse(app.buttons["Sign in"].isEnabled)
+        stands(on: "Server address")
+        picture("server-page")
+        if other != nil {
+            press(.select)
+            stands(on: "Username")
+            gone("You are on this server now")
+            picture("server-other")
+        }
+        press(.menu)
+        stands(on: "Account")
+        gone("Change server")
+        picture("server-back")
+    }
+
+    private func picture(_ name: String) {
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        (shot.name, shot.lifetime) = (name, .keepAlways)
+        add(shot)
+    }
+
     func testAKnownServerIsTriedByItself() throws {
         try open("home", cookies: "")
         for _ in 0..<20 where !focused("Sign in").exists && !focused("Přihlásit se").exists { Thread.sleep(forTimeInterval: 0.3) }

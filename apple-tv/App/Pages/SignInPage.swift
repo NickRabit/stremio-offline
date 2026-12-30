@@ -31,7 +31,10 @@ struct SignInPage: View {
         .onChange(of: model.asksCode) { _, asks in focus = asks ? .code : .username }
         .onAppear {
             // An address known from before is tried without being typed again.
-            if model.knowsServer { next = .signIn; Task { await model.look() } }
+            if model.knowsServer {
+                if !model.changesServer { next = .signIn }
+                Task { await model.look() }
+            }
         }
         .onChange(of: model.check) { _, now in
             guard !model.busy, case .found = now else { return }
