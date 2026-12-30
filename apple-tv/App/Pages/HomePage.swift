@@ -66,6 +66,10 @@ struct HomePage: View {
         .task { model.load() }
         .onChange(of: session.changes) { if hasFailed, isOnScreen, !isRailFocused { startOver() } else { model.load() } }
         .onChange(of: model.phase, initial: true) { _, now in
+            if now == .empty || hasFailed {
+                current = nil
+                model.describe(nil)
+            }
             if case .empty = now { railLocked = false }
             // A refresh that is refused takes the cards away under the focus.
             if hasFailed, isOnScreen, isUncovered, !isRailFocused { (owed, railLocked) = (true, true) } else if hasFailed { railLocked = false }

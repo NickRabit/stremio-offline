@@ -9,7 +9,9 @@ import OfflineCore
     private var held: [(MPRemoteCommand, Any)] = []
     private var pictured: (key: Pictures.Key, picture: MPMediaItemArtwork)?
     private var pending: Pictures.Key?
-    private var failed: Pictures.Key?
+    /// A poster that did not come is asked for again after a while, not with every line about the film.
+    private var failed: (key: Pictures.Key, at: Date)?
+    private static let rest: TimeInterval = 60
     private var asking: Task<Void, Never>?
     private var generation = 0
 
@@ -43,7 +45,7 @@ import OfflineCore
         if player.duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = player.duration }
         if let path = player.order.poster {
             let key = Pictures.Key(scope: scope, path: path, side: 660)
-            if pictured?.key == key { info[MPMediaItemPropertyArtwork] = pictured?.picture } else if failed != key { picture(path, key) }
+            if pictured?.key == key { info[MPMediaItemPropertyArtwork] = pictured?.picture } else if failed?.key != key || Date().timeIntervalSince(failed?.at ?? .distantPast) > Self.rest { picture(path, key) }
         } else {
             generation += 1
             asking?.cancel()
@@ -69,7 +71,7 @@ import OfflineCore
             pending = nil
             guard player.order.poster == path else { return }
             guard let found else {
-                failed = key
+                failed = (key, Date())
                 return
             }
             pictured = (key, Self.artwork(found))

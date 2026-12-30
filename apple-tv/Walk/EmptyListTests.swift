@@ -107,13 +107,10 @@ import XCTest
         XCTAssertTrue(stage.waits(for: "/api/catalogs"))
         onAPage()
 
-        press(.menu)
-        XCTAssertTrue(stage.waits(for: "/api/favorites", atLeast: 2))
-        XCTAssertEqual(focusedButton().label, "Catalog")
-        press(.menu)
-        onTheRail()
-
-        press(.down)
+        // Back would lead to Favourites, so the way to the rail is Left.
+        press(.left)
+        XCTAssertEqual(onTheRail(), "Catalog")
+        for _ in 0..<4 { press(.down) }
         stands(on: "Lists")
         press(.select)
         XCTAssertTrue(stage.waits(for: "/api/lists"))

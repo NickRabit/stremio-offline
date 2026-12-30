@@ -45,6 +45,11 @@ import XCTest
         press(.select)
         stands(on: card)
 
+        XCTAssertEqual(stage.count("skip=100"), 0)
+        press(.pageDown, .pageDown, .pageDown)
+        stands(on: "Film 98")
+        XCTAssertTrue(stage.waits(for: "skip=100"), "the page key did not tell the grid it reached the next page")
+
         guard let start = number(focused.label) else {
             XCTFail("no film has the focus among \(shown)")
             return
@@ -53,6 +58,5 @@ import XCTest
         until("holding Down did not pass five rows") {
             self.number(self.focused.label).map { $0 > start + 30 } ?? false
         }
-        XCTAssertTrue(stage.waits(for: "skip=100"), "the page key did not tell the grid it reached the next page")
     }
 }

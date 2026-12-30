@@ -67,7 +67,12 @@ final class Pictures: @unchecked Sendable {
             } onCancel: {
                 decoding.cancel()
             }
-            guard !Task.isCancelled, let picture else { return nil }
+            guard !Task.isCancelled else { return nil }
+            guard let picture else {
+                // What is no picture is asked for again the next time.
+                kept.removeObject(forKey: Boxed(file))
+                return nil
+            }
             let cost = picture.cgImage.map { $0.bytesPerRow * $0.height } ?? 0
             known.setObject(picture, forKey: Boxed(key), cost: cost)
             return picture

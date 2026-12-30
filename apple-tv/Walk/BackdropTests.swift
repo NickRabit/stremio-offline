@@ -35,6 +35,51 @@ import XCTest
         stays("a known backdrop was asked for again") { self.stage.count("/wide/") == before }
     }
 
+    private func films(_ names: [String]) -> [String: Any] {
+        let items: [[String: Any]] = names.enumerated().map { at, name in
+            ["kind": "discovery", "type": "movie", "id": "tt\(at + 1)", "name": name, "year": "2001", "wide": "/wide/\(at + 1).png"]
+        }
+        return ["rows": ["recent": ["items": items]]]
+    }
+
+    func testAPictureThatWasNoneIsAskedForAgain() throws {
+        let rows = films(["Film 1", "Film 2"])
+        nonisolated(unsafe) let answer = rows
+        try launch {
+            $0.answer("/api/home") { $0 == "rows=" ? ["order": [["id": "recent", "title": "Recent"]]] : answer }
+            $0.answer("/wide/1.png") { _ in ["no": "picture"] }
+        }
+        heroSays("Film 1")
+        XCTAssertTrue(stage.waits(for: "/wide/1.png"))
+        press(.right)
+        heroSays("Film 2")
+        XCTAssertTrue(stage.waits(for: "/wide/2.png"))
+        stays("the second film has no rest") { self.app.exists }
+        let before = stage.count("/wide/1.png")
+        press(.left)
+        heroSays("Film 1")
+        XCTAssertTrue(stage.waits(for: "/wide/1.png", atLeast: before + 1), "the broken picture was kept")
+    }
+
+    func testAHomeThatEmptiesForgetsItsLastFilm() throws {
+        nonisolated(unsafe) let full = films(["Film 1", "Film 2"])
+        try launch { $0.answer("/api/home") { $0 == "rows=" ? ["order": [["id": "recent", "title": "Recent"]]] : full } }
+        stands(on: "Film 1")
+        heroSays("Film 1")
+        press(.menu)
+        onTheRail()
+        stage.answer("/api/home") { $0 == "rows=" ? ["order": [["id": "recent", "title": "Recent"]]] : ["rows": ["recent": ["items": []]]] }
+        press(.select)
+        until("the last film stays behind the empty page") {
+            !self.app.staticTexts.matching(NSPredicate(format: "label == 'Film 1'")).firstMatch.exists
+        }
+        stage.answer("/api/home") { $0 == "rows=" ? ["order": [["id": "recent", "title": "Recent"]]] : full }
+        onTheRail()
+        press(.select)
+        stands(on: "Film 1")
+        heroSays("Film 1")
+    }
+
     func testWhatARefreshChangesOnTheCardInFocusShows() throws {
         try launch {
             $0.answer("/api/home") { query in

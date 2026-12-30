@@ -99,6 +99,7 @@ private struct Drawn: View {
             return SvgPicture(data)
         }
         guard !Task.isCancelled, let made else { return nil }
+        if known.count >= 200 { known.removeAll() }
         known[key] = made
         return made
     }
