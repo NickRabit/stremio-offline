@@ -535,7 +535,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     // is never handed to FFprobe, and an unbound remote source is never resolved internally.
     const prepared = remote ? mediaResources.mediaStream(stream, owner) : undefined;
     try {
-      const info = await playback.inspect(prepared ? prepared.stream : stream, controller.signal);
+      const { info } = await playback.inspectPatiently(prepared ? prepared.stream : stream, controller.signal);
       controller.signal.throwIfAborted();
       requireAccess(req, need);
       if (remote) {
