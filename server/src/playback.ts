@@ -172,6 +172,8 @@ const layoutWithin = (channels: number | undefined, limit: number) =>
 
 /** A native client is one that declares containers; a browser declares only booleans. */
 const native = (caps: ClientCapabilities) => Array.isArray(caps.containers);
+/** Only the player of a web page: televisions name their containers, the phone apps the engine beside it. */
+export const webPlayerOnly = (caps: ClientCapabilities) => !native(caps) && !caps.engine;
 
 export interface PlaybackOptions {
   audioLanguage?: string;
@@ -194,7 +196,8 @@ export interface PlaybackOptions {
   limit?: RemoteQualityTier;
   /** Whether the start request came from away; carried for the start log. */
   away?: boolean;
-  /** The same film in the same browser: a copy it refused at its start is not tried again for a while. */
+  /** The same film in the same browser: a copy it refused at its start is not tried again for a while.
+   *  Never given for a client with a player of its own, which takes what a browser may refuse. */
   copyKey?: string;
   /** Told the session's id before a conversion opens the source, long before the start answers. */
   onSession?: (id: string) => void;
@@ -1168,7 +1171,7 @@ export class PlaybackManager {
       id, stream, capabilities, info, mode: "direct", generation: 0, offset: 0, hardware: false,
       audioTrack, subtitleTrack, requestedQuality, limit, quality,
       startedAt: Date.now(), lastAccess: Date.now(), operations: new SerialOperations(), stopped: false, claimed: false, suspendedMs: 0,
-      accountUserId, copyKey: options.copyKey, copyRejected: this.copyWasRefused(options.copyKey) || undefined,
+      accountUserId, copyKey: options.copyKey,
     };
     this.sessions.set(id, session);
     options.onSession?.(id);
@@ -1202,6 +1205,8 @@ export class PlaybackManager {
       }
 
       this.reserveConversion(session);
+      // Only where a copy would come: the file itself may still play as it is.
+      if (this.copyWasRefused(options.copyKey)) session.copyRejected = true;
       const plan = this.plan(session);
       session.mode = plan.copyVideo ? "remux" : "transcode";
       const limit = info?.duration ? Math.max(0, info.duration - 2) : Number.POSITIVE_INFINITY;
@@ -1278,8 +1283,7 @@ export class PlaybackManager {
   }
 
   private rememberRefusedCopy(session: Session, time: number): void {
-    // On a television the viewer asks for the conversion themself too, which says nothing about the next start.
-    if (!session.copyKey || native(session.capabilities) || session.mode !== "remux" || Math.abs(time - session.offset) > REFUSED_AT_START_S) return;
+    if (!session.copyKey || session.mode !== "remux" || Math.abs(time - session.offset) > REFUSED_AT_START_S) return;
     this.refusedCopies.delete(session.copyKey);
     this.refusedCopies.set(session.copyKey, Date.now());
     if (this.refusedCopies.size > REFUSED_COPIES) this.refusedCopies.delete(this.refusedCopies.keys().next().value!);

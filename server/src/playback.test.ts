@@ -10,7 +10,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { sourcePace } from "./conversion-pace.js";
 import { HEVC_COPY_TAG } from "./init-segment.js";
-import { DOLBY_VISION_UNITS_FILTER, PlaybackManager, fitsQuality, SOURCE_UNREACHABLE, SerialOperations, clientCapabilities, describeFailure, hlsCanStart, hlsPlaylistFiles, isPlaylistSource, shortConversion, sourceReachable, linkPrepared, nvencBusy } from "./playback.js";
+import { DOLBY_VISION_UNITS_FILTER, PlaybackManager, webPlayerOnly, fitsQuality, SOURCE_UNREACHABLE, SerialOperations, clientCapabilities, describeFailure, hlsCanStart, hlsPlaylistFiles, isPlaylistSource, shortConversion, sourceReachable, linkPrepared, nvencBusy } from "./playback.js";
 import { AppError } from "./errors.js";
 import { mediaResources as registry, type ResourceOwner } from "./media-resources.js";
 import { setFetchTransport } from "./security.js";
@@ -4231,9 +4231,8 @@ test("a copy refused at its start is not tried again in the same browser for a w
   await refuse("browser inside", {}, 612);
   await refuse("browser resumed", { offset: 612 }, 612.5);
   await refuse("browser direct", { mode: "direct" }, 0);
-  await refuse("television film", { capabilities: { containers: ["mkv"] } }, 0);
   await refuse(undefined, {}, 0);
-  const known = () => ["browser film", "browser inside", "browser resumed", "browser direct", "television film", undefined].filter((key) => manager.copyWasRefused(key));
+  const known = () => ["browser film", "browser inside", "browser resumed", "browser direct", undefined].filter((key) => manager.copyWasRefused(key));
   assert.deepEqual(known(), ["browser film", "browser resumed"]);
   t.mock.timers.tick(6 * 60 * 60_000);
   assert.deepEqual(known(), []);
@@ -4248,6 +4247,16 @@ test("a start of a film whose copy this browser refused goes straight to the con
   const caps = { h264: true, aac: true };
   assert.equal((await manager.start({ url: "https://cdn.example/a.mkv" }, caps, { copyKey: "browser film" })).mode, "transcode");
   assert.equal((await manager.start({ url: "https://cdn.example/a.mkv" }, caps, { copyKey: "browser other" })).mode, "remux");
+  assert.equal((await manager.start({ url: "https://cdn.example/a.mkv" }, caps, {})).mode, "remux", "a client with its own player has no key");
+  manager.checkLayout = async () => false;
+  manager.inspectPatiently = async () => ({ info: { container: "mov,mp4,m4a,3gp,3g2,mj2", duration: 7200, video: { codec: "h264", pixelFormat: "yuv420p", codecTag: "avc1" }, audio: { codec: "aac" }, audioTracks: [{ index: 0, codec: "aac" }], subtitleTracks: [] } });
+  assert.equal((await manager.start({ url: "https://cdn.example/a.mp4" }, caps, { copyKey: "browser film" })).mode, "direct", "the file itself was never refused");
+});
+
+test("only the player of a web page has its refusals remembered", () => {
+  assert.equal(webPlayerOnly({ hevc: true }), true);
+  assert.equal(webPlayerOnly({ hevc: true, containers: ["mkv"] }), false, "a television");
+  assert.equal(webPlayerOnly({ hevc: true, engine: { containers: ["mkv"] } }), false, "the iPhone and iPad app");
 });
 
 test("the status says when the size of the picture is what the server cannot keep up with", () => {
