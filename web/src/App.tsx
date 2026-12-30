@@ -5564,11 +5564,16 @@ export function App() {
             ? { folder: openSeries?.tilePath ?? browsePath }
             : {}),
   };
+  const standFolder = view === "library" && !libraryList && !openLocalSeries && !openSeries && (onDevice || browsePath && !browsePath.startsWith(":"))
+    ? serverPath(browsePath) : undefined;
   leaveStand.current = () => {
     if (screenDetail || localDetail || remoteOpen || playerOpen || trailerOpen || personLayer || rowLayer) return;
     if (view === "search") {
       const query = searchEverywhere.draft.trim().slice(0, 1024);
       return query ? { view, query } : undefined;
+    }
+    if (view === "library" && standFolder !== undefined) {
+      return { view, library: { folder: standFolder, query: browseQuery.slice(0, 512), sort: browseSort, desc: browseDesc, rows: browseView === "list" } };
     }
     if (view !== "favorites" && view !== "resume" && view !== "lists") return;
     const top = Math.trunc(window.scrollY);
@@ -5597,10 +5602,17 @@ export function App() {
       && !personLayer && !rowLayer
       ? {
           view,
+          ...(standFolder !== undefined ? { folder: standFolder } : {}),
           ...(place.list ? { list: place.list } : {}),
           ...(place.filter ? { filter: place.filter } : {}),
         }
       : null,
+    takeLibrary: (library) => {
+      setBrowseQuery(library.query);
+      setBrowseSort(library.sort);
+      setBrowseDesc(library.desc);
+      setBrowseView(library.rows ? "list" : "grid");
+    },
     takeQuery: (query) => {
       searchEverywhere.setDraft(query);
       searchEverywhere.submit();
@@ -6122,7 +6134,7 @@ export function App() {
             </span>}
           </nav>
           <div className="browse-tools">
-            <div className={`fold browse-fold${libraryCompact ? " closed" : ""}`}><div className="browse-fold-inner">
+            <div className={`fold browse-fold${libraryCompact ? " closed" : ""}`}><div className="browse-fold-inner" data-phone-tools={insideApp() || undefined}>
             {!libraryList && !localDetail && !openLocalSeries && <div className="search-input"><Search/><input autoCorrect="off" value={browseQuery} aria-label={t("library.filter")} placeholder={t("library.filterPlaceholder")} onChange={(event) => setBrowseQuery(event.target.value)}/></div>}
             {!libraryList && !localDetail && !openLocalSeries && <select aria-label={t("common.sorting")} value={browseSort} onChange={(event) => {
               const next = event.target.value as LibrarySort;
@@ -6143,7 +6155,7 @@ export function App() {
               <option value="finished">{t("titleStatus.finished")}</option>
               <option value="dropped">{t("titleStatus.dropped")}</option>
             </select>}
-            {!libraryList && !localDetail && !openLocalSeries && <button title={t(browseDesc ? "common.descending" : "common.ascending")} onClick={() => { setBrowseDesc((value) => !value); persistLibraryPrefs({ order: browseDesc ? "asc" : "desc" }); }} disabled={browseSort === "random"}>
+            {!libraryList && !localDetail && !openLocalSeries && <button title={t(browseDesc ? "common.descending" : "common.ascending")} aria-label={t(browseDesc ? "common.descending" : "common.ascending")} onClick={() => { setBrowseDesc((value) => !value); persistLibraryPrefs({ order: browseDesc ? "asc" : "desc" }); }} disabled={browseSort === "random"}>
               {browseDesc ? <ArrowDown/> : <ArrowUp/>}
             </button>}
             {/* Plays this folder and every folder under it in random order; the player then moves on to
@@ -6153,7 +6165,7 @@ export function App() {
             </button>}
             {/* Only while the scan has something waiting: with nothing to confirm the filter
                 would list an empty folder and say nothing about why. */}
-            {!libraryList && !localDetail && !openLocalSeries && !onDevice && suggestionCount > 0 && <button className={onlyUnconfirmed ? "active-filter" : ""} title={t("library.onlyUnconfirmed")}
+            {!libraryList && !localDetail && !openLocalSeries && !onDevice && suggestionCount > 0 && <button className={onlyUnconfirmed ? "active-filter" : ""} title={t("library.onlyUnconfirmed")} aria-label={t("library.onlyUnconfirmed")}
               aria-pressed={onlyUnconfirmed} disabled={browsePath === ":favorites"}
               onClick={() => setOnlyUnconfirmed((value) => !value)}><Sparkles/></button>}
             {canGroupSeries && <button className={browseGroupSeries ? "active-filter" : ""} title={t("filmSeries.group")} aria-label={t("filmSeries.group")}
@@ -6162,10 +6174,10 @@ export function App() {
                 setBrowseGroupSeries(next);
                 persistLibraryPrefs({ groupSeries: next });
               }}><Layers/></button>}
-            {!libraryList && !localDetail && !openLocalSeries && <button title={t(browseView === "grid" ? "library.viewRows" : "library.viewTiles")} onClick={() => { setBrowseView((value) => value === "grid" ? "list" : "grid"); persistLibraryPrefs({ view: browseView === "grid" ? "list" : "grid" }); }}>
+            {!libraryList && !localDetail && !openLocalSeries && <button title={t(browseView === "grid" ? "library.viewRows" : "library.viewTiles")} aria-label={t(browseView === "grid" ? "library.viewRows" : "library.viewTiles")} onClick={() => { setBrowseView((value) => value === "grid" ? "list" : "grid"); persistLibraryPrefs({ view: browseView === "grid" ? "list" : "grid" }); }}>
               {browseView === "grid" ? <List/> : <LayoutGrid/>}
             </button>}
-            {(onDevice || mayChangeHere || pocketDevice) && !libraryList && !localDetail && !openLocalSeries && <button className={selectionMode ? "active-filter" : ""} title={t("library.selectMode")} aria-pressed={selectionMode}
+            {(onDevice || mayChangeHere || pocketDevice) && !libraryList && !localDetail && !openLocalSeries && <button className={selectionMode ? "active-filter" : ""} title={t("library.selectMode")} aria-label={t("library.selectMode")} aria-pressed={selectionMode}
               onClick={() => { setMenuFor(null); if (selectionMode) leaveSelection(); else setSelectionMode(true); }}><Check/></button>}
             </div></div>
             {/* What a folded header keeps: where the tiles stand, the tools, and the way back. */}
