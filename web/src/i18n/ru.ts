@@ -1559,6 +1559,7 @@ export const ru: Catalog = {
   "downloads.pocket.cancelAllConfirm": "Убрать незавершённые загрузки ({count})? Уже сохранённое останется на этом устройстве.",
   "downloads.pocket.seen": "Убрать просмотренное: {count} ({size})",
   "downloads.pocket.seenConfirm": "Убрать с этого устройства уже просмотренное ({count})? Освободится {size}. На сервере ничего не удалится.",
+  "downloads.pocket.kept": "Оставлено на устройстве из-за отсутствия подтверждения просмотра: {count}.",
   "downloads.pocket.seenAction": "Убрать просмотренное",
   "downloads.pocket.removeAllConfirm": "Удалить все сохранённые названия ({count}) с этого устройства? Удаление касается только этого устройства, библиотеки на сервере не изменятся.",
   "downloads.pocket.remove": "Удалить с этого устройства",

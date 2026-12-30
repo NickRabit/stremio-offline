@@ -945,6 +945,101 @@ final class PocketRuleTests: XCTestCase {
         XCTAssertEqual(store.titles.first { $0.path == "films/2.mkv" }?.rule?.id == "trip", false)
     }
 
+    func testUnavailableWatchedCheckPreservesCopy() async throws {
+        await pack(packed([take(1)]))
+        finish()
+        let title = try XCTUnwrap(store.titles.first)
+        XCTAssertTrue(title.isReady)
+        XCTAssertEqual(films, ["tt101"])
+        store.write("marks", .object([title.progressKey: true]))
+        XCTAssertTrue(store.read("marks")[title.progressKey].isTrue)
+        let path = "GET /api/watched/title/movie/tt101"
+        let before = server.lines.filter { $0 == path }.count
+        server.on(path, ["messageKey":"err.unavailable"], status: 503)
+        let file = store.file(title)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data([42]).write(to: file)
+        let trip = store.read("trip")
+        let kept = await keeper.dropWatched([title.id])
+        XCTAssertGreaterThan(server.lines.filter { $0 == path }.count, before)
+        XCTAssertEqual(kept, 1)
+        XCTAssertEqual(films, ["tt101"])
+        XCTAssertEqual(store.read("trip"), trip)
+        XCTAssertEqual(try Data(contentsOf: file), Data([42]))
+
+        server.on(path, ["enabled": true, "watched": true])
+        await keeper.dropWatched([title.id])
+        XCTAssertTrue(films.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    func testCleanupRequiresFreshEvidenceForEachCopy() async {
+        await pack(packed([take(1), take(2), take(3)]))
+        finish()
+        store.write("marks", ["movie:tt101": true, "movie:tt102": true])
+        server.on("GET /api/watched/title/movie/tt101", ["enabled": true])
+        server.on("GET /api/watched/title/movie/tt102", ["enabled": true, "watched": true, "id": "tt103"])
+        server.on("GET /api/watched/title/movie/tt103", ["enabled": true, "watched": true])
+        let kept = await keeper.dropWatched(store.titles.map(\.id))
+        XCTAssertEqual(kept, 2)
+        XCTAssertEqual(films, ["tt101", "tt102"])
+        XCTAssertTrue(store.read("marks")["movie:tt101"].isTrue)
+    }
+
+    func testCleanupLeavesChangedCopiesAndPendingPlaybackAlone() async throws {
+        await pack(packed([take(1)]))
+        finish()
+        var title = try XCTUnwrap(store.titles.first)
+        let path = "GET /api/watched/title/movie/tt101"
+        server.on(path, ["enabled": true, "watched": true])
+        server.hold(path)
+        let work = Task { await keeper.dropWatched([title.id]) }
+        await until { self.server.lines.contains(path) }
+        title["addedAt"] = "2027-01-03T00:00:00Z"
+        store.put(title)
+        server.release(path)
+        let kept = await work.value
+        XCTAssertEqual(kept, 1)
+        store.write("events", [["key": .string("file:" + title.path), "kind": "progress"]])
+        await keeper.dropWatched([title.id])
+        XCTAssertEqual(films, ["tt101"])
+        XCTAssertTrue(store.read("marks")[title.progressKey].isNull)
+    }
+
+    func testCleanupRequiresEveryEpisodeInTheFile() async throws {
+        await pack(packed([takeEpisode(1)]))
+        finish()
+        var title = try XCTUnwrap(store.titles.first)
+        title["rule"] = title["rule"].with("parts", [["season": 1, "episode": 1], ["season": 1, "episode": 2]])
+        store.put(title)
+        XCTAssertEqual(title.rule?.parts.count, 2)
+        let path = "GET /api/watched/title/series/tt5"
+        let first: JSON = ["season": 1, "episode": 1, "watched": true]
+        server.on(path, ["enabled": true, "episodes": [first]])
+        await keeper.dropWatched([title.id])
+        XCTAssertEqual(store.titles.count, 1)
+        server.on(path, ["enabled": true, "episodes": [first, ["season": 1, "episode": 2, "watched": true]]])
+        await keeper.dropWatched([title.id])
+        XCTAssertTrue(store.titles.isEmpty)
+    }
+
+    func testCleanupStopsWhenAccountRetires() async throws {
+        await pack(packed([take(1)]))
+        finish()
+        let title = try XCTUnwrap(store.titles.first)
+        store.write("marks", .object([title.progressKey: true]))
+        let path = "GET /api/watched/title/movie/tt101"
+        server.on(path, ["enabled": true, "watched": true])
+        server.hold(path)
+        let work = Task { await keeper.dropWatched([title.id]) }
+        await until { self.server.lines.contains(path) }
+        keeper.retire()
+        server.release(path)
+        let kept = await work.value
+        XCTAssertEqual(kept, 1)
+        XCTAssertEqual(films, ["tt101"])
+    }
+
     func testWhatWasWatchedElsewhereGoesAndAMarkTakenBackKeepsTheFilm() async {
         await pack(packed([take(1), take(2)]))
         finish()

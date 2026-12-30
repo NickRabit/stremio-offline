@@ -631,6 +631,7 @@
 "downloads_pocket_empty": "What you save with “%1$s” is downloaded here. Finished titles are in the Library and play even without the server.",
 "downloads_pocket_episodes": "%1$s of %2$s ready",
 "downloads_pocket_free": "Free for films: %1$s",
+"downloads_pocket_kept": "Kept on this device because watched status could not be confirmed: %1$s.",
 "downloads_pocket_list_of": "Films, and next episodes of each show: %1$s",
 "downloads_pocket_list_off_confirm": "Stop keeping “%1$s”? What is already here stays.",
 "downloads_pocket_lists": "Lists kept by themselves",

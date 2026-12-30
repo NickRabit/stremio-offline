@@ -1628,6 +1628,7 @@ export const cs: Catalog = {
   "downloads.pocket.cancelAllConfirm": "Odebrat nedokončená stahování ({count})? Už uložené tituly v tomto zařízení zůstanou.",
   "downloads.pocket.seen": "Odebrat zhlédnuté: {count} ({size})",
   "downloads.pocket.seenConfirm": "Odebrat z tohoto zařízení, co už jste viděli ({count})? Uvolní se {size}. Na serveru se nic nesmaže.",
+  "downloads.pocket.kept": "Počet titulů ponechaných v zařízení, protože se nepodařilo potvrdit zhlédnutí: {count}.",
   "downloads.pocket.seenAction": "Odebrat zhlédnuté",
   "downloads.pocket.removeAllConfirm": "Odebrat všech {count} uložených titulů z tohoto zařízení? Smaže se jen tady, knihovny na serveru se to netýká.",
   "downloads.pocket.remove": "Odebrat z tohoto zařízení",

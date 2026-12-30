@@ -80,6 +80,12 @@ const groupState = (titles: readonly PocketTitle[]): PocketTitle["state"] => {
 
 /** What is on its way into this phone or tablet. A film that is here belongs to the library, so only their number is told. */
 export function PocketSection({ titles, onOpen, profiles = null, preferredProfileId }: { titles: readonly PocketTitle[]; onOpen: () => void; profiles?: readonly SourceProfile[] | null; preferredProfileId?: string }) {
+  const [kept, setKept] = useState(0);
+  useEffect(() => {
+    const report = (event: Event) => setKept((event as CustomEvent<number>).detail);
+    window.addEventListener("stremio-offline-pocket-kept", report);
+    return () => window.removeEventListener("stremio-offline-pocket-kept", report);
+  }, []);
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
   const network = usePocketNetwork();
   const shows = (usePocketShows() ?? []).filter((show) => !show.list);
@@ -195,6 +201,7 @@ export function PocketSection({ titles, onOpen, profiles = null, preferredProfil
         <small>{t("downloads.pocket.open")}</small></span>
       <ChevronRight aria-hidden="true"/>
     </button>}
+    {kept > 0 && <p role="status">{t("downloads.pocket.kept", { count: kept })}</p>}
     {watched.length > 0 && <button type="button" className="dl-pocket-seen" onClick={() => void removeWatchedFromPocket(watched, {
       text: t("downloads.pocket.seenConfirm", { count: watched.length, size: freed }), action: t("downloads.pocket.seenAction"),
     })}><Trash2 aria-hidden="true"/><span>{t("downloads.pocket.seen", { count: watched.length, size: freed })}</span></button>}

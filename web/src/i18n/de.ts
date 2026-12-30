@@ -1557,6 +1557,7 @@ export const de: Catalog = {
   "downloads.pocket.cancelAllConfirm": "{count} noch nicht fertige Downloads entfernen? Bereits gespeicherte Titel bleiben auf diesem Gerät.",
   "downloads.pocket.seen": "Gesehenes entfernen: {count} ({size})",
   "downloads.pocket.seenConfirm": "Bereits Gesehenes ({count}) von diesem Gerät entfernen? Das gibt {size} frei. Auf dem Server wird nichts gelöscht.",
+  "downloads.pocket.kept": "Auf diesem Gerät behalten, weil der Wiedergabestatus nicht bestätigt werden konnte: {count}.",
   "downloads.pocket.seenAction": "Gesehenes entfernen",
   "downloads.pocket.removeAllConfirm": "Alle {count} gespeicherten Titel von diesem Gerät entfernen? Es wird nur hier gelöscht, die Bibliotheken auf dem Server bleiben unberührt.",
   "downloads.pocket.remove": "Von diesem Gerät entfernen",
