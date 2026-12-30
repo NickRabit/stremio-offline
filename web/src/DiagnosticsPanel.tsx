@@ -199,7 +199,7 @@ export function DiagnosticsSection({ build, onNotify, onError }: { build: BuildI
           : t("diag.hostFailures", { count: host.failures })}{host.rejected ? ` · ${t("diag.hostRejected", { count: host.rejected })}` : ""}</span>
       </li>)}</ul>}
 
-      {(info?.pausedSources ?? []).length > 0 && <ul className="diagnostics-list">{info!.pausedSources!.map((source) => <li key={`${source.host} ${source.addonKey}`}>
+      {(info?.pausedSources ?? []).length > 0 && <ul className="diagnostics-list">{info!.pausedSources!.map((source, index) => <li key={index}>
         <strong>{source.addon ? `${source.addon} · ${source.host}` : source.host}</strong>
         <span>{t("diag.sourcesPaused", { seconds: source.opensInSeconds })}</span>
       </li>)}</ul>}

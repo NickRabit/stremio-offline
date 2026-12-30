@@ -116,14 +116,14 @@ An addon can answer well while the server that holds its files gives out none of
 them. When three different files in a row do not come within half an hour, the
 sources of that addon on that host are left out of the listings for two minutes.
 Only those are whose address starts the way the lost ones do: with files lost under
-`/webshare/`, sources under `/other/` stay. An addon with
-nothing else to offer then reads as one that did not answer. After the pause the
+`/webshare/`, sources under `/other/` stay. Files right at the root of the host,
+such as `/play?id=1`, are counted together. An addon with nothing else to offer then reads as one that did not answer. After the pause the
 server asks for one of the files itself: when the host answers, the sources are
 back, otherwise the pause doubles, up to 15 minutes.
 
 Only a host that is late, cannot be reached or answers 502, 503 or 504 counts. A
 file it refuses is only gone itself, one it promises for later with `Retry-After` is
-only being prepared, and one that plays puts everything back at once.
+only being prepared, and one of the hidden files that plays puts the rest back at once.
 Nothing is counted while the server has no internet connection. Downloads are not
 affected.
 

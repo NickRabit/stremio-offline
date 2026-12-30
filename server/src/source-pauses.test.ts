@@ -74,6 +74,30 @@ test("the server asks for a file that was not lost before, and never without the
   assert.equal(pauses.diagnostics()[0]!.opensInSeconds, 0, "an outage of our own does not make the pause longer");
 });
 
+test("a good answer that came as the internet went away proves nothing", async () => {
+  const { state, pauses, lose, listed } = harness();
+  lose(3);
+  state.now += 2 * 60_000;
+  state.answer = async () => { state.online = false; return true; };
+  listed();
+  await settle();
+  assert.equal(pauses.diagnostics().length, 1);
+  assert.equal(listed(), false);
+});
+
+test("each provider of one addon on one host is counted by itself", () => {
+  const { pauses } = harness();
+  const at = (folder: string, name: string) => ({ ...file(""), url: `https://files.example/${folder}/${name}.mkv` });
+  const names = () => pauses.offered([at("one", "x"), at("two", "x"), at("fine", "x")]).map((stream) => stream.url!.split("/").at(-2));
+  for (const name of ["a", "b", "c"]) {
+    pauses.record(at("one", name), false);
+    pauses.record(at("fine", name), true);
+  }
+  assert.deepEqual(names(), ["two", "fine"], "one that works does not cover for one that does not");
+  for (const name of ["a", "b", "c"]) pauses.record(at("two", name), false);
+  assert.deepEqual(names(), ["fine"], "and a second one can be left out as well");
+});
+
 test("a pause nobody asks about any more is forgotten", () => {
   const { state, pauses, lose } = harness();
   lose(3);

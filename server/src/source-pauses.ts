@@ -50,9 +50,10 @@ const isUnder = (stream: StreamItem, under: string[]): boolean => {
 
 /**
  * An addon may list its sources well while the server that holds the files gives out none of them.
- * Such sources are left out of the listings for a while. Counted for each addon and host: one host
- * often serves several addons, and one addon several hosts. When the pause is over the server asks
- * for one of the files itself, so that nobody has to wait at a film to find out.
+ * Such sources are left out of the listings for a while. Counted for each addon, host and first folder
+ * of the address: one host often serves several addons, and one addon several providers on one host.
+ * When the pause is over the server asks for one of the files itself, so that nobody has to wait at a
+ * film to find out.
  */
 export class SourcePauses {
   private hosts = new Map<string, Host>();
@@ -72,7 +73,7 @@ export class SourcePauses {
     this.sweep();
     const known = this.hosts.get(key);
     if (came) {
-      // Another part of the host says nothing about the paused one.
+      // Another folder says nothing about the paused one.
       if (known?.pausedUntil !== undefined && !isUnder(stream, known.under)) return;
       if (known?.pausedUntil !== undefined) log("INFO", "The host gives out files again, its sources are listed", { addon: known.addon, host });
       this.hosts.delete(key);
@@ -141,15 +142,18 @@ export class SourcePauses {
     entry.asking = true;
     const came = await this.options.ask(stream).catch(() => false);
     entry.asking = false;
+    // Without the internet no answer says anything about the host, a good one included.
+    if (!this.online()) return;
     if (came) return this.record(stream, true);
-    // Somebody may have got a file meanwhile, or the server lost the internet.
-    if (!this.online() || ![...this.hosts.values()].includes(entry)) return;
+    // Somebody may have got a file meanwhile.
+    if (![...this.hosts.values()].includes(entry)) return;
     entry.pauseMs = Math.min(PAUSE_MAX_MS, entry.pauseMs * 2);
     this.pause(entry);
   }
 
   private named(stream: StreamItem): { key: string; host: string; addonKey: string } | undefined {
     const host = stream.url && /^https?:/i.test(stream.url) ? URL.parse(stream.url)?.hostname : undefined;
-    return host && stream.addonKey ? { key: `${stream.addonKey} ${host}`, host, addonKey: stream.addonKey } : undefined;
+    if (!host || !stream.addonKey) return undefined;
+    return { key: `${stream.addonKey} ${host} ${folderOf(stream)[0] ?? ""}`, host, addonKey: stream.addonKey };
   }
 }
