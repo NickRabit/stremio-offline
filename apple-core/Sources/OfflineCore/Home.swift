@@ -72,12 +72,21 @@ public final class HomeModel {
     public func load() -> Task<Void, Never> {
         tasks.forEach { $0.cancel() }
         loading?.cancel()
-        let task = Task { await load(again: 0) }
+        let dropped = claims
+        let task = Task { await load(again: 0, dropped: dropped) }
         loading = task
         return task
     }
 
-    private func load(again: Int) async {
+    /// Reads a Home that failed. The page is loading until the answer, whatever it knew before.
+    @discardableResult
+    public func startOver() -> Task<Void, Never> {
+        phase = .loading
+        return load()
+    }
+
+    /// Nobody answers the questions up to `dropped` any more.
+    private func load(again: Int, dropped: Int) async {
         do {
             let order = try await client.home([])["order"].items.filter { $0["id"].text != nil && $0["id"].string != "confirm" }
             try Task.checkCancellation()
@@ -98,16 +107,22 @@ public final class HomeModel {
             let first = slots.filter { $0.isCatalogue && $0.state == .waiting }.prefix(Self.firstCatalogues).map(\.id)
             if !own.isEmpty { try await ask(own) }
             if slots.contains(where: { $0.id == "because" }) { start { try? await $0.ask(["because"]) } }
-            let catalogues = shown + first
+            // The focus may have asked about some of them meanwhile.
+            let catalogues = (shown + first).filter { id in slots.contains { $0.id == id && $0.claim <= dropped } }
             if !catalogues.isEmpty { try? await ask(catalogues) }
             if slots.contains(where: \.stale) { start { await $0.askStale() } }
-        } catch let error as ApiError {
+        } catch let error as ApiError where !Task.isCancelled {
             let refused = [403, 404].contains(error.status)
             if refused || !slots.contains(where: { !$0.cards.isEmpty }) {
+                // An answer still on its way would open the page again.
+                tasks.forEach { $0.cancel() }
                 phase = .failed(texts(refused ? "tv_home_unavailable" : "tv_home_load_error"))
             } else if again < Self.refreshWaits.count {
                 do { try await pause(Self.refreshWaits[again]) } catch { return }
-                await load(again: again + 1)
+                await load(again: again + 1, dropped: dropped)
+            } else {
+                for at in slots.indices where slots[at].state == .loading && slots[at].cards.isEmpty && slots[at].claim <= dropped { slots[at].state = slots[at].id == "because" ? .ready : .failed }
+                settle()
             }
         } catch {}
     }
@@ -119,6 +134,7 @@ public final class HomeModel {
 
     /// Reads some rows. An answer older than the newest question about a row is dropped.
     private func ask(_ ids: [String]) async throws {
+        try Task.checkCancellation()
         var asked: [String: Int] = [:]
         for at in slots.indices where ids.contains(slots[at].id) {
             claims += 1
@@ -180,11 +196,44 @@ public final class HomeModel {
         guard let place = slots.firstIndex(where: { $0.id == row }) else { return }
         let ids = slots.prefix(place + Self.near + 1).filter { $0.state == .waiting }.map(\.id)
         if ids.isEmpty { return }
-        for at in slots.indices where ids.contains(slots[at].id) { slots[at].state = .loading }
+        for at in slots.indices where ids.contains(slots[at].id) {
+            claims += 1
+            (slots[at].state, slots[at].claim) = (.loading, claims)
+        }
         start { try? await $0.ask(ids) }
     }
 
     public func retry(_ row: String) { start { try? await $0.ask([row]) } }
+
+    /// Where the focus goes when Home owes it to somebody.
+    public enum Landing: Equatable {
+        case card(row: String, card: String)
+        case retry(row: String)
+        case wait(ask: String?)
+    }
+
+    public static func landing(_ rows: [Row], left place: String?, memory: RowMemory, stops: (Row) -> [String] = { $0.cards.map(\.id) }) -> Landing {
+        func card(_ row: Row) -> Landing? {
+            guard let first = row.cards.first else { return nil }
+            let cards = stops(row)
+            return .card(row: row.id, card: memory.card(row.id, of: cards) ?? first.id)
+        }
+        func retries(_ row: Row) -> Bool { row.state == .failed || row.partial }
+        if let place, let row = rows.first(where: { $0.id == place }) {
+            if let card = card(row) { return card }
+            if retries(row) { return .retry(row: row.id) }
+            if row.state == .loading { return .wait(ask: nil) }
+            if row.state == .waiting { return .wait(ask: row.id) }
+        }
+        var failed: String?
+        for row in rows {
+            if row.state == .loading { return .wait(ask: nil) }
+            if row.state == .waiting { return .wait(ask: row.id) }
+            if let first = row.cards.first { return .card(row: row.id, card: first.id) }
+            if retries(row), failed == nil { failed = row.id }
+        }
+        return failed.map { .retry(row: $0) } ?? .wait(ask: nil)
+    }
 
     // Words and ways
 
