@@ -1,3 +1,4 @@
+import { membershipEdits, membershipVersion } from "../offline-membership.js";
 import type express from "express";
 import { isDeepStrictEqual } from "node:util";
 import { allowedAddons } from "../addons.js";
@@ -11,7 +12,9 @@ import {
 } from "../favorites.js";
 import type { RemoteHomeCard } from "../home.js";
 import type { MediaServerAuthority } from "../media-server-manager.js";
-import { CARD_LIMIT_MAX as REMOTE_FAVORITE_LIMIT, type MediaServerPersonal, type RemoteCards } from "../media-server-personal.js";
+import {
+  CARD_LIMIT_MAX as REMOTE_FAVORITE_LIMIT, type MediaServerPersonal, type OfflineRemoteProgress, type RemoteCards,
+} from "../media-server-personal.js";
 import { HOME_FORGET_LIMIT, HOME_LOOKUP_DEADLINE_MS, HOME_RESUME_FILE_LIMIT, type ResumeIdentity } from "../home.js";
 import { images } from "../images.js";
 import { remoteArtworkPath } from "../media-server-types.js";
@@ -602,6 +605,28 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       .map(([key, value]) => ({ key, ...value, poster: images.proxied(value.poster) }))
       .sort((a, b) => b.addedAt.localeCompare(a.addedAt)));
   });
+  const starRevision = (req: express.Request, data: UserData) =>
+    membershipVersion(currentUser(req)?.id ?? "", "catalog", Object.entries(watchlistOf(data)).sort(([a], [b]) => a.localeCompare(b)));
+
+  app.post("/api/watchlist/offline", asyncRoute(async (req, res) => {
+    const { revision, edits } = membershipEdits(req.body);
+    let applied = false;
+    await updateData(req, (data) => {
+      if (starRevision(req, data) !== revision) return;
+      const all = { ...watchlistOf(data) };
+      for (const { type, id, name, wanted } of edits) {
+        if (id.length > WATCHLIST_ID_MAX) return;
+        const key = type + ":" + id;
+        if (!wanted) delete all[key];
+        else if (!Object.hasOwn(all, key)) all[key] = { type, id, name: name.slice(0, WATCHLIST_NAME_MAX), addedAt: new Date().toISOString() };
+      }
+      if (Object.keys(all).length > WATCHLIST_LIMIT) return;
+      data.watchlist = all;
+      applied = true;
+    });
+    res.json({ applied });
+  }));
+
   app.post("/api/watchlist", asyncRoute(async (req, res) => {
     const type = String(req.body.type ?? "movie");
     const id = String(req.body.id ?? "").trim();
@@ -1601,8 +1626,8 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       results.push({ id, outcome: "invalid" });
       const parsed = (typeof event.at === "string" ? Date.parse(event.at) : Number.NaN) - ahead;
       if (!Number.isFinite(parsed) || parsed < now - OFFLINE_PROGRESS_MAX_AGE_MS) return;
-      if (event.kind !== "progress" && event.kind !== "forget" && event.kind !== "watched") return;
-      if (event.kind === "progress" && prefsOf(req).trackProgress === false) {
+      if (event.kind !== "progress" && event.kind !== "remote-progress" && event.kind !== "forget" && event.kind !== "watched") return;
+      if ((event.kind === "progress" || event.kind === "remote-progress") && prefsOf(req).trackProgress === false) {
         results[index] = { id, outcome: "applied" };
         return;
       }
@@ -1616,10 +1641,31 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       | { index: number; event: Record<string, unknown>; at: Date; kind: "forget"; prepared: PreparedProgressForget }
       | { index: number; event: Record<string, unknown>; at: Date; kind: "watched"; prepared: PreparedWatched };
     const operations: OfflineOperation[] = [];
+    const remoteProgress: Array<OfflineRemoteProgress & { index: number }> = [];
     for (const candidate of candidates) {
       const { index, event, at } = candidate;
       try {
-        if (event.kind === "progress") {
+        if (event.kind === "remote-progress") {
+          const body = event.body;
+          if (!body || typeof body !== "object" || Array.isArray(body)
+            || typeof event.key !== "string" || typeof (body as { key?: unknown }).key !== "string"
+            || event.key !== (body as { key: string }).key
+            || !/^remote:[0-9a-f]{64}$/.test(event.key)
+            || typeof (body as { libraryId?: unknown }).libraryId !== "string"
+            || typeof (body as { itemId?: unknown }).itemId !== "string"
+            || typeof (body as { position?: unknown }).position !== "number"
+            || !Number.isFinite((body as { position: number }).position)
+            || (body as { position: number }).position < 0
+            || typeof (body as { duration?: unknown }).duration !== "number"
+            || !Number.isFinite((body as { duration: number }).duration)
+            || (body as { duration: number }).duration < 0) invalid();
+          const report = body as { libraryId: string; itemId: string; position: number; duration: number };
+          remoteProgress.push({
+            index, id: event.id as string,
+            libraryId: report.libraryId, itemId: report.itemId,
+            progressKey: event.key as string, position: report.position, duration: report.duration, at,
+          });
+        } else if (event.kind === "progress") {
           const body = event.body;
           const key = event.key;
           if (!body || typeof body !== "object" || Array.isArray(body)
@@ -1668,7 +1714,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       }
     }
 
-    if (operations.length === 0) return void res.json({ results });
+    if (operations.length === 0 && remoteProgress.length === 0) return void res.json({ results });
     let queued = 0;
     let saved = false;
     const titles = new Set<string>();
@@ -1738,6 +1784,15 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     if (saved) {
       if (queued) trackerQueued(viewer.id);
       if (titles.size) await remotePersonal.forgetTitlePositions(viewer.id, titles);
+    }
+    if (remoteProgress.length) {
+      const answers = await remotePersonal.applyOfflineProgress(
+        authorityOf(req),
+        remoteProgress.map(({ index: _index, ...event }) => event),
+      );
+      answers.forEach((answer, index) => {
+        results[remoteProgress[index]!.index] = { id: answer.id, outcome: answer.outcome };
+      });
     }
     res.json({ results });
   }));
@@ -2285,11 +2340,13 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
    *  catalogue stars with no local copy (newest `addedAt` first). A catalogue star whose
    *  identified local copy exists folds into that copy, which then answers both filters. */
   app.get("/api/favorites", asyncRoute(async (req, res) => {
-    res.json(await favoritesPage(req, {
+    const revision = req.query.offline === "1" && !currentUser(req)?.child ? starRevision(req, dataOf(req)) : undefined;
+    const page = await favoritesPage(req, {
       filter: parseFavoriteFilter(req.query.filter),
       skip: Math.max(0, Number(req.query.skip) || 0),
       limit: Math.max(1, Math.min(120, Number(req.query.limit) || 60)),
-    }));
+    });
+    res.json(revision ? { ...page, membershipRevision: revision } : page);
   }));
 
   const libraryResumeItems = async (req: express.Request, options: ResumeRowOptions = {}): Promise<ResumePage> => {

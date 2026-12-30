@@ -1,3 +1,4 @@
+import { usePocketMembership } from "./PocketMembership";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { placesOutdated, usePagePlace } from "./page-places";
 import {
@@ -222,6 +223,10 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
     void reread(selectedId, shown.current.length).catch(() => undefined);
   }, [covered, selectedId, loadOverview, reread]);
 
+  const organize = usePocketMembership(() => {
+    if (selectedId) void reread(selectedId, items.length).catch((failure) => setError(describeError(failure)));
+    openOverview();
+  });
   const loadMore = useCallback(async () => {
     if (!selectedId || !current || loadMoreBusy.current || items.length >= total) return;
     loadMoreBusy.current = true;
@@ -521,6 +526,7 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
   }
 
   return <div className="favorites-view lists-view list-detail-view">
+    {pocket && organize.dialog}
     {pocket && show && <EpisodeLaterDialog show={show} close={() => setShow(undefined)}/>}
     <button type="button" data-back="" className="lists-back" onClick={() => { changes.current += 1; setOutsideNotice(""); setSelectedId(null); }}><ChevronLeft/> {t("lists.back")}</button>
     {outsideNotice && <p className="notice" role="status">{outsideNotice}</p>}
@@ -579,6 +585,7 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
             {items.map((item, index) => {
               const menu = menuFor === itemKey(item);
               const later = pocket ? pocketLaterState(kept, item) : undefined;
+              const edit = pocket && organize.action(item, () => setMenuFor(null));
               const choice = pocket ? laterShow(kept, item) : undefined;
               const here = later?.here ?? item.here;
               const unavailable = pocket && !here;
@@ -601,13 +608,13 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
                       <button type="button" className="danger" disabled={moving !== null} onClick={() => void remove(item)}><Trash2/>{t("lists.remove")}</button>
                     </>,
                   } : undefined
-                : later && (choice || later.request && !later.here) ? {
+                : later && (edit || choice || later.request && !later.here) ? {
                     label: t("home.menu", { title: item.name }),
                     open: menu,
                     onToggle: () => setMenuFor(menu ? null : itemKey(item)),
-                    children: choice
+                    children: <>{edit}{choice
                     ? <button type="button" onClick={() => { setMenuFor(null); setShow(choice); }}><Download/> {t("pocket.pickEpisode")}</button>
-                    : <PocketLaterAction later={later} onDone={() => setMenuFor(null)}/>,
+                    : !later.here && <PocketLaterAction later={later} onDone={() => setMenuFor(null)}/>}</>,
                   } : undefined;
               return <OverviewCard key={itemKey(item)} className={`list-title-tile${unavailable ? " pocket-unsaved" : ""}`} open={
                 <button type="button" className="browse-open" aria-disabled={unavailable ? "true" : undefined}

@@ -62,6 +62,8 @@ interface Harness {
   clearedTitles: string[];
   forgottenTitles: string[][];
   notedMarks: unknown[];
+  /** Offline media-server positions handed to the account-state writer. */
+  offlineRemote: Array<Record<string, unknown>>;
   /** How many writes reached `updateData`, so a single-operation forget can be counted. */
   updates: number;
   /** How many update helpers actually changed the account. */
@@ -99,6 +101,7 @@ const mount = async (libraries: LibraryRecord[] = [], backing?: Store): Promise<
   const clearedTitles: string[] = [];
   const forgottenTitles: string[][] = [];
   const notedMarks: unknown[] = [];
+  const offlineRemote: Harness["offlineRemote"] = [];
   let updates = 0;
   let mutations = 0;
   let beforeUpdateUnlessUnchanged: Harness["beforeUpdateUnlessUnchanged"];
@@ -224,6 +227,10 @@ const mount = async (libraries: LibraryRecord[] = [], backing?: Store): Promise<
       },
       ratedIds: (_data: unknown, _type: unknown, ids: string[]) => ids,
       forgetTitlePositions: async (_userId: string | undefined, keys: ReadonlySet<string>) => { forgottenTitles.push([...keys]); },
+      applyOfflineProgress: async (_authority: unknown, events: Array<Record<string, unknown>>) => {
+        offlineRemote.push(...events);
+        return events.map((event) => ({ id: event.id, outcome: "applied" }));
+      },
       cards: async (_authority: unknown, options: { filter: string; skip?: number; limit?: number }) => {
         remoteCalls.push({ filter: options.filter, skip: options.skip ?? 0, limit: options.limit ?? 60 });
         const skip = options.skip ?? 0;
@@ -274,6 +281,7 @@ const mount = async (libraries: LibraryRecord[] = [], backing?: Store): Promise<
     clearedTitles,
     forgottenTitles,
     notedMarks,
+    offlineRemote,
     get updates() { return updates; },
     get mutations() { return mutations; },
     get beforeUpdateUnlessUnchanged() { return beforeUpdateUnlessUnchanged; },
@@ -744,6 +752,35 @@ test("POST /api/progress/offline enforces the batch limits and reports bad event
   });
   assert.equal((harness.data(ALICE).progress["movie:tt1"] as StoredProgress).updatedAt, recent);
   assert.equal((harness.data(ALICE).progress["movie:tt5"] as StoredProgress).updatedAt, recent);
+});
+
+test("POST /api/progress/offline keeps generic progress and gives a remote position its own event time", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const at = new Date(Date.now() - 60_000).toISOString();
+  const remote = `remote:${"a".repeat(64)}`;
+  const response = await api(harness.base, "/api/progress/offline", {
+    method: "POST",
+    user: ALICE,
+    body: {
+      events: [
+        { id: "account", kind: "progress", key: "movie:tt1", at, body: { key: "movie:tt1", position: 90, duration: 600, title: "Heat" } },
+        { id: "remote", kind: "remote-progress", key: remote, at,
+          body: { key: remote, libraryId: "rlib_a", itemId: "plex-item", position: 75, duration: 600 } },
+      ],
+    },
+  });
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { results: [
+    { id: "account", outcome: "applied" },
+    { id: "remote", outcome: "applied" },
+  ] });
+  assert.equal((harness.data(ALICE).progress["movie:tt1"] as StoredProgress).position, 90);
+  assert.deepEqual(harness.offlineRemote, [{
+    id: "remote", libraryId: "rlib_a", itemId: "plex-item", progressKey: remote,
+    position: 75, duration: 600, at: new Date(at),
+  }]);
 });
 
 test("POST /api/progress/offline applies events by time and answers in request order with one write", async (t) => {
@@ -3764,4 +3801,20 @@ test("the generic progress map refuses the reserved remote prefix end to end", a
 
   const remove = await api(harness.base, `/api/progress/${encodeURIComponent(key)}`, { method: "DELETE", user: ALICE });
   assert.equal(remove.status, 404, "deleting a remote key touches nothing");
+});
+
+test("offline catalogue stars reject a changed snapshot and cross-account replay", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const snapshot = await api(harness.base, "/api/favorites?offline=1", { user: ALICE });
+  const { membershipRevision: revision } = await snapshot.json() as { membershipRevision: string };
+  const entry = { type: "movie", id: "tt9", name: "Film", wanted: true };
+  const edit = (user: typeof ALICE | typeof BOB, wanted: boolean) => api(harness.base, "/api/watchlist/offline", {
+    user, method: "POST", body: { revision, edits: [{ ...entry, wanted }] },
+  });
+  assert.deepEqual(await (await edit(ALICE, true)).json(), { applied: true });
+  assert.deepEqual(await (await edit(ALICE, false)).json(), { applied: false });
+  assert.deepEqual(await (await edit(BOB, true)).json(), { applied: false });
+  assert.ok(harness.data(ALICE).watchlist["movie:tt9"]);
+  assert.ok(!harness.data(BOB).watchlist["movie:tt9"]);
 });

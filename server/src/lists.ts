@@ -1,3 +1,4 @@
+import { membershipVersion, type MembershipEdit } from "./offline-membership.js";
 import { randomBytes } from "node:crypto";
 import { AppError } from "./errors.js";
 import { MEDIA_SERVER_KINDS, type MediaServerKind } from "./media-server-types.js";
@@ -674,6 +675,42 @@ export class ListStore {
       this.itemsByList.set(listId, [...stored, ...wanted]);
       this.listsById.set(listId, { ...list, updatedAt: now });
       return wanted.length;
+    });
+  }
+
+  membershipRevision(listId: string): string {
+    const list = this.listOrThrow(listId);
+    return membershipVersion(list.ownerId, listId, [list.updatedAt, this.itemsByList.get(listId) ?? []]);
+  }
+
+  async editOffline(listId: string, owner: string, revision: string, edits: MembershipEdit[], now: string): Promise<boolean> {
+    return this.serialized(async () => {
+      this.requireDatabase();
+      const list = this.listOrThrow(listId);
+      if (list.ownerId !== owner || list.source || this.membershipRevision(listId) !== revision) return false;
+      const stored = this.itemsByList.get(listId) ?? [];
+      let position = stored.reduce((max, row) => Math.max(max, row.position), -1) + 1;
+      const next = new Map(stored.map((row) => [itemKey(row), row]));
+      const statements: Statement[] = [];
+      for (const { type, id: titleId, name, wanted } of edits) {
+        const key = itemKey({ type, titleId });
+        if (next.has(key) === wanted) continue;
+        if (wanted) {
+          const row = { type, titleId, name, origins: { catalog: true, remote: [] }, position: position++, addedAt: now };
+          next.set(key, row);
+          statements.push({ sql: ITEM_UPSERT, params: [listId, type, titleId, name, null, null, JSON.stringify(row.origins), row.position, now] });
+        } else {
+          next.delete(key);
+          statements.push({ sql: "DELETE FROM list_items WHERE list_id = ? AND type = ? AND title_id = ?", params: [listId, type, titleId] });
+        }
+      }
+      if (next.size > LIST_LIMITS.items) return false;
+      if (!statements.length) return true;
+      statements.push({ sql: "UPDATE lists SET updated_at = ? WHERE id = ?", params: [now, listId] });
+      await this.database!.batch(statements);
+      this.itemsByList.set(listId, [...next.values()]);
+      this.listsById.set(listId, { ...list, updatedAt: now });
+      return true;
     });
   }
 

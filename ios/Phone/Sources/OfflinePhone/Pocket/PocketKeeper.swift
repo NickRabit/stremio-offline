@@ -1372,6 +1372,7 @@ public enum PocketNews: Sendable {
         title["libraryId"] = draft.libraryId
         let hints = (draft.source["behaviorHints"].isObject ? draft.source["behaviorHints"] : .object([:])).with("filename", .string(filename))
         title["source"] = draft.source.with("behaviorHints", hints)
+        if let remote = stableRemote(draft.source["remoteItem"]) { title["offlineRemote"] = remote }
         title["identity"] = draft.identity
         title["gallery"] = draft.gallery
         title["about"] = draft.about
@@ -2180,6 +2181,15 @@ public enum PocketNews: Sendable {
             guard !retired, !Task.isCancelled, sessionTurn == client.cookiesTurn else { return }
             found[key] = try? await ask("/api/progress/" + Self.encoded(key), timeout: timeout)
         }
+        let remote = await readRemotePlaces(of: asked, timeout: timeout)
+        for one in remote {
+            for id in one.titles {
+                guard let title = asked.first(where: { $0.id == id }), let row = one.row,
+                      let current = store.title(id), current.progressKey == title.progressKey, current.path == title.path else { continue }
+                let key = title.progressKey
+                if (found[key]?["updatedAt"].words ?? "") < row["updatedAt"].words { found[key] = row }
+            }
+        }
         guard !retired, !Task.isCancelled, sessionTurn == client.cookiesTurn else { return }
         var renamed: [PocketTitle] = []
         store.change("progress") { rows in
@@ -2210,7 +2220,61 @@ public enum PocketNews: Sendable {
             }
             return .object(known)
         }
+        for one in remote {
+            for id in one.titles {
+                guard let title = asked.first(where: { $0.id == id }), let current = store.title(id),
+                      current.progressKey == title.progressKey, current.path == title.path,
+                      current["offlineRemote"] != one.binding else { continue }
+                var bound = current
+                bound["offlineRemote"] = one.binding
+                if !store.put(bound) { Comparison.current?.isWhole = false }
+            }
+        }
         if !renamed.isEmpty { await readPlaces(of: renamed, timeout: timeout) }
+    }
+
+    /// Reads the account's own remote record for a downloaded original. Only the server-issued
+    /// key is stored as its identity; old servers without the read route simply keep generic
+    /// account progress. These reads run at comparison time, never for every playback tick.
+    private func readRemotePlaces(of asked: [PocketTitle], timeout: TimeInterval) async
+        -> [(titles: [String], row: JSON?, binding: JSON)] {
+        var order: [String] = []
+        var groups: [String: (reference: JSON, titles: [String])] = [:]
+        for title in asked {
+            guard let reference = remoteReference(title) else { continue }
+            let id = reference["libraryId"].words + "\u{0}" + reference["itemId"].words
+            if groups[id] == nil {
+                order.append(id)
+                groups[id] = (reference, [title.id])
+            } else {
+                groups[id]!.titles.append(title.id)
+            }
+        }
+        var found: [(titles: [String], row: JSON?, binding: JSON)] = []
+        let sessionTurn = client.cookiesTurn
+        for id in order {
+            guard !retired, !Task.isCancelled, sessionTurn == client.cookiesTurn, let group = groups[id] else { break }
+            let library = group.reference["libraryId"].words, item = group.reference["itemId"].words
+            do {
+                let answer = try await ask("/api/remote-libraries" + Self.parts(library, "items", item, "state"), timeout: timeout)
+                guard let key = stableRemoteKey(answer["key"].text) else { continue }
+                var binding: [String: JSON] = ["libraryId": .string(library), "itemId": .string(item), "progressKey": .string(key)]
+                if let source = group.reference["mediaSourceId"].text, !source.isEmpty { binding["mediaSourceId"] = .string(source) }
+                var row: JSON?
+                if let position = answer["position"].double, let duration = answer["duration"].double,
+                   position >= 5, duration > 0, position / duration < PocketServer.done,
+                   answer["watched"].isTrue != true, answer["updatedAt"].text != nil {
+                    row = ["position": .number(position), "duration": .number(duration), "updatedAt": answer["updatedAt"]]
+                }
+                found.append((group.titles, row, .object(binding)))
+            } catch let error as ApiError where [400, 403, 404, 405].contains(error.status) {
+                continue
+            } catch {
+                Comparison.current?.isWhole = false
+                break
+            }
+        }
+        return found
     }
 
     /// The account and what surrounds the films. Read whenever the server is there.
@@ -2308,7 +2372,32 @@ public enum PocketNews: Sendable {
     private func progressKeys(_ title: PocketTitle) -> Set<String> {
         var keys: Set<String> = [title.progressKey, "file:" + title.path]
         if let (type, id) = title.subject { keys.insert(type + ":" + id) }
+        if let key = remoteReference(title)?["progressKey"].text { keys.insert(key) }
         return keys
+    }
+
+    private func stableRemoteKey(_ key: String?) -> String? {
+        guard let key, key.hasPrefix("remote:"), key.count == 71 else { return nil }
+        let hex = CharacterSet(charactersIn: "0123456789abcdef")
+        guard key.dropFirst(7).unicodeScalars.allSatisfy({ hex.contains($0) }) else { return nil }
+        return key
+    }
+
+    private func stableRemote(_ remote: JSON) -> JSON? {
+        guard let key = stableRemoteKey(remote["progressKey"].text),
+              let library = remote["libraryId"].text, !library.isEmpty,
+              let item = remote["itemId"].text, !item.isEmpty else { return nil }
+        var kept: [String: JSON] = ["libraryId": .string(library), "itemId": .string(item), "progressKey": .string(key)]
+        if let source = remote["mediaSourceId"].text, !source.isEmpty { kept["mediaSourceId"] = .string(source) }
+        return .object(kept)
+    }
+
+    private func remoteReference(_ title: PocketTitle) -> JSON? {
+        if let stable = stableRemote(title["offlineRemote"]) { return stable }
+        let remote = title["wish"]["remote"]
+        guard let library = remote["libraryId"].text, !library.isEmpty,
+              let item = remote["itemId"].text, !item.isEmpty else { return nil }
+        return ["libraryId": .string(library), "itemId": .string(item)]
     }
 
     private func showName(_ title: PocketTitle) -> String? {

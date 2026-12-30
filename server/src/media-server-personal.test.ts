@@ -74,7 +74,7 @@ const provider = (server: FakeServer): MediaServerProvider => {
     },
     versions: async (_t, _a, itemId) => { await run("versions"); return structuredClone(server.versionsOf[itemId] ?? []); },
     playbackInfo: async () => { throw new MediaServerError("invalid-input", "unused"); },
-    reportPlayback: async () => { throw new MediaServerError("invalid-input", "unused"); },
+    reportPlayback: async () => { await run("reportPlayback"); throw new MediaServerError("invalid-input", "unused"); },
   };
 };
 const transport: MediaServerTransport = {
@@ -877,6 +877,104 @@ test("repeated local progress over one item costs the provider nothing inside th
     assert.equal(providerCalls(harness, "detail"), read.detail);
     assert.equal(JSON.stringify(harness.store.userData(ADA).remoteMedia).includes('"position":20'), true, "and the write landed in the state");
   });
+});
+
+test("offline remote progress keeps resume in the account state without replaying a player report", async () => {
+  await withHarness(async (harness) => {
+    const at = new Date(Date.now() - 60_000);
+    const progressKey = remoteProgressKey({
+      provider: "jellyfin", serverId: "server-1", accountId: "account-1", itemId: "m1",
+    });
+    const answers = await harness.personal.applyOfflineProgress(harness.admin, [{
+      id: "offline-1", libraryId: harness.libraryId, itemId: "m1", progressKey,
+      position: 120, duration: 600, at,
+    }]);
+
+    assert.deepEqual(answers, [{ id: "offline-1", outcome: "applied" }]);
+    assert.equal(recordOf(harness, "m1")?.position, 120);
+    assert.equal(recordOf(harness, "m1")?.updatedAt, at.toISOString());
+    assert.equal(recordOf(harness, "m1")?.unsent, undefined);
+    assert.deepEqual(harness.store.userData(ADA).progress, {}, "the generic account progress stays independent");
+    assert.equal(providerCalls(harness, "reportPlayback"), 0, "an expired playback session is never replayed");
+    assert.equal(providerCalls(harness, "detail"), 1, "the live item proves its binding once");
+  });
+});
+
+test("offline remote progress is idempotent and refuses a position an online write has replaced", async () => {
+  await withHarness(async (harness) => {
+    const progressKey = remoteProgressKey({
+      provider: "jellyfin", serverId: "server-1", accountId: "account-1", itemId: "m1",
+    });
+    const event = (id: string, position: number, at: Date) => ({
+      id, libraryId: harness.libraryId, itemId: "m1", progressKey, position, duration: 600, at,
+    });
+    const first = new Date(Date.now() - 120_000);
+    assert.equal((await harness.personal.applyOfflineProgress(harness.admin, [event("one", 120, first)]))[0]!.outcome, "applied");
+    assert.equal((await harness.personal.applyOfflineProgress(harness.admin, [event("one", 120, first)]))[0]!.outcome, "older");
+    assert.equal((await harness.personal.applyOfflineProgress(harness.admin, [event("older", 30, new Date(first.getTime() - 1_000))]))[0]!.outcome, "older");
+    assert.equal(recordOf(harness, "m1")?.position, 120);
+
+    await harness.personal.patch(harness.admin, harness.libraryId, "m1", { position: 300, duration: 600, final: true });
+    const changed = new Date(recordOf(harness, "m1")!.updatedAt as string);
+    assert.equal((await harness.personal.applyOfflineProgress(harness.admin, [event("stale", 240, new Date(changed.getTime() - 1_000))]))[0]!.outcome, "older");
+    assert.equal(recordOf(harness, "m1")?.position, 300, "the later online write remains");
+    const clear = { ...event("clear", 0, new Date(changed.getTime() + 1_000)), duration: 0 };
+    assert.equal((await harness.personal.applyOfflineProgress(harness.admin, [clear]))[0]!.outcome, "applied");
+    assert.equal(recordOf(harness, "m1")?.position, 0);
+    assert.equal(recordOf(harness, "m1")?.duration, 0);
+  });
+});
+
+test("offline remote progress binds the live library and account and coalesces resolution for one item", async () => {
+  await withHarness(async (harness) => {
+    const progressKey = remoteProgressKey({
+      provider: "jellyfin", serverId: "server-1", accountId: "account-1", itemId: "m1",
+    });
+    const start = Date.now() - 120_000;
+    const events = Array.from({ length: 40 }, (_, index) => ({
+      id: `tick-${index}`, libraryId: harness.libraryId, itemId: "m1", progressKey,
+      position: 30 + index, duration: 600, at: new Date(start + index * 1_000),
+    }));
+    const details = countDetails(harness);
+    const answers = await harness.personal.applyOfflineProgress(harness.admin, events);
+    assert.equal(answers.at(-1)?.outcome, "applied");
+    assert.equal(recordOf(harness, "m1")?.position, 69);
+    assert.equal(details(), 1, "all positions for one item share the binding proof");
+    assert.equal(providerCalls(harness, "reportPlayback"), 0);
+
+    const wrong = await harness.personal.applyOfflineProgress(harness.admin, [{
+      ...events[0]!, id: "wrong-key", progressKey: `remote:${"0".repeat(64)}`,
+      at: new Date(start + 50_000),
+    }]);
+    assert.equal(wrong[0]!.outcome, "older");
+    const bob = await harness.personal.applyOfflineProgress(harness.bob, [{ ...events[0]!, id: "bob" }]);
+    assert.equal(bob[0]!.outcome, "invalid", "another account cannot reach the administrator's library");
+  });
+});
+
+test("offline remote progress keeps Plex's library namespace in the stable key", async () => {
+  const uuid = "plex-section-a";
+  await withHarness(async (harness) => {
+    await withPlexReady(async () => {
+      const identity = { provider: "plex" as const, serverId: "server-1", accountId: "account-1", itemId: "m1", libraryNamespace: uuid };
+      const progressKey = remoteProgressKey(identity);
+      const at = new Date(Date.now() - 60_000);
+      const answer = await harness.personal.applyOfflineProgress(harness.admin, [{
+        id: "plex", libraryId: harness.libraryId, itemId: "m1", progressKey, position: 80, duration: 600, at,
+      }]);
+
+      assert.equal(answer[0]!.outcome, "applied");
+      assert.equal(recordOf(harness, "m1")?.key, progressKey);
+      assert.equal(recordOf(harness, "m1")?.libraryUuid, uuid);
+      const withoutLibrary = remoteProgressKey({ ...identity, libraryNamespace: "another-section" });
+      const stale = await harness.personal.applyOfflineProgress(harness.admin, [{
+        id: "wrong-library", libraryId: harness.libraryId, itemId: "m1", progressKey: withoutLibrary,
+        position: 120, duration: 600, at: new Date(at.getTime() + 1_000),
+      }]);
+      assert.equal(stale[0]!.outcome, "older");
+      assert.equal(recordOf(harness, "m1")?.position, 80);
+    });
+  }, { provider: "plex", remoteUuid: uuid });
 });
 
 test("an unchanged final media-server report flushes the deferred position before answering", async () => {

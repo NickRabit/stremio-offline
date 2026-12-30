@@ -70,6 +70,7 @@ const ALLOWED: Array<[string, string]> = [
   ["POST", "/auth/pair/deny"],
   ["GET", "/watchlist"],
   ["POST", "/watchlist"],
+  ["POST", "/watchlist/offline"],
   ["GET", "/progress"],
   ["GET", "/progress/movie:tt1254207"],
   ["POST", "/progress"],
@@ -138,6 +139,7 @@ const ALLOWED: Array<[string, string]> = [
   ["PATCH", "/lists/lst_123456789012"],
   ["DELETE", "/lists/lst_123456789012"],
   ["POST", "/lists/lst_123456789012/items"],
+  ["POST", "/lists/lst_123456789012/offline"],
   ["DELETE", "/lists/lst_123456789012/items/movie/tt1254207"],
   ["PUT", "/lists/lst_123456789012/order"],
   ["PUT", "/lists/lst_123456789012/pin"],
@@ -526,6 +528,8 @@ const CHILD_CATALOGUE_EXTRA: Array<[string, string]> = [
 ];
 
 const CHILD_REFUSED: Array<[string, string]> = [
+  ["POST", "/watchlist/offline"],
+  ["POST", "/lists/lst_123456789012/offline"],
   ["POST", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/deletion"],
   ["POST", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/matches"],
   ["POST", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/match"],

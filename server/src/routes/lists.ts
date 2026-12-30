@@ -1,3 +1,4 @@
+import { membershipEdits } from "../offline-membership.js";
 import type express from "express";
 import type { FetchLike } from "../debrid.js";
 import { AppError } from "../errors.js";
@@ -448,6 +449,8 @@ export function registerListRoutes(app: express.Application, deps: ListRouteDeps
     const offset = Number.isSafeInteger(offsetValue) && offsetValue >= 0 ? offsetValue : 0;
     const limit = Number.isSafeInteger(limitValue) && limitValue >= 1 ? Math.min(limitValue, 200) : 60;
     res.json({
+      ...(req.query.offline === "1" && access.own && !access.list.source && !user.child
+        ? { membershipRevision: deps.lists.membershipRevision(access.list.id) } : {}),
       list: summary(access.list, access.own, access.pinned, view),
       items: items.slice(offset, offset + limit).map((item) => itemView(item, view, access.own)),
       total: items.length,
@@ -498,6 +501,16 @@ export function registerListRoutes(app: express.Application, deps: ListRouteDeps
     await deps.lists.remove(list.id);
     await deps.listsRemoved([list.id]);
     res.status(204).end();
+  }));
+
+  app.post("/api/lists/:id/offline", asyncRoute(async (req, res) => {
+    const { user } = actor(req);
+    if (!deps.lists.persistent) throw listsUnavailable();
+    const list = owner(user, String(req.params.id));
+    assertEditable(list);
+    const { revision, edits } = membershipEdits(req.body);
+    const applied = await deps.lists.editOffline(list.id, user.id, revision, edits, nowOf().toISOString());
+    res.json({ applied });
   }));
 
   app.post("/api/lists/:id/items", asyncRoute(async (req, res) => {

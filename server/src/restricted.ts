@@ -78,6 +78,7 @@ export const ALLOWED_MUTATIONS: Rule[] = [
   { method: "POST", pattern: /^\/auth\/two-factor\/setup$/ },
   { method: "POST", pattern: /^\/auth\/two-factor\/enable$/ },
   { method: "POST", pattern: /^\/watchlist$/ },
+  { method: "POST", pattern: /^\/watchlist\/offline$/ },
   { method: "PATCH", pattern: /^\/views$/ },
   { method: "PATCH", pattern: /^\/search\/preferences$/ },
   { method: "POST", pattern: /^\/search\/history$/ },

@@ -30,6 +30,23 @@ public final class SystemEngine: Engine {
     private var names = false
     private var opening: Task<Void, Never>?
     private var pictureCheck: Task<Void, Never>?
+    private struct Seek {
+        let to: Double
+        let exact: Bool
+        let turn: Int
+        let number: Int
+        let item: AVPlayerItem
+    }
+    private lazy var seeksInFlight = LatestWork<Seek> { [weak self] seek in
+        guard let self, seek.turn == turn, seek.number == seeks, seek.item === player.currentItem else { return }
+        let slack = seek.exact ? CMTime.zero : Self.time(0.5)
+        await player.seek(to: Self.time(seek.to), toleranceBefore: slack, toleranceAfter: slack)
+        guard seek.turn == turn, seek.number == self.seeks, seek.item === player.currentItem else { return }
+        ready = true
+        happened(.time(seek.item.currentTime().seconds))
+        // A film that has ended stands still even after a move back.
+        if wanted, player.rate == 0 { play() }
+    }
     private var checkedPicture = false
     private var watches: [NSKeyValueObservation] = []
     private var notes: [NSObjectProtocol] = []
@@ -262,6 +279,8 @@ public final class SystemEngine: Engine {
         turn += 1
         opening?.cancel()
         pictureCheck?.cancel()
+        seeksInFlight.discardWaiting()
+        player.currentItem?.cancelPendingSeeks()
         pictureCheck = nil
         checkedPicture = false
         expectsPicture = false
@@ -299,16 +318,8 @@ public final class SystemEngine: Engine {
         guard opened else { return }
         let mine = turn, which = seeks
         ready = false
-        Task {
-            let slack = exact ? CMTime.zero : Self.time(0.5)
-            await player.seek(to: Self.time(at), toleranceBefore: slack, toleranceAfter: slack)
-            // A newer move took over; it reports instead.
-            guard mine == turn, which == seeks, item === player.currentItem else { return }
-            ready = true
-            happened(.time(item.currentTime().seconds))
-            // A film that has ended stands still even after a move back.
-            if wanted, player.rate == 0 { play() }
-        }
+        if !seeksInFlight.isIdle { item.cancelPendingSeeks() }
+        seeksInFlight.submit(Seek(to: at, exact: exact, turn: mine, number: which, item: item))
     }
 
     public func setSpeed(_ speed: Double) {
