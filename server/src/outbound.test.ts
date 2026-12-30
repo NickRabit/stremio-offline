@@ -382,6 +382,20 @@ test("a trial of one installation does not hold up another", async () => {
   assert.equal(row(guard, WEB.name)?.state, "closed");
 });
 
+test("a trial a person gave up leaves the addon paused for the background, and says so", async () => {
+  const { guard, advance } = harness();
+  await fails(guard, WEB, reply(503), 3);
+  const gone = new AbortController();
+  const left = ask(guard, WEB, () => new Promise<Response>(() => undefined), true, gone.signal);
+  gone.abort();
+  await assert.rejects(left);
+  assert.equal(guard.closedFor("shared.example", WEB.key), 30_000);
+  await assert.rejects(ask(guard, WEB, async () => jsonReply()), GuardRejection);
+  advance(30_000);
+  assert.equal(guard.closedFor("shared.example", WEB.key), 0);
+  await ask(guard, WEB, async () => jsonReply());
+});
+
 test("a host nobody can connect to is out for every installation", async () => {
   const { guard } = harness();
   await fails(guard, WEB, refused, 2);

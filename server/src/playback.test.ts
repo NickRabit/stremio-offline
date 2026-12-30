@@ -1212,6 +1212,8 @@ test("a file asked for says whether it came, one its host refuses says nothing",
   assert.deepEqual(await told(60, 504), [false], "once, when the wait is over");
   assert.deepEqual(await told(5_000, () => { throw new Error("connect ECONNREFUSED"); }), [false]);
   assert.deepEqual(await told(5_000, 404), []);
+  const later = () => new Response(null, { status: 503, headers: { "retry-after": "120" } });
+  assert.deepEqual(await told(5_000, later), [], "a host that names a time is only preparing the file");
   assert.deepEqual(await told(5_000, () => { throw new OfflineError(); }), []);
 });
 

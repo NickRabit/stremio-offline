@@ -77,22 +77,27 @@ async function askSource(stream: StreamItem, timeoutMs: number, signal?: AbortSi
 /** Asks for a link the host is still preparing until it is there. The request stays open, because some hosts start over
  *  when it is dropped. It asks for the whole file, as FFmpeg does: a host can be silent about a single byte only. */
 export async function linkPrepared(stream: StreamItem, waitMs = LINK_WAIT_MS, pauseMs = LINK_PAUSE_MS, notBefore = 0): Promise<boolean> {
-  return await waitForLink(stream, waitMs, pauseMs, notBefore) === "ready";
+  return (await waitForLink(stream, waitMs, pauseMs, notBefore)).state === "ready";
 }
 
 /** Whether the host of a file still answers for it, given the time a player would give it. */
 export async function hostGivesFiles(stream: StreamItem): Promise<boolean> {
-  const state = await waitForLink(stream);
-  return state === "ready" || state === "refused";
+  return fileCame(await waitForLink(stream)) !== false;
 }
 
-async function waitForLink(stream: StreamItem, waitMs = LINK_WAIT_MS, pauseMs = LINK_PAUSE_MS, notBefore = 0): Promise<SourceAnswer["state"]> {
+/** Undefined for a host that is there but does not have this one file, or names the time it will. */
+const fileCame = ({ state, retryAt }: SourceAnswer): boolean | undefined =>
+  state === "ready" ? true : state === "refused" || retryAt !== undefined ? undefined : false;
+
+async function waitForLink(stream: StreamItem, waitMs = LINK_WAIT_MS, pauseMs = LINK_PAUSE_MS, notBefore = 0): Promise<SourceAnswer> {
+  let last: SourceAnswer = { state: "slow", ...(notBefore ? { retryAt: notBefore } : {}) };
   const until = Date.now() + waitMs;
   for (let pause = pauseMs, next = notBefore; ; pause = Math.min(pause * 2, LINK_PAUSE_MAX_MS)) {
-    if (next >= until || Date.now() >= until) return "slow";
+    if (next >= until || Date.now() >= until) return last;
     if (next > Date.now()) await sleep(next - Date.now());
     const answer = await askSource(stream, Math.max(1, until - Date.now()), undefined, "bytes=0-");
-    if (answer.state !== "slow") return answer.state;
+    if (answer.state !== "slow") return answer;
+    last = answer;
     next = Math.max(Date.now() + pause, answer.retryAt ?? 0);
   }
 }
@@ -923,9 +928,9 @@ export class PlaybackManager {
     const waiting = this.preparing.get(key);
     if (waiting) return waiting;
     const started = Date.now();
-    const pending = waitForLink(stream, this.linkWaitMs, LINK_PAUSE_MS, this.slowLinks.get(key)).then((state) => {
-      const ready = state === "ready";
-      this.fileAsked(stream, state);
+    const pending = waitForLink(stream, this.linkWaitMs, LINK_PAUSE_MS, this.slowLinks.get(key)).then((answer) => {
+      const ready = answer.state === "ready";
+      this.fileAsked(stream, answer);
       this.slowLinks.delete(key);
       if (this.readyLinks.size > 200) this.readyLinks.clear();
       if (ready) this.readyLinks.set(key, Date.now() + LINK_READY_MS);
@@ -1112,7 +1117,7 @@ export class PlaybackManager {
     const { state, retryAt }: SourceAnswer = (this.readyLinks.get(key) ?? 0) > Date.now()
       ? { state: "ready" } : await askSource(stream, REACHABILITY_TIMEOUT_MS, signal);
     // Of a slow one the wait says more.
-    if (state !== "slow") this.fileAsked(stream, state);
+    if (state !== "slow") this.fileAsked(stream, { state });
     if (state !== "ready") {
       if (this.slowLinks.size > 200) this.slowLinks.clear();
       if (state === "slow") this.slowLinks.set(key, retryAt ?? 0);
@@ -1123,9 +1128,9 @@ export class PlaybackManager {
     return probe(this.localUrl(this.proxyPath(stream)), signal);
   }
 
-  /** A file the host answered no about is only gone itself. */
-  private fileAsked(stream: StreamItem, state: SourceAnswer["state"]) {
-    if (state !== "refused") this.onFileAsked?.(stream, state === "ready");
+  private fileAsked(stream: StreamItem, answer: SourceAnswer) {
+    const came = fileCame(answer);
+    if (came !== undefined) this.onFileAsked?.(stream, came);
   }
 
   private hostOf(url?: string) { try { return url ? new URL(url).hostname : undefined; } catch { return undefined; } }

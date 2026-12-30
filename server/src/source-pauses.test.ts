@@ -34,7 +34,51 @@ test("a host that gives out none of three files is not offered, and only it", ()
 test("one file tried again and again is one lost file, whatever its address carries", () => {
   const { pauses, listed } = harness();
   for (let index = 0; index < 5; index += 1) pauses.record(file("same"), false);
+  for (let index = 0; index < 5; index += 1) pauses.record({ ...file(""), url: `https://files.example/dl/token-${index}/same.mkv` }, false);
   assert.equal(listed(), true);
+});
+
+test("files told apart only by what follows the address are different files", () => {
+  const { pauses } = harness();
+  const play = (id: number) => ({ ...file(""), url: `https://files.example/play?id=${id}` });
+  for (let id = 0; id < 3; id += 1) pauses.record(play(id), false);
+  assert.deepEqual(pauses.offered([play(9)]), []);
+});
+
+test("a dead provider does not hide another one behind the same addon and host", async () => {
+  const { state, pauses } = harness();
+  const at = (folder: string, name: string) => ({ ...file(""), url: `https://files.example/config/${folder}/${name}.mkv` });
+  for (const name of ["a", "b", "c"]) pauses.record(at("slow", name), false);
+  const names = () => pauses.offered([at("slow", "d"), at("fine", "d"), at("fine", "e")]).map((stream) => stream.url!.split("/").at(-2));
+  assert.deepEqual(names(), ["fine", "fine"]);
+  pauses.record(at("fine", "e"), true);
+  assert.deepEqual(names(), ["fine", "fine"], "a file of the other one does not bring it back");
+  pauses.record(at("slow", "d"), true);
+  assert.deepEqual(names(), ["slow", "fine", "fine"]);
+  assert.equal(state.asked.length, 0);
+});
+
+test("the server asks for a file that was not lost before, and never without the internet", async () => {
+  const { state, pauses, lose } = harness();
+  lose(3);
+  state.now += 2 * 60_000;
+  const next = [file("film-0"), file("new")];
+  state.online = false;
+  assert.deepEqual(pauses.offered(next), []);
+  assert.equal(state.asked.length, 0);
+  state.online = true;
+  state.answer = async () => { state.online = false; return false; };
+  pauses.offered(next);
+  assert.equal(state.asked[0], next[1]);
+  await settle();
+  assert.equal(pauses.diagnostics()[0]!.opensInSeconds, 0, "an outage of our own does not make the pause longer");
+});
+
+test("a pause nobody asks about any more is forgotten", () => {
+  const { state, pauses, lose } = harness();
+  lose(3);
+  state.now += 2 * 60 * 60_000;
+  assert.deepEqual(pauses.diagnostics(), []);
 });
 
 test("a file that came starts the count again and brings the sources back", () => {

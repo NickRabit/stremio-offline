@@ -94,9 +94,10 @@ What failed decides who is paused:
   valid JSON pauses only the installation it came from. Several addons often share
   one address, and a slow one does not take the others with it. Pictures,
   subtitle files and manifests from that address are counted apart from all of them.
-- A refused connection, a host that does not accept one in time or a name that does
-  not resolve pauses the whole host. After the pause each installation on it gets
-  one probe of its own, and the first answer of any kind puts the host back.
+- A refused connection or a host that does not accept one in time pauses the whole
+  host. After the pause each installation on it gets one probe of its own, and the
+  first answer of any kind puts the host back. A name that does not resolve fails at
+  once each time and pauses nobody else.
 
 A plain 404 never takes an addon out. When the source sends `Retry-After`, that
 decides the pause instead.
@@ -113,13 +114,16 @@ would hold a slot, and stopping playback would look like an outage.
 
 An addon can answer well while the server that holds its files gives out none of
 them. When three different files in a row do not come within half an hour, the
-sources of that addon on that host are left out of the listings for two minutes. An addon with
+sources of that addon on that host are left out of the listings for two minutes.
+Only those are whose address starts the way the lost ones do: with files lost under
+`/webshare/`, sources under `/other/` stay. An addon with
 nothing else to offer then reads as one that did not answer. After the pause the
 server asks for one of the files itself: when the host answers, the sources are
 back, otherwise the pause doubles, up to 15 minutes.
 
 Only a host that is late, cannot be reached or answers 502, 503 or 504 counts. A
-file it refuses is only gone itself, and one that plays puts everything back at once.
+file it refuses is only gone itself, one it promises for later with `Retry-After` is
+only being prepared, and one that plays puts everything back at once.
 Nothing is counted while the server has no internet connection. Downloads are not
 affected.
 

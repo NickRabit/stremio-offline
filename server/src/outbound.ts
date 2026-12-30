@@ -161,8 +161,9 @@ class Breaker {
   private get subject() { return this.addon ? { host: this.host, addon: this.addon.name } : { host: this.host }; }
   private get name() { return this.addon?.name ?? this.host; }
 
+  /** Also while half-open: a person's early trial does not let the background in before its time. */
   remainingMs(): number {
-    return this.state === "open" ? Math.max(0, this.openUntil - this.now()) : 0;
+    return this.state === "closed" ? 0 : Math.max(0, this.openUntil - this.now());
   }
 
   /** Lets a request through or refuses it; true when the request is a trial. */
