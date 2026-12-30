@@ -203,7 +203,7 @@ last matched with the server. New in 0.9.52, and the server needs that version t
 
 From 0.9.72, saving an episode also keeps the catalogue’s episode numbers on this device.
 In **Favourites** or **Lists**, open the series menu and tap **Choose episode**. Pick a season
-and one missing episode, then tap **Download when the server is back**. The app checks the
+and one missing episode, then tap **Add to queue**. The app checks the
 episode again before looking for a source. You can cancel the request in **Downloads**.
 
 The menu appears only for catalogue series with known episodes outside the device and queue.
