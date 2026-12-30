@@ -1573,6 +1573,10 @@ export class SearchSessionManager {
     group: RawGroup,
   ): { type: "movie" | "series"; id: string; name: string; poster?: string } | undefined {
     if ((group.kind !== "movie" && group.kind !== "series") || group.conflict) return undefined;
+    // Joined by its name alone, an addon's title may not be the one the ids name, and nothing on
+    // that page leads back to it. Without a page to open, every client offers the versions.
+    if (idsHaveValue(group.ids) && group.members.some(({ record }) => record.locator.kind === "catalog"
+      && !record.derived && record.year === undefined && !idsHaveValue(validStrongIds(record.ids)))) return undefined;
     const fromLibrary = group.members.some(({ record }) => record.locator.kind === "local" && record.poster === group.view.poster);
     const poster = !fromLibrary ? group.view.poster : group.members
       .map(({ record }) => record.locator.kind === "local" ? record.titlePoster : record.poster)
