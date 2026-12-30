@@ -3384,6 +3384,35 @@ test("GET /api/progress drops the rows whose library the caller has lost", async
   assert.equal(await one.json(), null, "and one row read by key answers as if it were not stored");
 });
 
+test("POST /api/progress/batch answers the keyed read for each unique visible key", async (t) => {
+  const harness = await mount([lost, granted]);
+  t.after(harness.close);
+  const visible = "lib_00000002/Shows/01.mkv";
+  const hidden = "lib_00000001/Films/Heat.mkv";
+  harness.data(ALICE).progress = {
+    "movie:tt1": { position: 40, duration: 600, title: "First", updatedAt: "2026-01-02T10:00:00.000Z" },
+    [`file:${visible}`]: { position: 30, duration: 600, title: "Pilot", path: visible, updatedAt: "2026-01-01T10:00:00.000Z" },
+    [`file:${hidden}`]: { position: 60, duration: 600, title: "Heat", path: hidden, updatedAt: "2026-01-03T10:00:00.000Z" },
+  };
+  const keys = ["movie:tt1", `file:${visible}`, `file:${hidden}`, "remote:tt2", "movie:tt1"];
+
+  const response = await api(harness.base, "/api/progress/batch", { method: "POST", user: ALICE, body: { keys } });
+
+  assert.equal(response.status, 200);
+  const body = await response.json() as { items: Array<{ key: string; progress: unknown }> };
+  assert.deepEqual(body.items.map((item) => item.key), ["movie:tt1", `file:${visible}`, `file:${hidden}`, "remote:tt2"]);
+  for (const item of body.items) {
+    const single = await api(harness.base, `/api/progress/${encodeURIComponent(item.key)}`, { user: ALICE });
+    assert.deepEqual(item.progress, await single.json(), item.key);
+  }
+
+  const refused = await api(harness.base, "/api/progress/batch", {
+    method: "POST", user: ALICE, body: { keys: Array.from({ length: 101 }, (_, index) => `movie:${index}`) },
+  });
+  assert.equal(refused.status, 400);
+  assert.equal((await refused.json() as { messageKey?: string }).messageKey, "err.invalidRequest");
+});
+
 const defaultDownloads = { sort: "order", direction: "asc", status: "", dateField: "createdAt", pageSize: 20 };
 const defaultCatalog = { recentCount: 3, recent: [], hiddenAddons: [], last: null };
 

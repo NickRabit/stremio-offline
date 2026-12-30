@@ -1353,6 +1353,98 @@ final class PocketKeeperTests: XCTestCase {
         XCTAssertEqual(store.read("progress")["movie:older"]["position"], 40)
     }
 
+    func testMeetReadsUniqueProgressKeysInBoundedBatches() async {
+        for count in [1, 20, 100] {
+            let server = FakeServer()
+            let store = PocketStore(root.appending(path: "\(count)"), server: "http://tv.test:8090", account: "ada")
+            store.write("account", ["username": "ada", "role": "admin", "language": "en"])
+            store.write("settings", ["trackProgress": true, "uiLanguage": "en"])
+            store.write("libraries", [["id": "lib_1", "name": "Films", "type": "movie"]])
+            server.on("GET /api/settings", ["uiLanguage": "en"])
+            server.on("GET /api/libraries", [])
+            server.on("POST /api/progress/batch", { request in
+                let body = try! JSON(data: request.httpBody!)
+                return Reply(body: JSON.object([
+                    "items": .array(body["keys"].items.map { ["key": $0, "progress": .null] }),
+                ]).data)
+            })
+            for number in 0..<count {
+                let path = "A/Film\(number).mp4"
+                var title = PocketTitle(path: path, addedAt: "2026-01-01T00:00:00.000Z")
+                title["trail"] = [["kind": "file", "path": .string(path), "label": "Film", "titleType": "movie", "titleId": .string("tt\(number)")]]
+                title.state = .ready
+                store.put(title)
+            }
+            let keeper = keeper(store, server, Carrier())
+
+            await keeper.meet()
+
+            let batches = server.bodies("POST /api/progress/batch")
+            XCTAssertEqual(server.lines.filter { $0.hasPrefix("GET /api/watched/title/") }.count, count)
+            XCTAssertEqual(batches.count, count <= 50 ? 1 : 2, "\(count) titles")
+            XCTAssertEqual(batches.flatMap { $0["keys"].items.map(\.text) }.compactMap { $0 }.count, count * 2)
+            XCTAssertTrue(server.lines.filter { $0.hasPrefix("GET /api/progress/") }.isEmpty)
+        }
+    }
+
+    func testBatchChoosesTheNewestFileAliasAcrossCopies() async {
+        let server = FakeServer(), store = store()
+        _ = version("A/First.mp4", in: store)
+        _ = version("A/Second.mp4", in: store)
+        server.on("GET /api/settings", ["uiLanguage": "en"])
+        server.on("GET /api/libraries", [])
+        server.on("POST /api/progress/batch", ["items": [
+            ["key": "movie:tt1", "progress": .null],
+            ["key": "file:A/First.mp4", "progress": ["position": 10, "updatedAt": "2028-01-01T00:00:00.000Z"]],
+            ["key": "file:A/Second.mp4", "progress": ["position": 80, "updatedAt": "2028-01-02T00:00:00.000Z"]],
+        ]])
+        await keeper(store, server, Carrier()).meet()
+        XCTAssertEqual(server.bodies("POST /api/progress/batch").first?["keys"].items.count, 3)
+        XCTAssertEqual(store.read("progress")["movie:tt1"]["position"], 80)
+    }
+
+    func testAnUnavailableBatchKeepsProgressWithoutRetryingEveryKey() async {
+        let server = FakeServer(), store = store()
+        _ = version("A/Film.mp4", in: store)
+        store.write("progress", ["movie:tt1": ["position": 42, "served": true]])
+        server.on("POST /api/progress/batch", ["messageKey": "err.unavailable"], status: 503)
+        await keeper(store, server, Carrier()).refreshPlace("movie:tt1")
+        XCTAssertEqual(store.read("progress")["movie:tt1"]["position"], 42)
+        XCTAssertEqual(server.bodies("POST /api/progress/batch").count, 1)
+        XCTAssertFalse(server.lines.contains { $0.hasPrefix("GET /api/progress/") })
+    }
+
+    func testAnOldServerIsProbedOnlyOnce() async {
+        let server = FakeServer(), store = store()
+        _ = version("A/Film.mp4", in: store)
+        server.on("POST /api/progress/batch", [:], status: 404)
+        let phone = keeper(store, server, Carrier())
+        await phone.refreshPlace("movie:tt1")
+        await phone.refreshPlace("movie:tt1")
+        XCTAssertEqual(server.bodies("POST /api/progress/batch").count, 1)
+        XCTAssertEqual(server.lines.filter { $0.hasPrefix("GET /api/progress/") }.count, 4)
+    }
+
+    func testABatchWithMissingKeysFallsBackOnlyForThoseKeys() async {
+        let server = FakeServer(), store = store()
+        server.on("POST /api/progress/batch", { request in
+            let body = try! JSON(data: request.httpBody!)
+            return Reply(body: JSON.object([
+                "items": .array(body["keys"].items.prefix(1).map { ["key": $0, "progress": .null] }),
+            ]).data)
+        })
+        let path = "A/Film.mp4"
+        let fileKey = "file:" + path
+        server.on("GET /api/progress/" + fileKey, ["position": 50, "duration": 100, "updatedAt": "2028-01-02T00:00:00.000Z"])
+        _ = version(path, in: store)
+
+        await keeper(store, server, Carrier()).refreshPlace("movie:tt1")
+
+        XCTAssertEqual(store.read("progress")["movie:tt1"]["position"], 50)
+        XCTAssertEqual(server.bodies("POST /api/progress/batch").first?["keys"].items.map(\.text), ["movie:tt1", fileKey])
+        XCTAssertEqual(server.lines.filter { $0.hasPrefix("GET /api/progress/") }, ["GET /api/progress/" + fileKey])
+    }
+
     func testAPlaceTheServerTookAndLaterClearedIsNotKeptHere() async {
         let server = FakeServer(), store = store()
         server.on("GET /api/auth/me", ["username": "ada"])
