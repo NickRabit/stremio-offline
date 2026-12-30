@@ -5,7 +5,7 @@ import type { Viewer } from "./libraries.js";
 import type { Store } from "./store.js";
 import type { AddonOrders, AddonRecord, AddonRole, CatalogDefinition, MetaItem, StremioManifest, StreamItem, SubtitleItem } from "./types.js";
 import { validateRemoteUrl } from "./security.js";
-import { GuardRejection, OutboundError, guardedJson, raceAbort } from "./outbound.js";
+import { GuardRejection, OutboundError, guardedJson, raceAbort, type GuardedAddon } from "./outbound.js";
 import { defaultDownloadSettings } from "./naming.js";
 import { log } from "./logger.js";
 import { normalizeLanguage } from "./language.js";
@@ -26,7 +26,9 @@ const ADDON_MAX_BYTES = 16 * 1024 * 1024;
 
 const notJson = () => new AppError("The addon did not return JSON.", "err.addonNotJson");
 
-async function jsonFetch<T>(rawUrl: string, timeoutMs = TIMEOUT_MS, interactive = false, signal?: AbortSignal): Promise<T> {
+const guardedAs = (addon: AddonRecord): GuardedAddon => ({ key: addon.key, name: addon.manifest.name });
+
+async function jsonFetch<T>(rawUrl: string, addon?: AddonRecord, timeoutMs = TIMEOUT_MS, interactive = false, signal?: AbortSignal): Promise<T> {
   const url = await validateRemoteUrl(rawUrl);
   try {
     return await guardedJson<T>(url.toString(), {
@@ -36,6 +38,7 @@ async function jsonFetch<T>(rawUrl: string, timeoutMs = TIMEOUT_MS, interactive 
       deadlineMs: timeoutMs,
       maxBytes: ADDON_MAX_BYTES,
       interactive,
+      addon: addon && guardedAs(addon),
     });
   } catch (error) {
     if (!(error instanceof OutboundError)) throw error;
@@ -186,7 +189,7 @@ export async function catalogWithExtras(
   interactive = false,
   signal?: AbortSignal,
 ) {
-  const response = await jsonFetch<{ metas?: unknown } | null>(resourceUrl(addon, "catalog", type, catalogId, extras), TIMEOUT_MS, interactive, signal);
+  const response = await jsonFetch<{ metas?: unknown } | null>(resourceUrl(addon, "catalog", type, catalogId, extras), addon, TIMEOUT_MS, interactive, signal);
   try {
     return addonMetas(response?.metas, type);
   } catch (error) {
@@ -339,6 +342,7 @@ export async function fetchCatalogPage(target: CatalogTarget, query: string, ski
     interactive: options?.interactive,
     deadlineMs: SEARCH_TIMEOUT_MS,
     maxBytes: CATALOG_MAX_BYTES,
+    addon: guardedAs(addon),
   });
   return addonMetas(payload?.metas, definition.type);
 }
@@ -449,7 +453,7 @@ export async function addonMetadata(
   outcome?: MetaOutcome,
 ): Promise<MetaItem | null> {
   if (!addon.enabled || addon.role === "source" || !supports(addon, "meta", type, id)) return null;
-  const response = await jsonFetch<{ meta?: unknown; cacheMaxAge?: unknown } | null>(resourceUrl(addon, "meta", type, id), TIMEOUT_MS, interactive, signal);
+  const response = await jsonFetch<{ meta?: unknown; cacheMaxAge?: unknown } | null>(resourceUrl(addon, "meta", type, id), addon, TIMEOUT_MS, interactive, signal);
   const maxAge = response?.cacheMaxAge;
   if (outcome && typeof maxAge === "number" && maxAge >= 0) outcome.maxAgeSeconds = Math.min(maxAge, outcome.maxAgeSeconds ?? Infinity);
   const answered = addonMeta(response?.meta);
@@ -589,7 +593,7 @@ async function streamListingCandidates(
   limit?: { timeoutMs: number; until: AbortSignal },
 ): Promise<StreamListing[]> {
   const results = await Promise.allSettled(candidates.map(async (addon) => {
-    const asked = jsonFetch<unknown>(resourceUrl(addon.addon, "stream", type, addon.id), limit?.timeoutMs ?? STREAM_TIMEOUT_MS, interactive, limit?.until ?? signal);
+    const asked = jsonFetch<unknown>(resourceUrl(addon.addon, "stream", type, addon.id), addon.addon, limit?.timeoutMs ?? STREAM_TIMEOUT_MS, interactive, limit?.until ?? signal);
     if (!limit) return mapStreams(await asked, addon.addon);
     // The request stops by itself; a name server that does not answer has to be left behind.
     return mapStreams(await raceAbort(asked, limit.until), addon.addon);
@@ -721,7 +725,7 @@ export async function subtitles(
     if (target) { id = target; candidates = offered.filter((a) => supports(a, "subtitles", type, id)); }
   }
   const results = await Promise.allSettled(candidates.map(async (addon) => {
-    const response = await jsonFetch<{ subtitles?: SubtitleItem[] }>(resourceUrl(addon, "subtitles", type, id), TIMEOUT_MS, interactive, signal);
+    const response = await jsonFetch<{ subtitles?: SubtitleItem[] }>(resourceUrl(addon, "subtitles", type, id), addon, TIMEOUT_MS, interactive, signal);
     // The key as well as the name, the way a stream carries it: the name is for the person
     // choosing, the key is what a permission check and a revocation sweep match on.
     return (response.subtitles ?? []).map((subtitle) => ({ ...subtitle, addonKey: addon.key, addonName: addon.manifest.name }));

@@ -959,6 +959,7 @@
   <string name="err_party_full">Mehr Geräte können nicht beitreten.</string>
   <string name="err_party_busy">Es laufen zu viele gemeinsame Sitzungen. Versuche es später.</string>
   <string name="player_mode_online">ONLINE</string>
+  <string name="err_not_allowed">Dieses Konto darf das nicht.</string>
   <string name="err_online_disabled">Das Abspielen geschützter Quellen ist auf diesem Server ausgeschaltet.</string>
   <string name="err_online_sign_in">Der Onlinedienst hat die Anmeldung abgelehnt. Prüfen Sie das Konto im Addon.</string>
   <string name="err_online_not_entitled">Das im Addon eingerichtete Konto darf diesen Titel nicht abspielen.</string>

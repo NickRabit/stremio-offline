@@ -1001,6 +1001,7 @@
   <string name="err_party_full">Больше устройств подключить нельзя.</string>
   <string name="err_party_busy">Открыто слишком много просмотров. Попробуйте позже.</string>
   <string name="player_mode_online">ОНЛАЙН</string>
+  <string name="err_not_allowed">Эта учётная запись не может этого делать.</string>
   <string name="err_online_disabled">Воспроизведение защищённых источников на этом сервере выключено.</string>
   <string name="err_online_sign_in">Онлайн-сервис отклонил вход. Проверьте учётную запись в дополнении.</string>
   <string name="err_online_not_entitled">Учётная запись, настроенная в дополнении, не может воспроизвести этот фильм.</string>

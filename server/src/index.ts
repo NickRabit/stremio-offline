@@ -35,13 +35,13 @@ import { StatsLog, type TrafficEvent, type TrafficMeta } from "./stats.js";
 import { Throughput } from "./throughput.js";
 import { sourcePace } from "./conversion-pace.js";
 import { appVersionHeader, build } from "./build.js";
-import { PlaybackManager, sourceTitle } from "./playback.js";
+import { hostGivesFiles, PlaybackManager, sourceTitle } from "./playback.js";
 import { publicAddon, publicAddonRestricted, restoreAddonHosts } from "./security.js";
 import { withProxiedArtwork } from "./addon-view.js";
 import { RestrictedError, restrictedMiddleware, restrictedMode } from "./restricted.js";
 import { heldTransports, testInstance } from "./test-instance.js";
 import { isDeviceAllowed, OPEN_PATHS, passwordChangeMiddleware, roleMiddleware, twoFactorSetupMiddleware } from "./roles.js";
-import { GuardRejection, guardedFetch, outbound } from "./outbound.js";
+import { addonPauseMs, GuardRejection, guardedFetch } from "./outbound.js";
 import { deadArtwork } from "./dead-artwork.js";
 import { artworkAsked, artworkRequests, images } from "./images.js";
 import { configureSecureMode, pagePolicy, secureMode, securityHeaders, subtitleRendererPolicy } from "./secure.js";
@@ -181,6 +181,7 @@ import { registerPairingRoutes } from "./routes/pairing.js";
 import { registerPlaybackRoutes } from "./routes/playback.js";
 import { registerOnlineRoutes } from "./routes/online.js";
 import { OnlinePlaybacks } from "./online-playback.js";
+import { SourcePauses } from "./source-pauses.js";
 import { onlineSourceOf } from "./online-source.js";
 import { registerBackupRoutes } from "./routes/backups.js";
 import { isSettingsImportPath, registerSettingsRoutes } from "./routes/settings.js";
@@ -812,6 +813,8 @@ const playback = new PlaybackManager(DATA_DIR, (id) => {
   throughput.forget(id);
   sourcePace.forget(id);
 }, process.env.PLAYBACK_DIR);
+const sourcePauses = new SourcePauses({ ask: hostGivesFiles });
+playback.onFileAsked = (stream, came) => sourcePauses.record(stream, came);
 const online = new OnlinePlaybacks({
   enabled: () => store.settings().protectedPlayback === true,
   addon: (key) => store.addons().find((addon) => addon.key === key && addon.enabled),
@@ -2500,7 +2503,7 @@ const remoteOwnership = createRemoteOwnership({
 });
 registerCatalogRoutes(app, {
   ...routeContext, tmdbProvider, cachedMeta, prefsOf, libraryTarget, ownerOf, trackMedia, libraryKey, nestedHidden, connectivity,
-  catalogPages,
+  catalogPages, offeredSources: (streams) => sourcePauses.offered(streams),
   // The walk caches are declared below this call, so they are read inside the body rather
   // than captured here: a direct reference would throw in the temporal dead zone at start-up.
   localCopies: localCopiesForViewer,
@@ -3971,8 +3974,7 @@ const libraryScan = new LibraryScan({
     if (libraryWritingNow() || renameRecovery.hasUnresolved()) return "operation";
     if (playback.diagnostics().sessions.some((session) => session.idleSeconds < PLAYBACK_IDLE_SECONDS)) return "playback";
     if (store.settings().libraryScanPauseOnDownload && queue.list().some((job) => job.status === "downloading")) return "download";
-    const searchHosts = new Set(searchableCatalogs(store.addons()).map(({ addon }) => hostOf(addon.manifestUrl)));
-    if (outbound.diagnostics().some((row) => row.state === "open" && searchHosts.has(row.host))) return "breaker";
+    if (searchableCatalogs(store.addons()).some(({ addon }) => addonPauseMs(addon) > 0)) return "breaker";
     return undefined;
   },
   // Off unless the deployment asked for pacing; TMDB's own Retry-After is the backoff.
@@ -4541,7 +4543,7 @@ registerDeviceRoutes(app, {
 });
 registerDownloadRoutes(app, { ...routeContext, queue, mediaSources: mediaServerSources, deviceTransfers, jobView, sourceOf, ownerOf, mediaSource, posterOf, rememberTitle, titleKey, saveCatalogPoster, libraryKey, nestedHidden, cachedMeta, prefsOf, defaultDownloadLibrary: downloadDefaultLibrary });
 const freeSpace = async (target: string) => ({ path: target, ...await volumeSpace(target) });
-registerDiagnosticsRoutes(app, { ...routeContext, stats, imageStats, providerStats, playback, addonPlaybacks, playbackUserId: (id) => playbackOwners.get(id)?.owner.userId, throughput, queue, libraryScan, playbackMeta, freeSpace, clientLogs, dataDir: DATA_DIR, eventLoop: new EventLoopDelay({ logStallsOverMs: 500 }) });
+registerDiagnosticsRoutes(app, { ...routeContext, stats, imageStats, providerStats, playback, addonPlaybacks, playbackUserId: (id) => playbackOwners.get(id)?.owner.userId, throughput, queue, libraryScan, playbackMeta, freeSpace, clientLogs, sourcePauses, dataDir: DATA_DIR, eventLoop: new EventLoopDelay({ logStallsOverMs: 500 }) });
 registerBackupRoutes(app, { ...routeContext, backups: instanceBackups, restores: instanceRestores, transfer: new BackupTransfer(instanceBackups), verifyAccount });
 registerSettingsRoutes(app, { ...routeContext, STREAM_SORTS, accountIdOf, invalidateLibrary, invalidateLibraryMeta, mediaServers, metaCache, metaStore, mutateData, playback, prefsOf, queue, streamCache, publicAddonView });
 registerNetworkRoutes(app, routeContext);

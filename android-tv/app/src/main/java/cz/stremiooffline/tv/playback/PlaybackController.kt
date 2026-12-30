@@ -146,8 +146,12 @@ sealed interface PlaybackError {
 
   companion object {
     const val ONLINE_KEYS = "err.online"
+    private const val NOT_ALLOWED = "err.notAllowed"
     /** The one refusal that is an outage: the same may work in a moment. */
     const val ONLINE_UNAVAILABLE = "err.onlineUnavailable"
+
+    /** Whether the server's own message says why an online film may not play. */
+    fun refusesOnline(messageKey: String): Boolean = messageKey.startsWith(ONLINE_KEYS) || messageKey == NOT_ALLOWED
   }
 }
 

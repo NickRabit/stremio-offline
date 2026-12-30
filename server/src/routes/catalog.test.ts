@@ -86,6 +86,7 @@ const mount = async (records: AddonRecord[] = [], meta: MetaItem | null = null, 
   remoteLibraries?: ReturnType<Store["remoteLibraries"]>;
   mediaConnections?: ReturnType<Store["mediaConnections"]>;
   internet?: "online" | "offline";
+  offeredSources?: CatalogDeps["offeredSources"];
 } = {}): Promise<Harness> => {
   const viewer = options.viewer === undefined ? admin : options.viewer;
   const prefs: UserPrefs = { ...defaultPrefs(), uiLanguage: "cs" as const, ...options.prefs };
@@ -104,7 +105,7 @@ const mount = async (records: AddonRecord[] = [], meta: MetaItem | null = null, 
     settings: () => ({ tmdbApiKey: options.tmdbApiKey, ...(options.protectedPlayback ? { protectedPlayback: true } : {}) }),
   } as unknown as Store;
   const deps: CatalogDeps = {
-    store,
+    store, offeredSources: options.offeredSources,
     nestedHidden: () => false,
     needsSetup: () => false,
     currentSession: () => undefined,
@@ -2019,6 +2020,23 @@ test("GET /api/streams/:type/:id tells an addon that failed from one that found 
     assert.deepEqual(await ask("?addon=stream-down"), [200, [], "1"]);
     assert.deepEqual(await ask("?addon=stream-empty"), [200, [], null]);
     assert.deepEqual(await ask(""), [200, [], null]);
+  });
+});
+
+test("GET /api/streams/:type/:id leaves out sources whose host gives out no files, and says so when none is left", async (t) => {
+  const harness = await mount([
+    addon("stream-lost", [], { role: "source", resources: ["stream"] }),
+    addon("stream-fine", [], { role: "source", resources: ["stream"] }),
+  ], null, { offeredSources: (streams) => streams.filter((stream) => !stream.url?.includes("lost")) });
+  t.after(harness.close);
+  await withStubbedAddons((url) => json({ streams: [{ name: "One", url: `https://${new URL(url).hostname}/film.mkv` }] }), async () => {
+    const ask = async (query: string) => {
+      const answer = await api(harness.base, `/api/streams/movie/tt1${query}`);
+      return [(await answer.json() as Array<{ addonKey: string }>).map((item) => item.addonKey), answer.headers.get("x-source-failed")];
+    };
+    assert.deepEqual(await ask(""), [["stream-fine"], null]);
+    assert.deepEqual(await ask("?addon=stream-lost"), [[], "1"]);
+    assert.deepEqual(await ask("?addon=stream-fine"), [["stream-fine"], null]);
   });
 });
 

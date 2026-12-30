@@ -181,7 +181,7 @@ Anything else counts as an outage.
 | Address | Purpose |
 | --- | --- |
 | `POST /api/online` | starts a playback from `sourceId` of a listed source; `drm` is `widevine` (default) or `fairplay`, `protocol` is `dash` or `hls`, `device` is what the player can show, as above |
-| `GET /api/online/:id/manifest.mpd` | the DASH manifest, rewritten |
+| `GET /api/online/:id/dash/film/manifest.mpd` | the DASH manifest, rewritten |
 | `GET /api/online/:id/manifest.m3u8` | the HLS master playlist, rewritten |
 | `GET /api/online/:id/playlist/:n.m3u8` | the playlists it names, rewritten or made from a DASH manifest |
 | `GET /api/online/:id/certificate` | the FairPlay certificate |

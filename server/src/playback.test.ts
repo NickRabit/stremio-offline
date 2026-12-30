@@ -9,7 +9,8 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { sourcePace } from "./conversion-pace.js";
-import { DOLBY_VISION_UNITS_FILTER, PlaybackManager, fitsQuality, SOURCE_UNREACHABLE, SerialOperations, clientCapabilities, describeFailure, hlsCanStart, hlsPlaylistFiles, isPlaylistSource, shortConversion, sourceReachable, linkPrepared, nvencBusy } from "./playback.js";
+import { OfflineError } from "./connectivity.js";
+import { DOLBY_VISION_UNITS_FILTER, PlaybackManager, fitsQuality, SOURCE_UNREACHABLE, SerialOperations, clientCapabilities, describeFailure, hlsCanStart, hlsPlaylistFiles, isPlaylistSource, shortConversion, sourceReachable, hostGivesFiles, linkPrepared, nvencBusy } from "./playback.js";
 import { AppError } from "./errors.js";
 import { mediaResources as registry, type ResourceOwner } from "./media-resources.js";
 import { setFetchTransport } from "./security.js";
@@ -1195,6 +1196,32 @@ test("a film whose link never comes is not converted blind", async (t) => {
   const before = asked.length;
   assert.equal(await manager.inspect(lateFilm), undefined);
   assert.equal(asked.length, before + 1, "a pass over many sources asks once and does not wait");
+});
+
+test("a file asked for says whether it came, one its host refuses says nothing", async (t) => {
+  const told = async (wait: number, ...answers: Array<number | (() => Response)>) => {
+    sourceAnswers(t, ...answers);
+    const { manager } = lateManager("test-file-asked");
+    manager.linkWaitMs = wait;
+    const heard: boolean[] = [];
+    manager.onFileAsked = (stream: unknown, came: boolean) => { assert.equal(stream, lateFilm); heard.push(came); };
+    await manager.inspectPatiently(lateFilm);
+    return heard;
+  };
+  assert.deepEqual(await told(5_000, 206), [true]);
+  assert.deepEqual(await told(60, 504), [false], "once, when the wait is over");
+  assert.deepEqual(await told(5_000, () => { throw new Error("connect ECONNREFUSED"); }), [false]);
+  assert.deepEqual(await told(5_000, 404), []);
+  const later = () => new Response(null, { status: 503, headers: { "retry-after": "120" } });
+  assert.deepEqual(await told(5_000, later), [], "a host that names a time is only preparing the file");
+  assert.deepEqual(await told(5_000, () => { throw new OfflineError(); }), []);
+});
+
+test("a host that refuses one file still gives files", async (t) => {
+  sourceAnswers(t, 404);
+  assert.equal(await hostGivesFiles(lateFilm), true);
+  sourceAnswers(t, () => { throw new Error("connect ECONNREFUSED"); });
+  assert.equal(await hostGivesFiles(lateFilm), false);
 });
 
 test("inspect of different URLs is not coalesced", async () => {
