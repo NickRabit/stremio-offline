@@ -1,0 +1,127 @@
+import Foundation
+
+/// Two engines behind one door, never both open. The usual one plays everything it can; the second one only the files the server
+/// names for it, and after its failure the server prepares the film for the usual one.
+@MainActor
+public final class RoutedEngine: Engine {
+    /// What the second engine opens beside the player of the system. AV1, VP9 and older pictures are left out: a television would have to decode
+    /// them in software.
+    public static let skills: JSON = [
+        "h264": true, "hevc": true, "hevc10": true, "deepColor": ["hevc"],
+        "containers": ["mkv", "mp4", "ts", "avi", "flv", "mpeg", "asf"],
+        "audioDecode": ["aac", "ac3", "eac3", "mp3", "mp2", "flac", "alac", "dts", "truehd", "mlp", "opus", "vorbis", "wmav2", "wmapro",
+                        "pcm_s16le", "pcm_s24le", "pcm_s32le", "pcm_s16be", "pcm_s24be", "pcm_f32le", "pcm_bluray"],
+    ]
+
+    public let usual: Engine
+    /// Made at the first film it plays.
+    public private(set) var second: Engine?
+    private let make: () throws -> Engine
+    public private(set) var isSecond = false { didSet { if isSecond != oldValue { changed(isSecond) } } }
+    /// Told before the engine opens, so that the page can show its picture.
+    public var changed: (Bool) -> Void = { _ in }
+    public var happened: (EngineEvent) -> Void = { _ in }
+    /// For the log. Never a cookie or an address.
+    public var tells: (String, [String: String]) -> Void = { _, _ in }
+
+    private let wait: @Sendable (Double) async throws -> Void
+    /// How long the second engine may stand without a picture, at the start and later.
+    private let patience: Double
+    private var speed = 1.0, wanted = false, gone = false
+    private var watch: Task<Void, Never>?
+
+    public init(_ usual: Engine, second make: @autoclosure @escaping () throws -> Engine, patience: Double = 15,
+                wait: @escaping @Sendable (Double) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }) {
+        (self.usual, self.make, self.patience, self.wait) = (usual, make, patience, wait)
+        usual.happened = { [weak self] in if self?.isSecond == false { self?.happened($0) } }
+    }
+
+    private var now: Engine { isSecond ? second ?? usual : usual }
+
+    /// The usual engine swaps its own films itself.
+    private func take(second wants: Bool) {
+        calm()
+        if isSecond { second?.close() } else if wants { usual.close() }
+        isSecond = wants
+    }
+
+    public func open(_ url: URL, cookies: [HTTPCookie], at: Double, sound: Int?, playing: Bool, picture: Bool) {
+        take(second: false)
+        usual.open(url, cookies: cookies, at: at, sound: sound, playing: playing, picture: picture)
+    }
+    /// A protected film never comes near the second engine.
+    public func open(online url: URL, cookies: [HTTPCookie], _ licence: OnlineLicence, at: Double, playing: Bool) {
+        take(second: false)
+        usual.open(online: url, cookies: cookies, licence, at: at, playing: playing)
+    }
+    public func open(whole url: URL, cookies: [HTTPCookie], at: Double, sound: Int?, playing: Bool) {
+        if second == nil {
+            second = try? make()
+            second?.happened = { [weak self] in self?.heard($0) }
+            if speed != 1 { second?.setSpeed(speed) }
+        }
+        take(second: second != nil)
+        guard let second else { usual.close(); return giveUp("not made") }
+        (wanted, gone) = (playing, false)
+        guardStart()
+        second.open(whole: url, cookies: cookies, at: at, sound: sound, playing: playing)
+    }
+
+    public func play() { wanted = true; now.play() }
+    public func pause() { wanted = false; now.pause() }
+    public func seek(_ at: Double, exact: Bool) {
+        now.seek(at, exact: exact)
+        if isSecond, !gone { guardStart() }
+    }
+    public func setSpeed(_ speed: Double) {
+        self.speed = speed
+        usual.setSpeed(speed)
+        second?.setSpeed(speed)
+    }
+    public func takeSound(_ index: Int) -> Bool { now.takeSound(index) }
+    public func takeSubtitle(_ index: Int?) { now.takeSubtitle(index) }
+    public func close() {
+        calm()
+        gone = true
+        now.close()
+    }
+
+    public var place: Double? { now.place }
+    public var isReady: Bool { now.isReady }
+    public var realSpeed: Double { now.realSpeed }
+
+    // What the second engine says
+
+    private func heard(_ event: EngineEvent) {
+        guard isSecond, !gone else { return }
+        switch event {
+        case .unreadable, .lost, .refused: return giveUp(String(describing: event))
+        case .waiting(true): if watch == nil, wanted { guardStart() }
+        case .time, .playing(true), .waiting(false): calm()
+        default: break
+        }
+        happened(event)
+    }
+
+    private func calm() {
+        watch?.cancel()
+        watch = nil
+    }
+
+    /// No picture for too long counts as a failure, whatever the engine still hopes for.
+    private func guardStart() {
+        calm()
+        watch = Task { [weak self, wait, patience] in
+            guard (try? await wait(patience)) != nil, !Task.isCancelled, let self, isSecond, !gone else { return }
+            giveUp("stalled")
+        }
+    }
+
+    private func giveUp(_ why: String) {
+        calm()
+        tells("The second engine gave up", ["why": why])
+        // It is let go before the server opens the same source for the conversion.
+        if isSecond { gone = true; second?.close() }
+        happened(.unreadable)
+    }
+}

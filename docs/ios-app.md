@@ -154,6 +154,20 @@ the films may take, and the app offers what you have begun, your favourites and 
 - Nothing goes by itself. After you return, **Remove the trip** clears it in one step, or **Keep in this device** leaves
   it. What you saved by hand stays either way.
 
+## Films the iPhone can't open by itself
+
+New in 0.9.76. The app opens MKV and most other files with an H.264 or HEVC picture itself, so the
+server only sends them. It converts nothing and writes nothing to its disk. Both the app and the
+server have to be 0.9.76 or newer.
+
+- The server still converts a film when you choose a lower quality, turn on **Boost dialogue** or
+  **Even out loudness**, or when the picture is AV1 or VP9. Films from Jellyfin, Emby and Plex go
+  through it too.
+- When the app can't open a film, the server takes over from the same place.
+- If films play badly, turn off **Settings → Playback → Open files on this device**.
+
+Saving into the device works as before.
+
 ## Watching without the server
 
 What you saved is a library called **In this device**. It is the first one in **Library**, it

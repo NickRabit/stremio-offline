@@ -134,6 +134,16 @@ final class PagesAndAddressTests: XCTestCase {
         XCTAssertFalse(WebAddress.stays(URL(string: "https://a.example/other/films")!, base))
     }
 
+    func testOnlyFilmsOfThePagesServerAreOpenedInTheApp() {
+        XCTAssertEqual(WebAddress.media("/api/media/abc?x=1", "https://a.example")?.absoluteString, "https://a.example/api/media/abc?x=1")
+        XCTAssertEqual(WebAddress.media("https://a.example/films/api/media/abc", "https://a.example/films")?.path, "/films/api/media/abc")
+        for (address, base) in [("https://b.example/api/media/abc", "https://a.example"), ("//b.example/api/media/abc", "https://a.example"),
+                                ("http://a.example/api/media/abc", "https://a.example"), ("/api/settings", "https://a.example"), ("/api/media/../settings", "https://a.example"),
+                                ("/api/media/%2e%2e/settings", "https://a.example"), ("/api/media/abc", "https://a.example/films"), ("file:///api/media/abc", "https://a.example")] {
+            XCTAssertNil(WebAddress.media(address, base), address)
+        }
+    }
+
     func testProblemsUseKnownLocalizedKeysBeforeServerProseAndStatus() {
         let english = phoneTexts("en")
         let czech = phoneTexts("cs")

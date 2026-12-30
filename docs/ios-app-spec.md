@@ -42,8 +42,8 @@ control) is a Swift package without any page, tested on a Mac. It gains iOS as a
 and moves to a folder both apps share. The pages are new: the television has a rail and
 focus, the phone has touch. Their model is **the web on a phone and a tablet**, not the TV app.
 
-The proposed minimum is iOS and iPadOS 17, or 17.4 if the engine that opens MKV is chosen. The TV
-app targets tvOS 17.
+The minimum is iOS and iPadOS 17.4, because of the engine that opens MKV. The TV app needs tvOS 17.4
+for the same reason.
 
 ### Parity with the web
 

@@ -3911,6 +3911,8 @@
 "tv_diagnostics_failed": "Diagnostiku sa nepodarilo odoslať.",
 "tv_diagnostics_sent": "Odoslané · %1$s",
 "tv_dialogue_boost_note": "Stlmí ostatné zvuky, aby vynikla reč.",
+"tv_direct_files": "Otvárať súbory v tomto zariadení",
+"tv_direct_files_note": "Aplikácia si MKV a podobné súbory otvorí sama, takže ich server nemusí prevádzať ani ukladať. Vypnite, keď sa filmy prehrávajú zle.",
 "tv_download_all_episodes": "Všetky časti",
 "tv_download_from_episode": "Od tejto časti ďalej",
 "tv_download_settings": "Nastavenia sťahovania",

@@ -3169,6 +3169,8 @@ export const ptBR: Catalog = {
   "tv.loudnessLevelNote": "Abaixa as cenas altas e aumenta as baixas.",
   "tv.soundPassthrough": "O som vai para o amplificador sem alterações, então não dá para ajustá-lo aqui.",
   "tv.fillScreenNote": "Corta as bordas para a imagem preencher a tela.",
+  "tv.directFiles": "Abrir os arquivos neste dispositivo",
+  "tv.directFilesNote": "O aplicativo abre MKV e arquivos parecidos sozinho, então o servidor não precisa convertê-los nem gravá-los. Desative se os filmes reproduzirem mal.",
   "tv.preferConversion": "Preferir conversão no servidor",
   "tv.preferConversionNote": "Cada reprodução começa como num navegador, então o servidor converte o que a TV não consegue reproduzir. Início mais lento e mais carga no servidor.",
   "tv.matchFrameRate": "Usar a taxa de quadros do filme",

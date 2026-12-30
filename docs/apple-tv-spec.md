@@ -85,7 +85,8 @@ switching, AirPlay sound and Dolby Atmos the way the platform wants, and the ser
 the rest. The rest of the app does not know which engine plays: it sits behind a protocol, as
 ExoPlayer does on Android.
 
-Its price, for the most common file (an MKV):
+Its price, for the most common file (an MKV), was the reason for the second engine below. It still
+holds for a film that the server converts:
 
 - The server repackages it while it plays. That is cheap for the processor, but it writes the
   film's segments to the server's disk.
@@ -126,14 +127,28 @@ them) started, paused, moved, saved their place and went on from it, all straigh
 When the engine gives up, the server converts the film and it goes on from the same place. In the
 simulator, which has no hardware decoder, eight of the files played too.
 
-What speaks against adding it now: it needs tvOS 17.4 where the app needs 17.0, and its frameworks
-add about 27 MB. Real Dolby Vision, HDR switching of the television, ASS and PGS files, long films
-with a high bitrate and a real Apple TV have not been tried.
+Since 0.9.76 it is part of the app, on by default, with **Settings → Playback → Open files
+on this device** to turn it off. Measured on a Mac on 2026-12-30, for one minute of watching:
 
-AetherEngine is the candidate for the second engine. Adding it is a decision of the owner, and it
-needs a trial on a real Apple TV plus an entry in [licensing.md](licensing.md). The engine
-protocol has room for it: the app would say more containers and codecs in its capabilities and
-nothing else would change.
+| MKV | A move, before → now | Written to the server's disk | Processor time of the server |
+| --- | --- | --- | --- |
+| 1080p | 0.72 → 0.09 s | 271 MB → 0 | 4.8 → 2.1 s |
+| 4K HDR, E-AC-3 | 0.68 → 0.15 s | 1,028 MB → 0 | 14.5 → 3.0 s |
+| 4K HDR, DTS | 0.72 → 0.16 s | 1,012 MB → 0 | 29.3 → 3.6 s |
+
+Which engine plays is decided by the server, in the one request that starts a film. The app sends
+what Apple's player opens as its usual capabilities, and what the second engine opens as `engine`
+inside them:
+
+1. What Apple's player opens goes to it, and so does every protected film.
+2. H.264 and HEVC in another container or with another sound goes to AetherEngine. The answer then
+   says `engine: true`.
+3. The server converts the rest: AV1, VP9 and older pictures, a lower quality, files from Jellyfin,
+   Emby and Plex, and whatever AetherEngine gave up on. The film goes on from the same place.
+
+It needs tvOS 17.4 and adds about 12 MB to the download. Not tried yet: a real Apple TV, Dolby
+Vision, HDR switching of the television, surround sound through a receiver and a whole long film.
+In 324 rounds of quick moves on the Mac one last move was lost, and the cause is not known.
 
 ### Capabilities
 
@@ -210,7 +225,7 @@ The team is given on the command line so that nobody's id gets into the project 
 tvOS 27.2.1. The profile Apple issued to that free team says 365 days, not 7; whether the app
 really keeps starting after a week is still to be seen.
 
-The app supports tvOS 17 and newer. tvOS 26 still runs on every Apple TV HD and 4K; tvOS 27 left
+The app supports tvOS 17.4 and newer, because the second engine does. tvOS 26 still runs on every Apple TV HD and 4K; tvOS 27 left
 out the Apple TV HD and the first 4K model.
 
 ## Pages
@@ -249,8 +264,9 @@ page behaves.
 
 | Difference | Reason |
 | --- | --- |
-| An MKV always goes through the server | The system player cannot open it |
-| DTS and TrueHD are AAC 5.1, Dolby Vision is HDR10, ASS is plain text | The conversion on the server |
+| An MKV is opened by a second engine | The system player cannot open it |
+| ASS is plain text | The player draws only plain subtitles |
+| In a film the server converts, DTS and TrueHD are AAC 5.1 and Dolby Vision is HDR10 | The conversion on the server |
 | No own update panel, no APK | tvOS installs apps only from TestFlight, the App Store or Xcode |
 | Leaving the app is one press of Back on the rail, without the question | tvOS wants Back at the top level to lead to its home screen |
 | The microphone button of the search is missing | The keyboard of tvOS has dictation built in |
@@ -282,6 +298,7 @@ apple-tv/
   Support/          Info.plist
   StremioOffline.xcodeproj
 apple-core/          Swift package: server calls, data, rules; tests run on a Mac. The iPhone app uses it too
+apple-direct/        Swift package: the engine that opens MKV. The iPhone app uses it too
 ```
 
 No outside package. AVKit is linked by force: the only thing the app takes from it is a property
@@ -310,6 +327,5 @@ once.
 
 ## Possible later
 
-- The embedded engine above.
 - Continue watching on the tvOS home screen (Top Shelf). It is an extension with an identifier of
   its own and a group shared with the app, both registered in the developer account.

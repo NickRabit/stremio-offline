@@ -70,9 +70,9 @@ test("only the phone app may show films and pictures from the device's own addre
   const port = (server.address() as { port: number }).port;
   const policy = async (agent: string) => (await fetch(`http://127.0.0.1:${port}/`, { headers: { "user-agent": agent } })).headers.get("content-security-policy")!;
   const phone = await policy("Mozilla/5.0 (iPhone) StremioOfflinePhone/1.0");
-  assert.match(phone, /media-src pocket: 'self' blob:/);
+  assert.match(phone, /media-src pocket: 'self' blob: http:\/\/127\.0\.0\.1:\*;/);
   assert.match(phone, /img-src pocket: 'self'/);
   assert.match(phone, /connect-src 'self';/);
   assert.match(await policy("StremioOfflinePad/1.0"), /media-src pocket: /);
-  assert.doesNotMatch(await policy("Mozilla/5.0 Safari/605"), /pocket:/);
+  assert.doesNotMatch(await policy("Mozilla/5.0 Safari/605"), /pocket:|127\.0\.0\.1/);
 });

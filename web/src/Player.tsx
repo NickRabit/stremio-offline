@@ -50,6 +50,7 @@ import { SubtitleText, effectiveSubtitleStyle, subtitleStyleVars, type SubtitleS
 import { pickReplaySubtitle, replayAfterSkip, replayAtPosition, replayShowing, type SubtitleReplay } from "./subtitle-replay";
 import { readSound, soundEligible, writeSound, type SoundPrefs } from "./player-sound";
 import { elementCaptured, usePlayerSound } from "./use-player-sound";
+import { closeDeviceFile, deviceFilesOn, deviceFileSkills, openDeviceFile, watchStanding, type DeviceFile } from "./device-files";
 
 /** A start with more is refused whole; the rest keep playing under the ids they were listed with. */
 const SUBTITLE_IDS_LIMIT = 100;
@@ -642,7 +643,10 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   } & SubtitleHandoff) | null>(null);
   const checkSessionRef = useRef<() => void>(() => undefined);
   const recoverLostSessionRef = useRef<(reason: string, failed: string) => void>(() => undefined);
-  const refuseDirectRef = useRef<(why: "stalled" | "refused", details?: Record<string, unknown>) => void>(() => undefined);
+  /** Ends what watches a file the app has open. */
+  const deviceFileRef = useRef<(() => void) | null>(null);
+  const deviceFileFailedRef = useRef<(why: string, hidden: boolean, attached: () => boolean, plays?: boolean) => void>(() => undefined);
+  const refuseDirectRef = useRef<(why: "stalled" | "refused", details?: Record<string, unknown>, plays?: boolean) => void>(() => undefined);
   const [sidecarReady, setSidecarReady] = useState(false);
   // The reader is still working through the film, so the track is attached again
   // whenever the picture is about to catch up with the cues it already has.
@@ -688,7 +692,9 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const wantsStyled = styledSubtitles && styledSubtitlesSupported();
   const playbackCapabilities = () => {
     const limited = soundCapabilityNeeded();
-    return { capabilities: { ...capabilities(), ...(limited ? { maxAudioChannels: 6 } : {}), ...(wantsStyled ? { styledSubtitles: true } : {}) }, limited };
+    // Web Audio hears nothing of a playlist the element plays by itself.
+    const engine = !limited && deviceFilesOn() ? deviceFileSkills() : null;
+    return { capabilities: { ...capabilities(), ...(limited ? { maxAudioChannels: 6 } : {}), ...(wantsStyled ? { styledSubtitles: true } : {}), ...(engine ? { engine } : {}) }, limited };
   };
   const rememberSoundCapability = (id: string, limited: boolean) => {
     soundLimitedSessionRef.current = limited ? id : null;
@@ -711,6 +717,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     setSoundPrefs(next);
     writeSound(next);
     sound.activate();
+    if (value && currentSessionRef.current?.engine) refuseDirectRef.current("stalled", { why: "sound" });
   };
   useLayoutEffect(() => {
     if (open && (soundPrefs.dialogue || soundPrefs.level)) sound.activate();
@@ -1179,6 +1186,13 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     leavingRef.current = until;
   };
 
+  const dropDeviceFile = () => {
+    if (!deviceFileRef.current) return;
+    deviceFileRef.current();
+    deviceFileRef.current = null;
+    closeDeviceFile();
+  };
+
   const detach = () => {
     attachSeqRef.current += 1;
     cancelDirectWatchRef.current?.(); cancelDirectWatchRef.current = null;
@@ -1187,6 +1201,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     const leaving = protectedRef.current; protectedRef.current = null;
     if (leaving) letGo(leaving.destroy());
     releaseMediaElement(videoRef.current);
+    dropDeviceFile();
   };
 
   /** Stop for good: with hls.js attached the element keeps refusing new segments and
@@ -1261,16 +1276,41 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     }));
   };
 
-  const attach = (url: string, mode: PlaybackMode, autoplay = true, playlist = false, startInside?: number, online?: { access: OnlineAccess; startAt: number }) => {
+  const attach = (url: string, mode: PlaybackMode, autoplay = true, playlist = false, startInside?: number, online?: { access: OnlineAccess; startAt: number }, file?: DeviceFile) => {
     const video = videoRef.current; if (!video) return;
     detach();
     const seq = attachSeqRef.current;
     const begin = () => {
       if (online) attachProtected(video, online.access, autoplay, online.startAt);
+      else if (file) attachDeviceFile(video, seq, file, autoplay);
       else attachPlain(video, seq, url, mode, autoplay, playlist, startInside);
     };
     if (leavingRef.current) void leavingRef.current.then(() => { if (seq === attachSeqRef.current && !abandonedRef.current) begin(); });
     else begin();
+  };
+
+  const attachDeviceFile = (video: HTMLVideoElement, seq: number, file: DeviceFile, autoplay: boolean) => {
+    const current = () => seq === attachSeqRef.current && !abandonedRef.current;
+    let stopWatch: (() => void) | undefined;
+    let hidden = false, opened = false;
+    // The element has nothing to play yet, so it cannot say that the film was to play.
+    const failed = (why: string) => { if (current()) deviceFileFailedRef.current(why, hidden, current, opened ? undefined : autoplay); };
+    const onHidden = () => { if (document.visibilityState === "hidden") hidden = true; };
+    const onError = () => failed(`element ${video.error?.code ?? "?"}`);
+    document.addEventListener("visibilitychange", onHidden);
+    video.addEventListener("error", onError);
+    deviceFileRef.current = () => {
+      stopWatch?.();
+      document.removeEventListener("visibilitychange", onHidden);
+      video.removeEventListener("error", onError);
+    };
+    openDeviceFile(file).then((address) => {
+      if (!current()) return;
+      opened = true;
+      video.src = address;
+      if (autoplay) autoPlay(video);
+      stopWatch = watchStanding(video, () => failed("standing"));
+    }, (error: unknown) => failed(error instanceof Error ? error.message : String(error)));
   };
 
   const attachPlain = (video: HTMLVideoElement, seq: number, url: string, mode: PlaybackMode, autoplay: boolean, playlist: boolean, startInside?: number) => {
@@ -1569,7 +1609,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     if (next.subtitleIds) setSubtitleIds(next.subtitleIds);
     attach(next.url, next.mode, autoplay && !seatRef.current.party, Boolean(next.playlist), next.mode === "direct" ? undefined : startInsideRef.current,
       // From the very beginning, what the service plays before the film is played too.
-      next.online && { access: next.online, startAt: directStart ? directTime(directStart) : 0 });
+      next.online && { access: next.online, startAt: directStart ? directTime(directStart) : 0 },
+      next.engine ? { url: next.url, at: directStart ?? 0, sound: next.audioTrack, sounds: next.audioTracks.length } : undefined);
     seatRef.current.opened();
   };
 
@@ -1944,7 +1985,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       recoveryInFlightRef.current = false;
       const message = value instanceof Error ? value.message : String(value);
       report("ERROR", `Seek failed: ${message}`, { ...context(), phase: "seek", target: Math.round(bounded) });
-      if (recovering || gaveUp) {
+      // A file the app has let go of has nothing left to play, so Play starts the film again.
+      if (recovering || gaveUp || (currentSessionRef.current?.engine && !deviceFileRef.current)) {
         abandon(describeError(value));
         return;
       }
@@ -2086,7 +2128,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
 
   /** A direct stream the browser cannot start gets one conversion: a copy when it simply never
    *  loaded, a transcode when it refused the stream outright. */
-  refuseDirectRef.current = (why, details = {}) => {
+  refuseDirectRef.current = (why, details = {}, plays) => {
     if (modeRef.current !== "direct" || abandonedRef.current || recoveryInFlightRef.current) return;
     // A stall is this stream's own, even when an earlier one of the session played.
     if (why === "refused" && (playedRef.current || directRefusedRef.current)) return;
@@ -2098,7 +2140,28 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     report("WARN", why === "stalled"
       ? "Direct play never loaded, asking for a conversion"
       : "Direct play refused before it started, asking for a conversion", { ...context(), ...details });
-    void seekTo(Math.max(timeRef.current, directStartRef.current), true);
+    // The app lets go of the source before the server opens it: some hosts allow one reader.
+    dropDeviceFile();
+    void seekTo(Math.max(timeRef.current, directStartRef.current), true, plays);
+  };
+
+  /** The server prepares the film when the app cannot open it. An app that slept loses only its own
+   *  address, and a server that was away only the file, so those are opened once more. */
+  deviceFileFailedRef.current = (why, hidden, attached, plays) => {
+    const id = sessionRef.current;
+    if (!id || seekInFlightRef.current || recoveryInFlightRef.current) return;
+    const again = () => {
+      report("WARN", "Opening the file in the app again", { ...context(), why });
+      const at = directStartRef.current || timeRef.current;
+      applySession(currentSessionRef.current!, !userPausedRef.current, at);
+      if (at > 0) moveDirectTo(at);
+    };
+    void api.pingPlayback(id, { paused: userPausedRef.current }).then(() => false, (value: unknown) => isSessionGone(value) || serverUnreachable(value)).then((away) => {
+      if (!attached() || !openRef.current) return;
+      if (away) void holdForServer(t("player.browserRefused"), again);
+      else if (hidden) again();
+      else refuseDirectRef.current("stalled", { why }, plays && !userPausedRef.current);
+    });
   };
 
   recoverFromDecodeRef.current = (reason: string) => {
@@ -3460,10 +3523,10 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const pipLabel = t(pip ? "player.exitPictureInPicture" : "player.pictureInPicture");
   const soundUnavailable = !sound.supported
     ? t("player.soundNoBrowser")
-    : session && !sound.eligible ? t("player.soundNoChannels") : null;
+    : session && !sound.eligible && !session.engine ? t("player.soundNoChannels") : null;
   // A stream that breaks the cap while the switches need it -- one answered after a switch went
   // on -- is converted only when the viewer asks: an ordinary track change carrying the cap.
-  const soundConvertible = !!session && !withoutServer && !session.online && !inDevice(session.id) && sound.supported && !soundEligible(session) && !seekInFlightRef.current
+  const soundConvertible = !!session && !withoutServer && !session.online && !session.engine && !inDevice(session.id) && sound.supported && !soundEligible(session) && !seekInFlightRef.current
     && (soundPrefs.dialogue || soundPrefs.level || elementCaptured(videoRef.current));
 
   return <div ref={overlayRef} className={`player-overlay${nativeSubtitles ? " native-subtitles" : ""}${mobileLandscape ? " mobile-landscape" : ""}${pictureFilled ? " picture-filled" : ""}${zoom === 100 ? "" : " picture-zoomed"}${controlsVisible ? "" : " controls-hidden"}${cursorHidden ? " cursor-hidden" : ""}${Object.keys(subtitleVars).length ? " custom-subtitles" : ""}`} style={zoom === 100 ? subtitleVars : { ...subtitleVars, "--picture-zoom": String(zoom / 100) } as CSSProperties} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} onPointerMove={(event) => { if (event.pointerType !== "touch") revealControls(); }} onPointerDown={(event) => { keyboardControlsRef.current = false; tabbedRef.current = false; if (!(event.target as HTMLElement).closest(".player-host")) revealControls(); }} onFocusCapture={revealControls} onBlurCapture={revealControls}>
@@ -3566,7 +3629,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
           if (event.target !== event.currentTarget) return;
           if (seekInFlightRef.current || abandonedRef.current || recoveryInFlightRef.current) return;
           // Its own player hears of it too and knows more.
-          if (currentSessionRef.current?.online) return;
+          if (currentSessionRef.current?.online || currentSessionRef.current?.engine) return;
           const media = videoRef.current?.error;
           report("ERROR", `The video element refused the stream (code ${media?.code ?? "?"})`, {
             ...context(), code: media?.code, detail: media?.message,

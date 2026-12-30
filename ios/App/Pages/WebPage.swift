@@ -1,6 +1,7 @@
 import Combine
 import CryptoKit
 import OfflineCore
+import OfflineDirect
 import OfflinePhone
 import SwiftUI
 import UIKit
@@ -63,6 +64,7 @@ final class WebBrowser: NSObject, ObservableObject {
     private var messageBridge: MessageBridge!
     private var cookieBridge: CookieBridge!
     private var shelfBridge: ShelfBridge?
+    private var filesBridge: FilesBridge?
     private var scheme: PocketScheme?
     private var prepared = false
     private var reported = false
@@ -128,9 +130,14 @@ final class WebBrowser: NSObject, ObservableObject {
             shelfBridge = ShelfBridge(PocketShelf(device, base: PocketScheme.base), owner: self)
             configuration.userContentController.addScriptMessageHandler(shelfBridge!, contentWorld: .page, name: "stremioPocket")
         }
-        // The page offers another server only in an app that says it can go there.
+        if !session.pocket {
+            filesBridge = FilesBridge(owner: self)
+            configuration.userContentController.addScriptMessageHandler(filesBridge!, contentWorld: .page, name: "stremioFiles")
+        }
+        // The page offers only what the app says it can do.
+        let skills = String(decoding: RoutedEngine.skills.data, as: UTF8.self)
         configuration.userContentController.addUserScript(
-            WKUserScript(source: "window.stremioOfflineApp = { changesServer: true };", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            WKUserScript(source: "window.stremioOfflineApp = { changesServer: true, files: \(skills) };", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         if let left = session.recoveryLeft, left <= 3,
            let words = try? JSONEncoder().encode(session.texts.count("auth_recovery_low", left)) {
             // The web shows this once after its own sign-in; here the app has signed in.
@@ -564,6 +571,9 @@ final class WebBrowser: NSObject, ObservableObject {
     }
 
     /// Whether a message comes from the server's own page and nothing inside or instead of it.
+    fileprivate func media(_ address: String) -> URL? { WebAddress.media(address, base) }
+    fileprivate func cookiesForMedia() -> [HTTPCookie] { session.cookiesForWeb() }
+
     fileprivate func trusts(_ message: WKScriptMessage) -> Bool {
         guard belongs, !foreign, message.frameInfo.isMainFrame, let url = webView.url ?? message.frameInfo.request.url else { return false }
         return stays(url)
@@ -735,7 +745,11 @@ extension WebBrowser: WKNavigationDelegate {
         failed(error)
     }
 
+    /// Another page knows nothing of the film the last one had open.
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { filesBridge?.close() }
+
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        filesBridge?.close()
         guard belongs else { return }
         guard isShown else {
             failedArrival()
@@ -886,6 +900,37 @@ private final class ShelfBridge: NSObject, WKScriptMessageHandlerWithReply {
         case .json(let value): return (["status": answer.status, "body": String(decoding: value.data, as: UTF8.self)], nil)
         case .file(let file): return (["status": answer.status, "body": (try? String(contentsOf: file, encoding: .utf8)) ?? ""], nil)
         case .none: return (["status": answer.status], nil)
+        }
+    }
+}
+
+/// Opens files for the page's player that WebKit does not open itself.
+private final class FilesBridge: NSObject, WKScriptMessageHandlerWithReply {
+    private let relay = FileRelay()
+    weak var owner: WebBrowser?
+
+    init(owner: WebBrowser) { self.owner = owner }
+    deinit { close() }
+
+    func close() {
+        let relay = relay
+        Task { await relay.close() }
+    }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) async -> (Any?, String?) {
+        guard let owner, owner.trusts(message), let said = message.body as? [String: Any] else { return (nil, "refused") }
+        guard let file = said["open"] as? [String: Any] else {
+            await relay.close()
+            return ([String: Any](), nil)
+        }
+        guard let address = (file["url"] as? String).flatMap(owner.media) else { return (nil, "not a film of this server") }
+        do {
+            let served = try await relay.open(address, cookies: owner.cookiesForMedia(), at: (file["at"] as? NSNumber)?.doubleValue ?? 0,
+                                              sound: (file["sound"] as? NSNumber)?.intValue ?? 0, of: (file["sounds"] as? NSNumber)?.intValue ?? 1)
+            return (["address": served.absoluteString], nil)
+        } catch {
+            // The kind only: the words of a failure may carry the address.
+            return (nil, String(describing: type(of: error)))
         }
     }
 }

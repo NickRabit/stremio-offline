@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		A10000000000000000000022 /* OfflineCore in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000021 /* OfflineCore */; };
+		A10000000000000000000025 /* OfflineDirect in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000024 /* OfflineDirect */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -44,6 +45,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A10000000000000000000022 /* OfflineCore in Frameworks */,
+				A10000000000000000000025 /* OfflineDirect in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -96,6 +98,7 @@
 			name = StremioOffline;
 			packageProductDependencies = (
 				A10000000000000000000021 /* OfflineCore */,
+				A10000000000000000000024 /* OfflineDirect */,
 			);
 			productName = StremioOffline;
 			productReference = A10000000000000000000006 /* StremioOffline.app */;
@@ -147,6 +150,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				A10000000000000000000020 /* XCLocalSwiftPackageReference "../apple-core" */,
+				A10000000000000000000023 /* XCLocalSwiftPackageReference "../apple-direct" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = A10000000000000000000003 /* Products */;
@@ -215,7 +219,7 @@
 				SDKROOT = appletvos;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
-				TVOS_DEPLOYMENT_TARGET = 17.0;
+				TVOS_DEPLOYMENT_TARGET = 17.4;
 			};
 			name = Debug;
 		};
@@ -228,7 +232,7 @@
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				SDKROOT = appletvos;
 				SWIFT_COMPILATION_MODE = wholemodule;
-				TVOS_DEPLOYMENT_TARGET = 17.0;
+				TVOS_DEPLOYMENT_TARGET = 17.4;
 				VALIDATE_PRODUCT = YES;
 			};
 			name = Release;
@@ -346,12 +350,20 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = "../apple-core";
 		};
+		A10000000000000000000023 /* XCLocalSwiftPackageReference "../apple-direct" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = "../apple-direct";
+		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
 		A10000000000000000000021 /* OfflineCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = OfflineCore;
+		};
+		A10000000000000000000024 /* OfflineDirect */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = OfflineDirect;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

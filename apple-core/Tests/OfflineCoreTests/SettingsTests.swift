@@ -61,7 +61,7 @@ private final class Notes: @unchecked Sendable {
         XCTAssertEqual(model.rows(.account).map(\.id), ["server", "account", "avatar", "trakt", "profiles"])
         XCTAssertEqual(model.rows(.browsing).map(\.id), ["uiLanguage", "startView", "homeLayout", "resumeOpen", "hideSpoilers", "searches"])
         XCTAssertEqual(model.rows(.languages).map(\.id), ["audioLanguage", "secondAudioLanguage", "subtitleLanguage", "secondSubtitleLanguage", "subtitleMenuPreferredOnly", "subtitleStyle", "subtitleAutoSync", "askUnderstood", "skipBackSubtitles"])
-        XCTAssertEqual(model.rows(.playback).map(\.id), ["upNextAt", "stillWatching", "skipSegmentsAuto", "conversion"])
+        XCTAssertEqual(model.rows(.playback).map(\.id), ["upNextAt", "stillWatching", "skipSegmentsAuto", "directFiles", "conversion"])
         XCTAssertEqual(model.rows(.sources).map(\.id), ["streamSort", "deviceSort", "streamSortAway", "deviceSortAway", "network"])
         XCTAssertEqual(model.rows(.device).map(\.id), ["deviceName", "phone", "idle", "version", "device", "journal"])
     }
@@ -76,6 +76,20 @@ private final class Notes: @unchecked Sendable {
         XCTAssertEqual(value(model, .playback, "stillWatching"), english("settings_still_watching_after", 3))
         XCTAssertEqual(value(model, .sources, "deviceSort"), english("settings_stream_sort_device_account"))
         XCTAssertEqual(value(model, .sources, "streamSortAway"), english("settings_stream_sort_away_same"))
+    }
+
+    func testOpeningFilesHereIsOnUntilTurnedOffAndStandsAgainstConversion() async {
+        let model = await model()
+        let shown = { self.value(model, .playback, "directFiles") }, conversion = { self.value(model, .playback, "conversion") }
+        XCTAssertEqual(shown(), english("tv_on"))
+        press(model, .playback, "directFiles")
+        XCTAssertEqual(shown(), english("tv_off"))
+        press(model, .playback, "directFiles")
+        XCTAssertEqual(shown(), english("tv_on"))
+        press(model, .playback, "conversion")
+        XCTAssertEqual([shown(), conversion()], [english("tv_off"), english("tv_on")], "who prefers conversion has chosen the server")
+        press(model, .playback, "directFiles")
+        XCTAssertEqual([shown(), conversion()], [english("tv_on"), english("tv_off")])
     }
 
     func testAChoiceShowsAtOnceAndIsKept() async {

@@ -258,6 +258,9 @@ public final class SettingsModel {
                 choose("settings_still_watching", ["off", "2", "3", "4", "5"].map { ($0, asks($0)) }, after) { [self] in set("stillWatching", .string($0)) }
             },
             flips("skipSegmentsAuto", "tv_skip_segments_auto"),
+            Row(id: "directFiles", kind: .flips, name: texts("tv_direct_files"), value: texts(converts || own(.directFiles) == "0" ? "tv_off" : "tv_on"), note: texts("tv_direct_files_note")) { [self] in
+                if converts { set(.serverConversion, nil); set(.directFiles, nil) } else { set(.directFiles, own(.directFiles) == "0" ? nil : "0") }
+            },
             Row(id: "conversion", kind: .flips, name: texts("tv_prefer_conversion"), value: texts(converts ? "tv_on" : "tv_off"), note: texts("tv_prefer_conversion_note")) { [self] in set(.serverConversion, converts ? nil : "1") },
         ]
     }

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { LibrarySort } from "./types";
 import type { View } from "./App";
+import type { FileSkills } from "./device-files";
 import type { TripRequest } from "./trip";
 
 export type KeepProfile = { profileId: string; revision: number };
@@ -146,7 +147,7 @@ declare global {
     stremioOfflineLeave?: () => Promise<LeaveAnswer>;
     stremioOfflineStand?: (stand: PageStand) => void;
     /** Set by the app before the page starts; an older app sets nothing. */
-    stremioOfflineApp?: { changesServer?: boolean };
+    stremioOfflineApp?: { changesServer?: boolean; files?: FileSkills };
   }
 }
 

@@ -449,6 +449,8 @@
   <string name="tv_loudness_level_note">Abaixa as cenas altas e aumenta as baixas.</string>
   <string name="tv_sound_passthrough">O som vai para o amplificador sem alterações, então não dá para ajustá-lo aqui.</string>
   <string name="tv_fill_screen_note">Corta as bordas para a imagem preencher a tela.</string>
+  <string name="tv_direct_files">Abrir os arquivos neste dispositivo</string>
+  <string name="tv_direct_files_note">O aplicativo abre MKV e arquivos parecidos sozinho, então o servidor não precisa convertê-los nem gravá-los. Desative se os filmes reproduzirem mal.</string>
   <string name="tv_prefer_conversion">Preferir conversão no servidor</string>
   <string name="tv_prefer_conversion_note">Cada reprodução começa como num navegador, então o servidor converte o que a TV não consegue reproduzir. Início mais lento e mais carga no servidor.</string>
   <string name="tv_match_frame_rate">Usar a taxa de quadros do filme</string>

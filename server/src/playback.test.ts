@@ -2024,6 +2024,102 @@ test("a native client that does not declare mkv does not play an mkv directly", 
   assert.notEqual(started.mode, "direct");
 });
 
+const engineCaps = { h264: true, hevc: true, hevc10: true, containers: ["mkv", "mp4", "avi"], audioDecode: ["aac", "ac3", "dts"] };
+const film = (container: string, video: string, ...audio: string[]) => ({
+  container, duration: 3600, video: { codec: video, pixelFormat: "yuv420p", profile: "Main" }, audio: { codec: audio[0] },
+  audioTracks: audio.map((codec, index) => ({ index, codec, channels: 6 })), subtitleTracks: [],
+});
+const withEngine = (t: string, info: unknown) => {
+  const manager = new PlaybackManager(tmp(t)) as any;
+  manager.inspect = async () => info;
+  manager.sourceLayout = async () => "ordinary";
+  const conversions: Array<{ video: boolean; audio: boolean }> = [];
+  manager.spawnAt = async (session: any, time: number) => {
+    const plan = manager.plan(session);
+    conversions.push({ video: plan.copyVideo, audio: plan.copyAudio });
+    session.offset = time;
+    return "/hls";
+  };
+  return { manager, conversions };
+};
+
+test("the second engine gets only what the usual player does not open", async () => {
+  const television = { h264: true, hevc: true, hevc10: true, containers: ["mp4"], audioDecode: ["aac"], engine: engineCaps };
+  const browser = { ...playCaps, engine: engineCaps };
+  for (const [name, info, caps, mode, engine] of [
+    ["mp4 the television plays", film("mov,mp4", "h264", "aac"), television, "direct", undefined],
+    ["mp4 the browser plays", film("mov,mp4", "h264", "aac"), browser, "direct", undefined],
+    ["mkv on the television", film("matroska,webm", "hevc", "dts"), television, "direct", true],
+    ["mkv in the phone app", film("matroska,webm", "h264", "aac"), browser, "direct", true],
+    ["mp4 with DTS", film("mov,mp4", "h264", "dts"), browser, "direct", true],
+    ["avi", film("avi", "h264", "ac3"), television, "direct", true],
+    ["a picture it does not take", film("matroska,webm", "vc1", "ac3"), television, "transcode", undefined],
+    ["a sound it does not take", film("matroska,webm", "h264", "truehd"), television, "remux", undefined],
+    ["a client without it", film("matroska,webm", "h264", "aac"), { ...television, engine: undefined }, "remux", undefined],
+  ] as const) {
+    const { manager } = withEngine("test-second-engine", info);
+    const started = await manager.start({ url: "https://cdn.example/film" }, caps);
+    assert.equal(started.mode, mode, name);
+    assert.equal(started.engine, engine, name);
+  }
+});
+
+test("a conversion never counts on the second engine", async () => {
+  const info = film("matroska,webm", "h264", "dts");
+  const { manager, conversions } = withEngine("test-second-engine-conversion", info);
+  const caps = { h264: true, containers: ["mp4"], audioDecode: ["aac"], engine: engineCaps };
+  const started = await manager.start({ url: "https://cdn.example/film.mkv" }, caps, { startTime: 900 });
+  assert.equal(started.engine, true);
+  const lower = await manager.track(started.id, { quality: 480, time: 900 });
+  assert.equal(lower.engine, undefined);
+  assert.deepEqual(conversions.at(-1), { video: false, audio: false });
+  assert.equal((await manager.track(started.id, { quality: null, time: 950 })).engine, true, "the original goes back to it");
+  await manager.escalate(started.id, 960);
+  assert.equal(conversions.at(-1)?.video, false, "a conversion asked for is a real one");
+});
+
+test("a film the second engine gave up on is repacked and stays with the usual player", async () => {
+  const { manager, conversions } = withEngine("test-second-engine-refused", film("matroska,webm", "h264", "aac", "dts"));
+  const caps = { h264: true, containers: ["mp4"], audioDecode: ["aac"], engine: engineCaps };
+  const started = await manager.start({ url: "https://cdn.example/film.mkv" }, caps);
+  const repacked = await manager.escalate(started.id, 700, true);
+  assert.equal(repacked.mode, "remux");
+  assert.equal(repacked.engine, undefined);
+  assert.equal(repacked.offset, 700);
+  assert.deepEqual(conversions, [{ video: true, audio: true }]);
+  const other = await manager.track(started.id, { audio: 1, time: 720 });
+  assert.equal(other.mode, "remux");
+  assert.equal(other.engine, undefined);
+});
+
+test("another sound of a film in the second engine restarts nothing", async () => {
+  const { manager, conversions } = withEngine("test-second-engine-sound", film("matroska,webm", "h264", "aac", "dts"));
+  const started = await manager.start({ url: "https://cdn.example/film.mkv" }, { ...playCaps, engine: engineCaps });
+  const other = await manager.track(started.id, { audio: 1, time: 40 });
+  assert.deepEqual([other.mode, other.engine, other.audioTrack], ["direct", true, 1]);
+  assert.deepEqual(conversions, []);
+});
+
+test("a film whose sound the client adjusts does not come back to the second engine", async () => {
+  const { manager, conversions } = withEngine("test-second-engine-adjusted", film("matroska,webm", "h264", "aac"));
+  const started = await manager.start({ url: "https://cdn.example/film.mkv" }, { ...playCaps, engine: engineCaps });
+  assert.equal(started.engine, true);
+  await manager.track(started.id, { quality: 720, time: 40 });
+  const adjusted = await manager.track(started.id, { quality: null, maxAudioChannels: 6, time: 50 });
+  assert.notEqual(adjusted.mode, "direct");
+  assert.equal(adjusted.engine, undefined);
+  assert.deepEqual(conversions.at(-1), { video: true, audio: true });
+  const free = await manager.track(started.id, { quality: null, maxAudioChannels: null, time: 60 });
+  assert.deepEqual([free.mode, free.engine], ["direct", true]);
+});
+
+test("what the second engine opens is read with the same care", () => {
+  assert.deepEqual(clientCapabilities({ h264: true, engine: { containers: ["MKV", 3], h264: true, engine: { containers: ["avi"] }, x: 1 } }),
+    { h264: true, engine: { h264: true, containers: ["mkv"] } });
+  assert.deepEqual(clientCapabilities({ engine: { h264: true } }), {});
+  assert.deepEqual(clientCapabilities({ engine: "mkv" }), {});
+});
+
 test("notWebReady blocks the browser but not a native client", () => {
   const manager = new PlaybackManager(tmp("test-native-notwebready")) as any;
   const info = nativeInfo();
