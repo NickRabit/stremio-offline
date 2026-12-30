@@ -1,6 +1,7 @@
 """What a source says about itself: size, languages and why it breaks a rule. The TV app's rules."""
 
 import re
+from functools import lru_cache
 
 FLAGS = {"\U0001F1E8\U0001F1FF": "cs", "\U0001F1F8\U0001F1F0": "sk", "\U0001F1EC\U0001F1E7": "en", "\U0001F1FA\U0001F1F8": "en",
          "\U0001F1E9\U0001F1EA": "de", "\U0001F1F5\U0001F1F1": "pl", "\U0001F1ED\U0001F1FA": "hu", "\U0001F1EB\U0001F1F7": "fr",
@@ -45,6 +46,14 @@ def guess(said):
     return list(dict.fromkeys([code for flag, code in FLAGS.items() if flag in said] + [code for code, pattern in _WORDS if pattern.search(said)]))
 
 
+@lru_cache(maxsize=1024)
+def _heard(said):
+    """The languages in what an addon wrote, and whether it also named subtitles. Kept, for the
+    panel lists the same sources several times and a small box reads slowly."""
+    spoken = _SPOKEN_NOT.sub(" ", _FIELD.sub(" ", said))
+    return tuple(guess(spoken)), spoken != said
+
+
 def title_language(value):
     """The language of a title, from the English name its catalogue sends."""
     return next((NAMES[part.strip().lower()] for part in re.split("[,/]", value) if part.strip().lower() in NAMES), None) if isinstance(value, str) else None
@@ -57,9 +66,9 @@ def languages(raw, title=None):
         return list(dict.fromkeys(str(one) for one in listed if one))
     said, group = words(raw), _hints(raw).get("bingeGroup")
     group = group if isinstance(group, str) else ""
-    spoken = _SPOKEN_NOT.sub(" ", _FIELD.sub(" ", said))
-    found = guess(spoken) + [CODES[token.lower()] for token in re.split(r"[|,/\s]+", group) if token.lower() in CODES]
-    if found or spoken != said or not title or "" not in group.split("|") or "|" not in group:
+    heard, subtitled = _heard(said)
+    found = list(heard) + [CODES[token.lower()] for token in re.split(r"[|,/\s]+", group) if token.lower() in CODES]
+    if found or subtitled or not title or "" not in group.split("|") or "|" not in group:
         return list(dict.fromkeys(found))
     return [title]
 

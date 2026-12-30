@@ -87,7 +87,10 @@ public final class TitleModel {
     public private(set) var play = Playing.idle
 
     // Sources
-    public private(set) var raws: [JSON] = []
+    public private(set) var raws: [JSON] = [] { didSet { arranged = [:] } }
+    /// Arranging reads every word of every source, and one drawing of the page asks for them many times.
+    @ObservationIgnored private var arranged: [Arrangement: [Source]] = [:]
+    private struct Arrangement: Hashable { let order: Order, language: String?, torrents: Bool }
     public private(set) var asking = false
     public private(set) var sourcesFailed = false
     /// The media servers themselves could not be read.
@@ -451,7 +454,15 @@ public final class TitleModel {
 
     /// Every source in the order in force, narrowed by the filters.
     public var sources: [Source] { filter.apply(everySource) }
-    public var everySource: [Source] { Sources.arrange(raws, filter.sort ?? order, titleLanguage: titleLanguage, torrents: torrents) }
+    public var everySource: [Source] { arrange(filter.sort ?? order, torrents: torrents) }
+    private func arrange(_ order: Order, torrents: Bool = false) -> [Source] {
+        // Read before the stored answer, so that whoever asks still hears of new sources.
+        let raws = raws, wanted = Arrangement(order: order, language: titleLanguage, torrents: torrents)
+        if let known = arranged[wanted] { return known }
+        let made = Sources.arrange(raws, order, titleLanguage: wanted.language, torrents: torrents)
+        arranged[wanted] = made
+        return made
+    }
     /// The server can turn a torrent into a file of the library, so those who may save see them too.
     private var torrents: Bool { inCatalogue && account.savesToLibrary && preferences.raw["realDebridConfigured"].isTrue }
     public var notices: [String] { Sources.notices(raws) + Online.missing(raws).map { texts($0) } }
@@ -468,7 +479,7 @@ public final class TitleModel {
             if let own = Sources.from(origin, all.filter(\.plays)) { return own }
         }
         return Sources.choose(shown.isEmpty ? all.filter(\.plays) : shown, rule, position: position, origin: origin, before: before, language: before?.languages.first ?? preferences.raw["audioLanguage"].text ?? "en",
-                              home: filter.sort == nil ? homeOrder.map { order in { Sources.pick(self.filter.apply(Sources.arrange(self.raws, order, titleLanguage: self.titleLanguage)), order.rule) } } : nil)
+                              home: filter.sort == nil ? homeOrder.map { order in { Sources.pick(self.filter.apply(self.arrange(order)), order.rule) } } : nil)
     }
     /// What Play, From the beginning and the line under the buttons are about.
     public var current: Source? { chosen ?? preferred ?? (torrents && !everySource.contains(where: \.plays) ? sources.first : nil) }
