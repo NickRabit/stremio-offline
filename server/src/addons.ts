@@ -450,10 +450,10 @@ export async function addonMetadata(
 ): Promise<MetaItem | null> {
   if (!addon.enabled || addon.role === "source" || !supports(addon, "meta", type, id)) return null;
   const response = await jsonFetch<{ meta?: unknown; cacheMaxAge?: unknown } | null>(resourceUrl(addon, "meta", type, id), TIMEOUT_MS, interactive, signal);
-  const answered = addonMeta(response?.meta);
-  if (!answered) return null;
   const maxAge = response?.cacheMaxAge;
   if (outcome && typeof maxAge === "number" && maxAge >= 0) outcome.maxAgeSeconds = Math.min(maxAge, outcome.maxAgeSeconds ?? Infinity);
+  const answered = addonMeta(response?.meta);
+  if (!answered) return null;
   // The internal field is the server's alone: an addon that sends it itself could credit its list
   // to another addon.
   let meta: MetaItem = answered;

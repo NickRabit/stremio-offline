@@ -22,8 +22,8 @@ export interface MetaCache<V> {
   dropPartial(): void;
   /** Bumped by every `dropPartial`; a lookup reads it when it starts. */
   readonly generation: number;
-  /** Remember that this key has no answer, for `failureTtlMs`. */
-  fail(key: string): void;
+  /** Remember that this key has no answer, for `failureTtlMs` or for `ttlMs` when that is less. */
+  fail(key: string, ttlMs?: number): void;
   /** One lookup per key at a time: a caller asking while the key is already being looked up
    *  shares that lookup instead of starting another. A caller with a signal stops waiting (null)
    *  when it aborts; the lookup's own signal aborts only once every caller has left, and a
@@ -72,7 +72,7 @@ export function createMetaCache<V>(options: MetaCacheOptions): MetaCache<V> {
     get(key) {
       const entry = entries.get(key);
       if (!entry) return { hit: false };
-      const ttl = entry.failure ? options.failureTtlMs : Math.min(options.ttlMs, entry.ttlMs ?? Infinity);
+      const ttl = Math.min(entry.failure ? options.failureTtlMs : options.ttlMs, entry.ttlMs ?? Infinity);
       if (now() - entry.at >= ttl) {
         entries.delete(key);
         return { hit: false };
@@ -91,8 +91,8 @@ export function createMetaCache<V>(options: MetaCacheOptions): MetaCache<V> {
     get generation() {
       return generation;
     },
-    fail(key) {
-      remember(key, { value: null, at: now(), failure: true });
+    fail(key, ttlMs) {
+      remember(key, { value: null, at: now(), failure: true, ...(ttlMs === undefined ? {} : { ttlMs }) });
     },
     join(key, lookup, signal) {
       if (signal?.aborted) return Promise.resolve(null);

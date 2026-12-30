@@ -27,12 +27,32 @@ export type CachedMeta = (type: string, id: string, language?: string, viewer?: 
 /** The least an answer is kept, however short a time its addon gives it: one screen asks for a
  *  title several times and must not send each of them on to the addon. */
 const SHORTEST_TTL_MS = 60_000;
+/** Most titles remembered as still being read by their addon. */
+const MOST_UNSETTLED = 500;
 
 /** A lookup with no request in hand -- the artwork queue, a backfill, a job that has just
  *  finished -- reads the language of the one account. A caller that knows which person is
  *  asking passes that person's language. */
 export function createCachedMeta(deps: CachedMetaDeps): CachedMeta {
   const { cache } = deps;
+  /** Titles whose last full answer held only for a while. When an addon then fails and another one
+   *  answers, what that one gives must not stand for hours in place of the rest that was coming. */
+  const unsettled = new Set<string>();
+  /** How long this answer holds, when an addon said so or was about to say more. */
+  const shortTime = (key: string, outcome: MetaOutcome): number | undefined => {
+    if (outcome.failed && unsettled.has(key)) return SHORTEST_TTL_MS;
+    if (outcome.maxAgeSeconds !== undefined) {
+      unsettled.delete(key);
+      unsettled.add(key);
+      for (const oldest of unsettled) {
+        if (unsettled.size <= MOST_UNSETTLED) break;
+        unsettled.delete(oldest);
+      }
+      return Math.max(SHORTEST_TTL_MS, outcome.maxAgeSeconds * 1000);
+    }
+    if (!outcome.failed) unsettled.delete(key);
+    return undefined;
+  };
 
   /** One metadata lookup and what it leaves in the cache. */
   const lookupMeta = async (
@@ -61,16 +81,14 @@ export function createCachedMeta(deps: CachedMetaDeps): CachedMeta {
       // Only the detail reading is kept: Home's enrichment would rewrite hundreds of rows on the NAS.
       const full = opts.artwork ? await deps.stale.keep(key, value, outcome.failed) : value;
       // A partial answer is asked again once the internet is back.
-      // An addon may say that its answer holds only for a while.
-      const ttlMs = outcome.maxAgeSeconds === undefined ? undefined : Math.max(SHORTEST_TTL_MS, outcome.maxAgeSeconds * 1000);
-      cache.set(key, full, outcome.failed, since, ttlMs);
+      cache.set(key, full, outcome.failed, since, shortTime(key, outcome));
       return full;
     }
     if (opts.artwork && !opts.signal?.aborted && (outcome.failed || deps.offline())) {
       const stale = await deps.stale.get(key).catch(() => null);
       if (stale) return stale;
     }
-    if (!opts.signal?.aborted && !outcome.failed) cache.fail(key);
+    if (!opts.signal?.aborted && !outcome.failed) cache.fail(key, shortTime(key, outcome));
     return value;
   };
 
