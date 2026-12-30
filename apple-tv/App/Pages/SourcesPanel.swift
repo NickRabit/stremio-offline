@@ -11,16 +11,17 @@ struct SourcesPanel: View {
     @FocusState private var focus: String?
 
     var body: some View {
-        let texts = session.texts, all = model.everySource.filter(offers), shown = model.sources.filter(offers), notices = model.notices
+        let texts = session.texts, all = model.everySource.filter(offers), shown = model.sources.filter(offers), notices = model.notices, menus = model.menus
+        let chosen = model.chosen?.id, preferred = model.preferred?.id
         SidePanel(title: texts("sources_heading")) {
             if all.count > 1 {
-                HStack(spacing: 6.dp) { ForEach(model.menus) { one in chip(one) } }.focusSection()
+                HStack(spacing: 6.dp) { ForEach(menus) { one in chip(one) } }.focusSection()
                 if shown.count != all.count { Text(texts("sources_of_total", shown.count, all.count)).type(10, .regular, .muted) }
             }
-            if session.client.away, let rule = model.menus.first?.value { Text(texts("sources_away_order", rule)).type(10, .regular, .muted) }
+            if session.client.away, let rule = menus.first?.value { Text(texts("sources_away_order", rule)).type(10, .regular, .muted) }
             ScrollView(.vertical) {
                 LazyVStack(alignment: .leading, spacing: 4.dp) {
-                    ForEach(shown) { one in row(one).focused($focus, equals: one.id) }
+                    ForEach(shown) { one in row(one, chosen: chosen, preferred: preferred).focused($focus, equals: one.id) }
                     if model.asking { HStack(spacing: 8.dp) { Spinner(size: 14); Text(texts("tv_finding_sources")).type(11, .regular, .muted) }.padding(12.dp) }
                     ForEach(notices, id: \.self) { Text($0).type(10.5, .regular, .muted, line: 15).padding(.horizontal, 12.dp).padding(.vertical, 4.dp) }
                     if !model.silent.isEmpty { Text(silence).type(11, .regular, .muted).padding(12.dp) }
@@ -64,10 +65,10 @@ struct SourcesPanel: View {
             }.accessibilityLabel("\(one.title): \(one.value)")
     }
 
-    private func row(_ one: Source) -> some View {
-        let texts = session.texts, isPlaying = one.id == playing?.id, isChosen = one.id == model.chosen?.id, isPreferred = one.id == model.preferred?.id
+    private func row(_ one: Source, chosen: String?, preferred: String?) -> some View {
+        let texts = session.texts, isPlaying = one.id == playing?.id, isChosen = one.id == chosen, isPreferred = one.id == preferred
         // One tick only: at what plays, else at what was chosen, else at what Play would start.
-        let ticks = isChosen || isPreferred && model.chosen == nil
+        let ticks = isChosen || isPreferred && chosen == nil
         let mark = isPlaying ? texts("tv_now_playing") : [ticks ? "✓" : "", isPreferred ? texts("tv_default") : ""].filter { !$0.isEmpty }.joined(separator: " ")
         return Button { choose.map { $0(one) } ?? model.choose(one) } label: { Color.clear }
             .drawn { _, focused in

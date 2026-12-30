@@ -15,7 +15,7 @@ from socketserver import TCPServer
 from unittest import mock
 
 import build
-from lib import model, picture
+from lib import model, picture, stream
 from lib.api import ApiError, Client, normalize_address
 from lib.playback import Report
 from lib.sources import Search
@@ -196,6 +196,14 @@ class ModelTest(unittest.TestCase):
         made = model.source({"sourceId": "s", "kind": "remote", "playable": True, "addonName": "Open", "title": "Film.2160p.HDR10",
                              "behaviorHints": {"videoSize": 14_000_000_000}})
         self.assertEqual((made["label"], made["where"], model.size(made["size"])), ("Film.2160p.HDR10", "Open", "14.0 GB"))
+
+    def test_the_same_sources_are_read_once_however_often_they_are_listed(self):
+        raws = [{"sourceId": "s%d" % n, "kind": "remote", "playable": True, "name": "Read once %d CZ | titulky: EN" % n} for n in range(70)]
+        first = model.arrange(raws, "addon")
+        read = stream._heard.cache_info().misses
+        self.assertEqual(model.arrange(raws, "size-desc"), first)
+        self.assertEqual(stream._heard.cache_info().misses, read)
+        self.assertEqual(first[0]["languages"], ["cs"])
 
     def test_passthrough_is_off_when_kodi_does_not_offer_it(self):
         self.assertEqual(model.capabilities({"channels": 1})["audioPassthrough"], [])
