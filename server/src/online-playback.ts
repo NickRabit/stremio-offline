@@ -297,7 +297,13 @@ export class OnlinePlaybacks {
       if (response.ok) throw unavailable();
       throw response.status >= 500 ? unavailable() : notAvailable();
     }
-    return { body: await readUpTo(response, max), address };
+    const body = await readUpTo(response, max);
+    if (range) {
+      const [, from, to] = /^bytes=(\d+)-(\d+)$/.exec(range) ?? [];
+      const given = response.headers.get("content-range");
+      if (body.length !== Number(to) - Number(from) + 1 || (given && !given.startsWith(`bytes ${from}-${to}/`))) throw unavailable();
+    }
+    return { body, address };
   }
 
   open(prepared: Prepared, owner: ResourceOwner, addonKey: string, resourceId: string): OnlineStarted {

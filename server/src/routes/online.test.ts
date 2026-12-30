@@ -246,11 +246,11 @@ test("a film the service describes in DASH is listed as HLS for a player that re
   const index = Buffer.alloc(56);
   index.writeUInt32BE(56, 0); index.write("sidx", 4, "latin1"); index.writeUInt32BE(1000, 16); index.writeUInt16BE(2, 30);
   for (const [at, size, time] of [[32, 5000, 5000], [44, 3000, 3000]]) { index.writeUInt32BE(size, at); index.writeUInt32BE(time, at + 4); }
-  let whole = false;
+  let whole = false, cut = index, place = "bytes 700-755/9000";
   h.upstream.public = (url, init) => url.endsWith(".mpd") ? new Response(manifest)
     : url.endsWith(".cer") ? new Response("certificate")
       : url.startsWith("https://licence.example") ? Response.json({ ckc: Buffer.from("content-key").toString("base64") })
-        : (init.headers as Record<string, string>).range === "bytes=700-755" && !whole ? new Response(index, { status: 206 }) : new Response("encrypted");
+        : (init.headers as Record<string, string>).range === "bytes=700-755" && !whole ? new Response(cut, { status: 206, headers: { "content-range": place } }) : new Response("encrypted");
   const source = { ...HANDLE, variants: [{ drm: "fairplay" as const, protocol: "dash" as const }] };
   const response = await h.start("ada-phone", h.list("ada-phone", { onlineSource: source }), "fairplay", "hls");
   assert.equal(response.status, 201);
@@ -265,6 +265,11 @@ test("a film the service describes in DASH is listed as HLS for a player that re
   whole = true;
   assert.equal((await h.call("ada-phone", "GET", new URL(list, `http://x${rest.manifestUrl}`).pathname)).status, 502, "a file that does not come in parts");
   whole = false;
+  cut = index.subarray(0, 44);
+  assert.equal((await h.call("ada-phone", "GET", new URL(list, `http://x${rest.manifestUrl}`).pathname)).status, 502, "less than was asked for");
+  [cut, place] = [index, "bytes 0-55/9000"];
+  assert.equal((await h.call("ada-phone", "GET", new URL(list, `http://x${rest.manifestUrl}`).pathname)).status, 502, "another part than was asked for");
+  place = "bytes 700-755/9000";
   const at = new URL(list, `http://x${rest.manifestUrl}`).pathname;
   const pieces = await (await h.call("ada-phone", "GET", at)).text();
   assert.match(pieces, new RegExp(`URI="skd://${KEY}"`));
