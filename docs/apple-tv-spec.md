@@ -264,6 +264,7 @@ page behaves.
 | Changing the source of a title on a media server keeps the place | The Android app starts it over |
 | A series that could not be read shows only that and a button | The Android app shows what the card knew, without episodes there is nothing to do with it |
 | A held series of a media server without a catalogue title can be marked as watched | The Android app offers the marks only for titles of the catalogue and own files |
+| Somebody who goes to the rail while Home is still loading stays there | The Android app moves them to the first row once it comes |
 | Every page that failed reads again once the server answers | The Android app does so on the title, the catalogue and the library |
 
 ## How it is built
@@ -287,6 +288,7 @@ of the window, which the linker does not see, and without the library the first 
 | Rules | `swift test` in `apple-core`, on a Mac without a simulator. Also says when the generated files are out of date |
 | Playing | The same with `--filter LiveTests` and `ATV_SERVER` and `ATV_COOKIES` (a file with the session) set. Plays files of a running server with the system player |
 | Pages and focus | The `Walk` tests of the Xcode project in a tvOS simulator, with `TEST_RUNNER_ATV_SERVER` and `TEST_RUNNER_ATV_COOKIES`. Those about late answers need `TEST_RUNNER_ATV_SLOW`, an address where the lists and the search answer after some seconds, and are skipped without it |
+| Focus on Home | `HomeFocusTests` need no server: they start one of their own (`Walk/Stage.swift`), which can answer late, empty or with an error |
 | Pictures | `testTour` presses the keys in `TEST_RUNNER_ATV_TOUR` and keeps a picture for every `=name` |
 
 A debug build started with `ATV_OPEN` opens a section (`library`) or a title (`movie/tt1254207`) at

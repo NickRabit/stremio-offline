@@ -536,7 +536,7 @@ entry for the rest of the title. See [Languages](languages.md).
 
 When a television starts the same film again, after an error or with another source, it brings back the
 subtitles you were watching, full or forced only. When the new source does not have them, an addon's subtitles
-in the same language fill in, also when they arrive after the start. New in 0.9.47 (Android TV and Apple TV).
+in the same language fill in, also when they arrive after the start. New in 0.9.57 (Android TV and Apple TV).
 
 Some files do not say what language their audio is in, and nor does the source's
 listing. The player then cannot know that you understand it, so it starts
@@ -553,7 +553,7 @@ that audio track, so next time it starts without subtitles. Kodi shows subtitles
 by its own settings and does not ask. Protected online films do not offer the
 answer. Another source of the same film, or the next episode, is another file,
 and the player asks again; so it does when an addon gives the same file a new
-address each time. Subtitles you picked yourself are left alone. New in 0.9.54.
+address each time. Subtitles you picked yourself are left alone. New in 0.9.58.
 
 In the source list, language is guessed from the title the addon sent. The
 selected source also shows the real languages found by probing the file.
