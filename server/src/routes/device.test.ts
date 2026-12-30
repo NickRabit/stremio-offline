@@ -811,7 +811,7 @@ process.stdout.write("converted");
   const input = args[args.indexOf("-i") + 1]!;
   assert.equal(path.isAbsolute(input), true);
   assert.deepEqual(args.slice(args.indexOf("-f"), args.indexOf("-f") + 4), ["-f", "matroska", "-protocol_whitelist", "file,pipe"]);
-  assert.equal(args[args.indexOf("-tag:v") + 1], "hvc1");
+  assert.equal(args[args.indexOf("-tag:v") + 1], "hev1");
   assert.equal(args[args.indexOf("-map") + 1], "0:v:0");
   assert.ok(args.includes("0:a:1"));
   assert.equal(args[args.indexOf("-b:a:0") + 1], "448k");

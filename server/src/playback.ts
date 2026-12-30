@@ -11,7 +11,7 @@ import { internalUrl } from "./internal-url.js";
 import { log } from "./logger.js";
 import { ConversionMonitor, sourcePace } from "./conversion-pace.js";
 import { FirstFrameReader, firstFrameArgs } from "./first-frame.js";
-import { hideEmptySampleTables } from "./init-segment.js";
+import { HEVC_COPY_TAG, readyInit } from "./init-segment.js";
 import { pickByLanguage } from "./language.js";
 import { ffmpegPath, killMediaChild, mediaChildSuspended, mediaStopping, resumeMediaChild, runMedia, suspendMediaChild, trackMedia } from "./media-tools.js";
 import { playlistArgs, probe, type MediaInfo, type Track } from "./probe.js";
@@ -2579,7 +2579,7 @@ export class PlaybackManager {
     const output = await waitForHlsOutput(directory, () => finished, () => session.stopped, undefined, wanted).finally(() => clearTimeout(slow));
     // Before the check below, which has to see a session closed while this ran.
     if (output !== undefined) {
-      await hideEmptySampleTables(path.join(directory, "init.mp4"))
+      await readyInit(path.join(directory, "init.mp4"))
         .catch((error) => log("WARN", "The init segment could not be checked", { id: session.id, reason: error instanceof Error ? error.message : String(error) }));
     }
     if (session.stopped) {
@@ -2701,9 +2701,8 @@ export class PlaybackManager {
 
     if (copyVideo) {
       args.push("-c:v", "copy");
-      // Safari plays HEVC in fMP4 only under the hvc1 tag; with the default hev1 it refuses the stream.
       if (sourceVideo === "hevc") {
-        args.push("-tag:v", "hvc1");
+        args.push(...HEVC_COPY_TAG);
         // Not the dvcC/dvvC box with it, whatever the source carries: a segment that announces
         // Dolby Vision comes back from the browser as "SourceBuffer error" and never plays.
         // The picture underneath is ordinary HEVC, and that is what the player is given --

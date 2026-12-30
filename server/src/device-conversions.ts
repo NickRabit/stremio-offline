@@ -1,6 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 import type { Writable } from "node:stream";
 import type { DeviceConversionLimiter } from "./device-copy.js";
+import { HeaderRenamer } from "./init-segment.js";
 import { log } from "./logger.js";
 
 /** What went out last. A device that lost its connection asks for a little less than was sent. */
@@ -43,6 +44,7 @@ class Conversion {
   private over = false;
   private filling = false;
   private idleSince?: number;
+  private readonly header = new HeaderRenamer();
   private readonly watch: NodeJS.Timeout;
   private readonly child: ChildProcess;
 
@@ -50,12 +52,13 @@ class Conversion {
     private readonly crowded: () => boolean, private readonly closed: () => void) {
     this.child = start.spawn();
     this.child.stderr?.on("data", (chunk) => { this.error = `${this.error}${String(chunk)}`.slice(-2000); });
-    this.child.stdout?.on("data", (chunk: Buffer) => this.take(chunk));
+    this.child.stdout?.on("data", (chunk: Buffer) => { this.lastOutputAt = Date.now(); this.take(this.header.push(chunk)); });
     this.child.once("error", () => this.fail(this.error || "FFmpeg could not be started."));
     this.child.once("close", (code) => {
       if (this.over || this.filling) return;
       if (code !== 0) return this.fail(this.error || `FFmpeg exited with code ${code}.`);
-      this.fill();
+      this.take(this.header.rest());
+      if (!this.over) this.fill();
     });
     this.watch = setInterval(() => this.look(), 1000);
     this.watch.unref();
@@ -116,8 +119,7 @@ class Conversion {
   }
 
   private take(chunk: Buffer): void {
-    if (this.over) return;
-    this.lastOutputAt = Date.now();
+    if (this.over || !chunk.length) return;
     if (this.position + chunk.length > this.start.total - FREE_HEAD) {
       this.start.outgrown();
       return this.fail("The copy is longer than was promised.");

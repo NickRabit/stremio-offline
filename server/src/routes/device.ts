@@ -20,6 +20,7 @@ import {
 import type { DeviceTransfers, DeviceTransferMeta } from "../device-transfers.js";
 import { HLS_STALL_MS, isPlaylist, mayDownloadToDevice, proxiedPlaylistInput, type RulesProfileResolver } from "../downloads.js";
 import { AppError } from "../errors.js";
+import { headerRenaming } from "../init-segment.js";
 import { internalUrl } from "../internal-url.js";
 import { posixBase, type Viewer } from "../libraries.js";
 import { log } from "../logger.js";
@@ -318,7 +319,8 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
       if (res.writableNeedDrain ? quiet >= CLIENT_STALL_MS : !local && quiet >= HLS_STALL_MS) child.kill("SIGKILL");
     }, 1000);
     stall.unref();
-    child.stdout?.on("data", () => { lastOutputAt = Date.now(); });
+    const output = child.stdout!.pipe(headerRenaming());
+    child.stdout!.on("data", () => { lastOutputAt = Date.now(); });
     res.on("drain", () => { lastOutputAt = Date.now(); });
     child.once("error", () => failed(stderr || "FFmpeg could not be started."));
     child.once("close", (code) => {
@@ -327,9 +329,10 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
       release();
       if (code !== 0) return answerFailure(stderr || `FFmpeg exited with code ${code}.`);
       if (res.writableFinished) record(); else res.once("finish", record);
-      if (!res.writableEnded) res.end();
+      const end = () => { if (!res.writableEnded) res.end(); };
+      if (output.readableEnded) end(); else output.once("end", end);
     });
-    child.stdout?.pipe(res, { end: false });
+    output.pipe(res, { end: false });
   };
 
   interface CopyResponse {

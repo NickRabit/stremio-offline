@@ -1,6 +1,7 @@
 import path from "node:path";
 import { pickByLanguage } from "./language.js";
 import type { Mp4Layout } from "./mp4-layout.js";
+import { HEVC_COPY_TAG } from "./init-segment.js";
 import { DOLBY_VISION_UNITS_FILTER } from "./playback.js";
 import type { MediaInfo, Track } from "./probe.js";
 
@@ -203,7 +204,7 @@ const conversionArgs = (
     if (source) args.push("-map", source);
   }
   args.push("-c:v", "copy");
-  if (info.video?.codec === "hevc") args.push("-tag:v", "hvc1");
+  if (info.video?.codec === "hevc") args.push(...HEVC_COPY_TAG);
   if (info.video?.codec === "hevc" || dolbyVisionUnits(info)) args.push("-bsf:v", DOLBY_VISION_UNITS_FILTER);
   for (const [output, track] of tracks.entries()) {
     args.push(...audioArgs(track, output, container));

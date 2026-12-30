@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { sourcePace } from "./conversion-pace.js";
+import { HEVC_COPY_TAG } from "./init-segment.js";
 import { DOLBY_VISION_UNITS_FILTER, PlaybackManager, fitsQuality, SOURCE_UNREACHABLE, SerialOperations, clientCapabilities, describeFailure, hlsCanStart, hlsPlaylistFiles, isPlaylistSource, shortConversion, sourceReachable, linkPrepared, nvencBusy } from "./playback.js";
 import { AppError } from "./errors.js";
 import { mediaResources as registry, type ResourceOwner } from "./media-resources.js";
@@ -689,7 +690,7 @@ test("Dolby Vision is read as it comes but never announced to the browser", () =
   // Writing the Dolby Vision configuration into the segments is what the browser refuses with
   // "SourceBuffer error", so the output side must not ask for it.
   assert.ok(!args.slice(input).join(" ").includes("-strict unofficial"), "the output side must not");
-  assert.ok(args.slice(input).join(" ").includes("-tag:v hvc1"));
+  assert.ok(args.slice(input).join(" ").includes("-tag:v hev1"));
   // The RPU and enhancement layer units stay in the bitstream otherwise, and Safari stops on
   // them with "Media failed to decode" a few seconds in.
   assert.equal(args[args.indexOf("-bsf:v") + 1], "filter_units=remove_types=62|63");
@@ -759,7 +760,7 @@ test("the Dolby Vision filter strips NAL 62 and 63 from a real HEVC copy into fM
     const out = path.join(dir, "hls");
     await mkdir(out);
     await runFfmpeg("ffmpeg", ["-v", "error", "-strict", "unofficial", "-ss", "1", "-i", source, "-map", "0:v:0", "-avoid_negative_ts", "make_zero",
-      "-c:v", "copy", "-tag:v", "hvc1", "-bsf:v", DOLBY_VISION_UNITS_FILTER,
+      "-c:v", "copy", ...HEVC_COPY_TAG, "-bsf:v", DOLBY_VISION_UNITS_FILTER,
       "-f", "hls", "-hls_time", "2", "-hls_segment_type", "fmp4", "-hls_fmp4_init_filename", "init.mp4", path.join(out, "index.m3u8")]);
     assert.equal(await count(path.join(out, "index.m3u8")), 0, "no Dolby Vision unit reaches the player");
   } finally {
@@ -989,7 +990,7 @@ test("a conversion reconnects when a remote source drops the stream", () => {
   assert.ok(args.indexOf("-reconnect") < input, "reconnect options apply to the input, not the output");
   assert.ok(args.indexOf("-strict") < input, "HEVC copies ask the input demuxer for non-strict handling");
   const tag = args.indexOf("-tag:v");
-  assert.equal(args[tag + 1], "hvc1");
+  assert.equal(args[tag + 1], "hev1", "renamed to hvc1 in the init segment");
   // The Dolby Vision configuration is deliberately left out of the segments: a browser handed
   // one answers every append with "SourceBuffer error" and shows nothing.
   assert.deepEqual(args.slice(tag + 2, tag + 6), ["-bsf:v", DOLBY_VISION_UNITS_FILTER, "-c:a", "aac"]);
