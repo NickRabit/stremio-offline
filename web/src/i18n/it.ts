@@ -1124,7 +1124,7 @@ export const it: Catalog = {
   "sources.probing": "lettura delle tracce…",
   "sources.onlineOff": "Offre solo una fonte protetta. Un amministratore può consentirle nelle impostazioni: {setting}.",
   "sources.onlineNeedsHttps": "Per riprodurlo apri il server dal suo indirizzo HTTPS.",
-  "sources.onlineNoProtection": "Questo browser non supporta la protezione di questa sorgente. Prova un altro browser.",
+  "sources.onlineNoProtection": "Questo browser non supporta la protezione di questa fonte. Prova un altro browser o dispositivo.",
   "sources.localBadge": "Locale",
   "sources.localHint": "Già nella tua libreria — viene riprodotto dal disco del server",
   "sources.localFilter": "File locali",

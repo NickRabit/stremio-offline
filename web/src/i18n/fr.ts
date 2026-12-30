@@ -1124,7 +1124,7 @@ export const fr: Catalog = {
   "sources.probing": "lecture des pistes…",
   "sources.onlineOff": "Seule une source protégée est proposée. Un administrateur peut les autoriser dans les réglages : {setting}.",
   "sources.onlineNeedsHttps": "Pour le lire, ouvrez le serveur par son adresse HTTPS.",
-  "sources.onlineNoProtection": "Ce navigateur ne prend pas en charge la protection de cette source. Essayez un autre navigateur.",
+  "sources.onlineNoProtection": "Ce navigateur ne prend pas en charge la protection de cette source. Essayez un autre navigateur ou appareil.",
   "sources.localBadge": "Local",
   "sources.localHint": "Déjà dans votre bibliothèque — lu depuis le disque du serveur",
   "sources.localFilter": "Fichiers locaux",

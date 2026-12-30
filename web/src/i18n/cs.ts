@@ -1187,7 +1187,7 @@ export const cs: Catalog = {
   "sources.probing": "zjišťuji stopy…",
   "sources.onlineOff": "Nabízí jen chráněný zdroj. Správce je povolí v nastavení: {setting}.",
   "sources.onlineNeedsHttps": "K přehrání je potřeba otevřít server přes adresu HTTPS.",
-  "sources.onlineNoProtection": "Tento prohlížeč neumí ochranu tohoto zdroje. Zkuste jiný prohlížeč.",
+  "sources.onlineNoProtection": "Tento prohlížeč neumí ochranu tohoto zdroje. Zkuste jiný prohlížeč nebo zařízení.",
   "sources.localBadge": "Lokální",
   "sources.localHint": "Už je ve vaší knihovně — přehrává se z disku serveru",
   "sources.localFilter": "Lokální soubory",

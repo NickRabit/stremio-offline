@@ -1124,7 +1124,7 @@ export const de: Catalog = {
   "sources.probing": "Spuren werden gelesen…",
   "sources.onlineOff": "Hier gibt es nur eine geschützte Quelle. Ein Administrator kann sie in den Einstellungen erlauben: {setting}.",
   "sources.onlineNeedsHttps": "Zum Abspielen muss der Server über seine HTTPS-Adresse geöffnet sein.",
-  "sources.onlineNoProtection": "Dieser Browser unterstützt den Schutz dieser Quelle nicht. Versuchen Sie einen anderen Browser.",
+  "sources.onlineNoProtection": "Dieser Browser unterstützt den Schutz dieser Quelle nicht. Versuchen Sie einen anderen Browser oder ein anderes Gerät.",
   "sources.localBadge": "Lokal",
   "sources.localHint": "Bereits in deiner Bibliothek — wird von der Festplatte des Servers abgespielt",
   "sources.localFilter": "Lokale Dateien",

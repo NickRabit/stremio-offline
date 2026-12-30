@@ -41,8 +41,8 @@ export async function offerOnline(streams: Stream[]): Promise<Stream[]> {
     ? { ...stream, kind: "online", playable: true, capabilities: NOTHING_TO_COPY } : stream);
 }
 
-/** Chrome, Edge and Firefox hide their Widevine from a page opened over plain HTTP. Safari does
- *  not hide its FairPlay, so there the source simply comes in a protection it does not have. */
+/** Chrome and Edge hide their Widevine from a page opened over plain HTTP. Safari and Firefox hide
+ *  nothing, so there the source simply comes in a protection the browser does not have. */
 const httpsWouldHelp = (stream: Stream): boolean => globalThis.isSecureContext === false
   && typeof globalThis.navigator?.requestMediaKeySystemAccess !== "function"
   && (stream.online?.drm ?? ["widevine"]).includes("widevine");

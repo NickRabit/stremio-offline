@@ -3266,7 +3266,7 @@
 "sources_none_match_filter": "None of the %1$s sources matches the filter.",
 "sources_of_total": "%1$s of %2$s",
 "sources_online_needs_https": "Playing this needs the server's HTTPS address.",
-"sources_online_no_protection": "This browser does not support this source's protection. Try another browser.",
+"sources_online_no_protection": "This browser does not support this source's protection. Try another browser or device.",
 "sources_online_off": "Only a protected source here. An administrator can allow them in the settings: %1$s.",
 "sources_only_torrents_after": "they can be neither downloaded nor played.",
 "sources_only_torrents_before": "Only torrents came back. Without a Real-Debrid token in",

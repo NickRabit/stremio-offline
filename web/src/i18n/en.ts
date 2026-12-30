@@ -1188,7 +1188,7 @@ export const en = {
   "sources.probing": "reading the tracks…",
   "sources.onlineOff": "Only a protected source here. An administrator can allow them in the settings: {setting}.",
   "sources.onlineNeedsHttps": "Playing this needs the server's HTTPS address.",
-  "sources.onlineNoProtection": "This browser does not support this source's protection. Try another browser.",
+  "sources.onlineNoProtection": "This browser does not support this source's protection. Try another browser or device.",
   "sources.localBadge": "Local",
   "sources.localHint": "Already in your library — plays from the server's disk",
   "sources.localFilter": "Local files",
