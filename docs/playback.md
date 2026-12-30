@@ -534,6 +534,9 @@ automatically. The optional subtitle-menu filter hides other languages while
 keeping Off, the selected subtitles, untagged tracks and a **More languages…**
 entry for the rest of the title. See [Languages](languages.md).
 
+When a television starts the same film again, after an error or with another source, it brings back the
+subtitles you were watching, full or forced only. New in 0.9.39 (Android TV and Apple TV).
+
 Some files do not say what language their audio is in, and nor does the source's
 listing. The player then cannot know that you understand it, so it starts
 subtitles. On the web and in the iPhone and iPad app it asks for a few seconds:
