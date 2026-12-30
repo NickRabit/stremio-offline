@@ -49,6 +49,12 @@ public enum Online {
         }
     }
 
+    /// Why protected sources are listed but not on offer, each reason once. Said nothing, the addon seems to have no source.
+    static func missing(_ raws: [JSON]) -> [String] {
+        let left = raws.filter { $0["kind"].string == "unsupported" && $0["onlineOnly"].isTrue }
+        return [(false, "err_online_not_supported"), (true, "err_online_disabled")].filter { off, _ in left.contains { !$0["online"].isObject == off } }.map(\.1)
+    }
+
     static func id(_ playback: String) -> String? { playback.hasPrefix(prefix) ? String(playback.dropFirst(prefix.count)) : nil }
 
     /// Where a track is now: a new playback may list the same ones in another order.

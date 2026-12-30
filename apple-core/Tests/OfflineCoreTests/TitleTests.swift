@@ -596,12 +596,26 @@ import XCTest
 
     func testWhatAnAddonSaysIsShownOnceAndASourceListedTwiceToo() async {
         let said = stream("a", kind: "unsupported", ["playable": false, "title": "Set up  your\naccount"])
-        let online = stream("o", kind: "unsupported", ["playable": false, "onlineOnly": true, "title": "1080p"])
-        film([good, good, other, said, said, online])
+        film([good, good, other, said, said])
         let page = await page(.title(TitleRef("movie", "tt1"), nil, Origin()))
         await until("sources") { !page.asking }
         XCTAssertEqual(page.sources.map(\.id), ["good", "other"])
         XCTAssertEqual(page.notices, ["Set up your account"])
+    }
+
+    func testAProtectedSourceThatCannotPlayHereSaysWhy() async {
+        func online(_ id: String, _ handle: JSON) -> JSON { stream(id, kind: "unsupported", ["playable": false, "onlineOnly": true, "title": "1080p"]).with("online", handle) }
+        let foreign = online("a", ["kind": "online-drm", "drm": ["widevine"]])
+        film([foreign, foreign.with("sourceId", "b")])
+        var page = await page(.title(TitleRef("movie", "tt1"), nil, Origin()))
+        await until("sources") { !page.asking }
+        XCTAssertEqual(page.sources.map(\.id), [])
+        XCTAssertEqual(page.notices, [english("err_online_not_supported")])
+        film([online("c", .null), good])
+        page = await self.page(.title(TitleRef("movie", "tt1"), nil, Origin()))
+        await until("sources") { !page.asking }
+        XCTAssertEqual(page.sources.map(\.id), ["good"])
+        XCTAssertEqual(page.notices, [english("err_online_disabled")])
     }
 
     private func torrents(_ settings: JSON, account: JSON = ["role": "admin"]) async -> TitleModel {

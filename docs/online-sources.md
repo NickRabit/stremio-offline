@@ -49,7 +49,8 @@ asks the browser what it has and requests that one; it never tries the other aft
 a refusal.
 
 The Android TV app plays them with the Widevine of the television, in DASH. A television
-without it does not offer them. The Apple TV app plays them with FairPlay, in HLS. Neither
+without it says so in the list of sources. The Apple TV app plays them with FairPlay, in
+HLS, and says the same about a film the service has under another protection only. Neither
 needs HTTPS. The Kodi add-on [does not](tv-clients.md#reasons).
 
 The film plays in the ordinary player with the same controls. Subtitles follow the
