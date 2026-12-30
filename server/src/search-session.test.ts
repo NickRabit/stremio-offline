@@ -489,6 +489,69 @@ test("record capacity stops all paging at 1,200 records", async () => {
   manager.close();
 });
 
+const answerAll = async (sources: FakeSource[], records: (sourceIndex: number) => RawSearchRecord[]): Promise<void> => {
+  for (;;) {
+    let answered = 0;
+    for (const [index, source] of sources.entries()) {
+      while (source.pending.length > 0) {
+        source.respond(page(records(index)));
+        answered += 1;
+      }
+    }
+    await flush();
+    if (answered === 0) return;
+  }
+};
+
+test("a household with many libraries and addons is searched whole", async () => {
+  const sources = [
+    ...Array.from({ length: 12 }, (_, index) => new FakeSource(`local-${index}`, "local")),
+    ...Array.from({ length: 7 }, (_, index) => new FakeSource(`remote-${index}`, "remote")),
+    ...Array.from({ length: 49 }, (_, index) => new FakeSource(`catalog-${index}`, "catalog")),
+  ];
+  const { manager, timers } = build(() => sources);
+  const auth = authority();
+  const starting = manager.start(auth, request());
+  await answerAll(sources, (source) => Array.from({ length: 20 }, (_, index) =>
+    catalogRecord(`item-${index}`, "Matrix", { imdb: `tt${source * 100 + index + 1}` }, { description: "x".repeat(900) })));
+  timers.tick(SEARCH_LIMITS.firstSnapshotMs);
+  const started = await starting;
+  const answer = await manager.poll(auth, started.id, 0);
+  assert.ok(answer.changed);
+  assert.equal(answer.snapshot.state, "complete");
+  assert.equal(answer.snapshot.limitReached, false);
+  assert.deepEqual(answer.snapshot.sources.map((source) => source.loaded), sources.map(() => 20));
+  manager.close();
+});
+
+test("the size budget grows with the sources, so the last ones still fit", async () => {
+  const sources = Array.from({ length: 6 }, (_, index) => new FakeSource(`source-${index}`, "catalog"));
+  const { manager, timers } = build(() => sources, {
+    limits: { recordsPerSession: 2, recordsPerPage: 1, recordBytesPerSession: 800 },
+  });
+  const auth = authority();
+  const starting = manager.start(auth, request());
+  await answerAll(sources, (source) => [catalogRecord("item", "Matrix", { imdb: `tt${source + 1}` }, { description: "x".repeat(200) })]);
+  timers.tick(SEARCH_LIMITS.firstSnapshotMs);
+  const started = await starting;
+  assert.equal(started.snapshot.limitReached, false);
+  assert.equal(started.snapshot.clusters.length, 6);
+  manager.close();
+});
+
+test("a search past the source limit is refused with the counts by class", async () => {
+  const sources = Array.from({ length: SEARCH_LIMITS.targetsPerSession + 1 }, (_, index) =>
+    new FakeSource(`source-${index}`, index === 0 ? "local" : "catalog"));
+  const { manager } = build(() => sources);
+  await assert.rejects(manager.start(authority(), request()), (error: unknown) =>
+    error instanceof SearchError
+    && error.code === "search-too-broad"
+    && error.details?.local === 1
+    && error.details.catalog === SEARCH_LIMITS.targetsPerSession);
+  assert.equal(sources.every((source) => source.calls.length === 0), true);
+  manager.close();
+});
+
 test("source revocation removes its records in a changed poll", async () => {
   const source = new FakeSource("one", "catalog");
   const { manager } = build(() => [source]);
