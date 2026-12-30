@@ -2222,6 +2222,8 @@ export const de: Catalog = {
   "settings.subtitleStyleText": "So sehen Untertitel im Player dieses Kontos aus.",
   "settings.subtitleAutoSync": "Untertitel automatisch synchronisieren",
   "settings.subtitleAutoSyncHint": "Vergleicht Untertitel einmal mit dem Ton eines Films aus Ihrer Bibliothek und verschiebt sie, wenn das Ergebnis sicher ist. Der Server braucht dafür bis zu einer Minute pro Untertitel.",
+  "settings.askUnderstood": "Bei unbekannter Sprache nachfragen",
+  "settings.askUnderstoodHint": "Wenn eine Datei nicht angibt, welche Sprache gesprochen wird, fragt der Player einige Sekunden lang, ob du sie verstehst. In den Toneinstellungen des Players kannst du es jederzeit selbst angeben.",
   "settings.styledSubtitles": "Gestaltete Untertitel",
   "settings.styledSubtitlesHint": "Zeigt ASS- und SSA-Untertitel mit den Schriften, Farben und Positionen ihres Autors. Ihr eigener Untertitelstil gilt für sie nicht.",
   "settings.subtitleSize": "Größe",

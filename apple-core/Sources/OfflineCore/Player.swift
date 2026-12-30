@@ -1146,7 +1146,7 @@ public final class PlayerModel {
     /// Neither chosen here nor brought from the start before.
     private var undecided: Bool { automatic && carried["subtitleLanguage"] == nil }
     public var offersSound: Bool {
-        canUnderstandSound && !understandsSound && undecided && subtitle != .off && trouble == nil && !starting && !closed
+        preferences.asksUnderstood && canUnderstandSound && !understandsSound && undecided && subtitle != .off && trouble == nil && !starting && !closed
             && soundOfferKey == soundKey()
     }
 
@@ -1157,7 +1157,7 @@ public final class PlayerModel {
     }
 
     private func watchSoundOffer() {
-        guard canUnderstandSound, !understandsSound, undecided, subtitle != .off, trouble == nil, !starting, !closed,
+        guard preferences.asksUnderstood, canUnderstandSound, !understandsSound, undecided, subtitle != .off, trouble == nil, !starting, !closed,
               let key = soundKey() else { return }
         if soundOfferKey == key { return }
         if soundOffersSeen.contains(key) { return }

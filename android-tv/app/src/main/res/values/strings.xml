@@ -330,6 +330,8 @@
   <string name="settings_subtitle_menu_preferred">Only my languages in the subtitle menu</string>
   <string name="settings_subtitle_auto_sync">Automatic subtitle timing</string>
   <string name="settings_subtitle_auto_sync_hint">Measures a subtitle against the audio of a film from your library once and shifts it when it is sure. Takes the server up to a minute per subtitle.</string>
+  <string name="settings_ask_understood">Ask about an unknown language</string>
+  <string name="settings_ask_understood_hint">When a file does not say what language its audio is in, the player asks for a few seconds whether you understand it. You can always say so yourself in the player\'s sound settings.</string>
   <string name="player_subtitles_more_languages">More languages…</string>
   <string name="settings_stream_sort">Default source order</string>
   <string name="settings_default_rules_hint">“Recommended” sorts sources by these rules, and Play picks the first one that meets them.</string>

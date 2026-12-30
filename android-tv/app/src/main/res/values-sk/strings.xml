@@ -336,6 +336,8 @@
   <string name="settings_subtitle_menu_preferred">V ponuke titulkov len moje jazyky</string>
   <string name="settings_subtitle_auto_sync">Automatické načasovanie titulkov</string>
   <string name="settings_subtitle_auto_sync_hint">Raz porovná titulky so zvukom filmu z vašej knižnice a posunie ich, keď si je isté. Serveru to zaberie až minútu na jedny titulky.</string>
+  <string name="settings_ask_understood">Pýtať sa na neznámy jazyk</string>
+  <string name="settings_ask_understood_hint">Keď súbor neuvádza, akým jazykom sa v ňom hovorí, prehrávač sa na pár sekúnd opýta, či mu rozumiete. Sami to môžete povedať kedykoľvek v nastavení zvuku v prehrávači.</string>
   <string name="player_subtitles_more_languages">Ďalšie jazyky…</string>
   <string name="settings_stream_sort">Predvolené poradie zdroja</string>
   <string name="settings_default_rules_hint">Podľa nich sa radí „Odporúčané“ a Prehrať vyberie prvý zdroj, ktorý ich spĺňa.</string>

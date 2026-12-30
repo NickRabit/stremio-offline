@@ -70,6 +70,8 @@ public struct SubtitleLook: Equatable, Sendable {
 }
 
 extension Preferences {
+    /// Whether the player may ask about a sound nothing names.
+    var asksUnderstood: Bool { raw["askUnderstood"].isTrue }
     /// The first and the second language for subtitles.
     var repeatsWithSubtitles: Bool { raw["skipBackSubtitles"].bool ?? true }
     var subtitleLanguages: [String] { [raw["subtitleLanguage"], raw["secondSubtitleLanguage"]].compactMap { Words.code($0.text) }.filter { $0 != "none" } }

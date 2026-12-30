@@ -2871,6 +2871,8 @@
 "settings_admin_addon_order": "En tant qu’administrateur, vous définissez l’ordre des sources, des catalogues et de la recherche, celui par défaut pour tous les comptes.",
 "settings_appearance_title": "Apparence",
 "settings_artwork_moved": "Vous pouvez choisir pour chaque bibliothèque si une affiche doit être enregistrée à côté de la vidéo, dans la section Bibliothèques. Les images existantes ne sont jamais remplacées.",
+"settings_ask_understood": "Demander pour une langue inconnue",
+"settings_ask_understood_hint": "Quand un fichier n'indique pas la langue parlée, le lecteur demande pendant quelques secondes si vous la comprenez. Vous pouvez toujours l'indiquer vous-même dans les réglages du son du lecteur.",
 "settings_audio_fallback": "Deuxième langue audio",
 "settings_audio_fallback_hint": "Utilisée quand le fichier n’a pas de piste audio dans la première langue.",
 "settings_audio_fallback_label": "Deuxième langue audio préférée",

@@ -1740,7 +1740,7 @@ fun PlayerScreen(
   } ?: if (skipLabel != null) ({ openSources() }) else null
   val canUnderstandSound = state.mode != PlaybackMode.Online && !state.sessionId.isNullOrBlank() &&
     state.audioTrack?.unnamed == true
-  val soundLabel = if (state.offersSound && skipLabel == null) stringResource(R.string.player_understand_sound) else null
+  val soundLabel = if (settings.askUnderstood && state.offersSound && skipLabel == null) stringResource(R.string.player_understand_sound) else null
   val sound = if (soundLabel != null) ({ controller.sayUnderstood(true, state.soundMark) }) else null
   // Both panels act on the running session, so their buttons wait for it: a choice made before
   // the first descriptor lands would be dropped.

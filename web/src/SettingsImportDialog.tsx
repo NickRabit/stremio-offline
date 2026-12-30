@@ -47,6 +47,7 @@ const SETTING_NAMES: Record<ImportedSetting, MessageKey | null> = {
   upNextAt: "settings.upNextAt",
   skipSegmentsAuto: "settings.skipSegments",
   subtitleAutoSync: "settings.subtitleAutoSync",
+  askUnderstood: "settings.askUnderstood",
   styledSubtitles: "settings.styledSubtitles",
   hideSpoilers: null,
   skipBackSubtitles: "settings.skipBackSubtitles",

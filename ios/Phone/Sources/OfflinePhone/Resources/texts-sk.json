@@ -3044,6 +3044,8 @@
 "settings_admin_addon_order": "Ako správca nastavujete poradie zdrojov, katalógov a vyhľadávania, predvolené pre všetky účty.",
 "settings_appearance_title": "Vzhľad",
 "settings_artwork_moved": "Či sa plagát uloží vedľa videa, nastavíte pre každú knižnicu v časti Knižnice. Existujúce obrázky sa nikdy neprepíšu.",
+"settings_ask_understood": "Pýtať sa na neznámy jazyk",
+"settings_ask_understood_hint": "Keď súbor neuvádza, akým jazykom sa v ňom hovorí, prehrávač sa na pár sekúnd opýta, či mu rozumiete. Sami to môžete povedať kedykoľvek v nastavení zvuku v prehrávači.",
 "settings_audio_fallback": "Druhý jazyk zvuku",
 "settings_audio_fallback_hint": "Použije sa, keď súbor nemá zvuk v prvom jazyku.",
 "settings_audio_fallback_label": "Druhý preferovaný jazyk zvuku",

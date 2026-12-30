@@ -3040,6 +3040,8 @@
 "settings_admin_addon_order": "Jako administrator ustalasz kolejność źródeł, katalogów i wyszukiwania, domyślną dla wszystkich kont.",
 "settings_appearance_title": "Wygląd",
 "settings_artwork_moved": "Dla każdej biblioteki możesz ustawić w sekcji Biblioteki, czy plakat ma być zapisywany obok filmu. Istniejące obrazy nigdy nie są zastępowane.",
+"settings_ask_understood": "Pytaj o nieznany język",
+"settings_ask_understood_hint": "Gdy plik nie podaje, w jakim języku mówią, odtwarzacz przez kilka sekund pyta, czy go rozumiesz. Zawsze możesz to zaznaczyć w ustawieniach dźwięku odtwarzacza.",
 "settings_audio_fallback": "Drugi język dźwięku",
 "settings_audio_fallback_hint": "Używany, gdy plik nie ma dźwięku w pierwszym języku.",
 "settings_audio_fallback_label": "Drugi preferowany język dźwięku",

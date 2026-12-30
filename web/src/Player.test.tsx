@@ -1136,7 +1136,7 @@ describe("Player with a sound nothing names", () => {
   const subtitleSelect = () => host.querySelector<HTMLSelectElement>('select[aria-label="Subtitles"]');
   const toggle = () => host.querySelector<HTMLInputElement>('input[aria-label="I understand this sound"]');
   const czech: Subtitle = { subtitleId: "cs", lang: "cs" };
-  const shared = { stream: addonRow(), subtitles: [czech], subtitleLanguage: "cs", secondSubtitleLanguage: "en", audioLanguage: "cs" };
+  const shared = { stream: addonRow(), subtitles: [czech], subtitleLanguage: "cs", secondSubtitleLanguage: "en", audioLanguage: "cs", askUnderstood: true };
   const sound = (over: Record<string, unknown> = {}) => [{ index: 0, codec: "aac", ...over }];
   const start = async (shape: Record<string, unknown> = {}, over: Partial<Parameters<typeof Player>[0]> = {}) => {
     sessionShape = { audioTracks: sound(), ...shape };
@@ -1145,6 +1145,17 @@ describe("Player with a sound nothing names", () => {
     await settle();
   };
   beforeEach(() => { understoodPosts = []; understoodFails = false; });
+
+  it("asks nothing until somebody turns the question on, and keeps the switch", async () => {
+    await start({}, { askUnderstood: undefined });
+    expect(offer()).toBeNull();
+    await openSettings();
+    expect(subtitleSelect()!.value).toBe("addon:0");
+    await click(toggle()!);
+    await settle();
+    expect(understoodPosts).toEqual([{ audioTrack: 0, understood: true }]);
+    expect(subtitleSelect()!.value).toBe("off");
+  });
 
   it("asks whether the viewer understands it, and an answer takes the subtitles that came by themselves away", async () => {
     const preferences = vi.fn();

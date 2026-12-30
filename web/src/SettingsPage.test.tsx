@@ -1562,6 +1562,15 @@ describe("SettingsPage playback options", () => {
     expect(onSave).toHaveBeenCalledWith({ subtitleAutoSync: true });
   });
 
+  it("asks about an unnamed sound only once somebody turned that on", async () => {
+    const { onSave } = await render();
+    await selectTab("Playback and subtitles");
+    const toggle = host.querySelector<HTMLInputElement>(`input[aria-label="${en["settings.askUnderstood"]}"]`)!;
+    expect(toggle.checked).toBe(false);
+    await act(async () => { toggle.click(); });
+    expect(onSave).toHaveBeenCalledWith({ askUnderstood: true });
+  });
+
   it("offers styled subtitles only where the browser can draw them", async () => {
     await render();
     await selectTab("Playback and subtitles");

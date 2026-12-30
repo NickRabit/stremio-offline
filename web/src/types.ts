@@ -755,7 +755,7 @@ export interface ActiveStream {
 export interface Settings {
   concurrentDownloads: number; parallelPerProvider: number; downloadSegments: number; uiLanguage: Locale; audioLanguage: string; secondAudioLanguage?: string; subtitleLanguage: string; secondSubtitleLanguage?: string; downloadTitleLanguage: "ui" | string;
   mergeByName: boolean; streamSort: string; streamSortAway?: string; defaultRulesProfileId?: string; trackProgress: boolean; showResumeRow: boolean; libraryAutoScan: boolean; libraryScanPauseOnDownload: boolean;
-  upNextAt: UpNextAt; skipSegmentsAuto: boolean; subtitleAutoSync?: boolean; styledSubtitles?: boolean; hideSpoilers?: boolean; skipBackSubtitles?: boolean; subtitleMenuPreferredOnly?: boolean; stillWatching?: StillWatching;
+  upNextAt: UpNextAt; skipSegmentsAuto: boolean; subtitleAutoSync?: boolean; askUnderstood?: boolean; styledSubtitles?: boolean; hideSpoilers?: boolean; skipBackSubtitles?: boolean; subtitleMenuPreferredOnly?: boolean; stillWatching?: StillWatching;
   /** This account's subtitle appearance; absent keeps the player's original look. */
   subtitleStyle?: SubtitleStyle;
   /** The HDR-specific subtitle appearance; absent follows `subtitleStyle`. */

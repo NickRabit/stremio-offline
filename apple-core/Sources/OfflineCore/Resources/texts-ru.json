@@ -563,6 +563,8 @@
 "series_bulk_unnumbered": "%1$s без нумерации",
 "series_bulk_unreleased": "%1$s ещё не вышли",
 "series_bulk_whole_series": "Весь сериал",
+"settings_ask_understood": "Спрашивать о неизвестном языке",
+"settings_ask_understood_hint": "Если в файле не указано, на каком языке говорят, плеер несколько секунд спрашивает, понимаете ли вы его. Это всегда можно указать и самостоятельно в настройках звука плеера.",
 "settings_audio_fallback": "Второй язык аудио",
 "settings_audio_fallback_none": "Нет",
 "settings_audio_language": "Язык аудио",

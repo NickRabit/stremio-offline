@@ -251,7 +251,7 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
     const {
       uiLanguage, audioLanguage, secondAudioLanguage, subtitleLanguage, secondSubtitleLanguage, downloadTitleLanguage,
       mergeByName, streamSort, trackProgress, showResumeRow,
-      upNextAt, skipSegmentsAuto, subtitleAutoSync, styledSubtitles, hideSpoilers, skipBackSubtitles, subtitleMenuPreferredOnly, stillWatching,
+      upNextAt, skipSegmentsAuto, subtitleAutoSync, askUnderstood, styledSubtitles, hideSpoilers, skipBackSubtitles, subtitleMenuPreferredOnly, stillWatching,
       subtitleStyle, subtitleStyleHdr,
       tileSize, catalogTileShape, catalogOpen, resumeOpen, libraryTileShape, favoritesTileShape, resumeTileShape, followingTileShape, listsTileShape, homeTileShape, searchTileShape, startView, libraryShelf,
       homeLayout, downloadSourceProfile, followSourceProfile, defaultRulesProfileId, remoteQuality, streamSortAway,
@@ -264,6 +264,7 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
         mergeByName, streamSort, trackProgress, showResumeRow, tileSize,
         upNextAt, skipSegmentsAuto, hideSpoilers, skipBackSubtitles, subtitleMenuPreferredOnly, stillWatching,
         ...(subtitleAutoSync === undefined ? {} : { subtitleAutoSync }),
+        ...(askUnderstood === undefined ? {} : { askUnderstood }),
         ...(styledSubtitles === undefined ? {} : { styledSubtitles }),
         ...(subtitleStyle ? { subtitleStyle } : {}),
         ...(subtitleStyleHdr ? { subtitleStyleHdr } : {}),
@@ -496,6 +497,7 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
       ...prefs,
       instanceBackup: state.settings.instanceBackup ?? DEFAULT_BACKUP_SCHEDULE,
       subtitleAutoSync: prefs.subtitleAutoSync === true,
+      askUnderstood: prefs.askUnderstood === true,
       styledSubtitles: prefs.styledSubtitles === true,
       subtitleStyle: prefs.subtitleStyle ?? DEFAULT_SUBTITLE_STYLE,
       streamSort: normalizeStreamSort(prefs.streamSort, profiles, prefs.defaultRulesProfileId),
@@ -766,6 +768,7 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
       if (req.body.upNextAt !== undefined) prefs.upNextAt = req.body.upNextAt as UpNextAt;
       if (req.body.skipSegmentsAuto !== undefined) prefs.skipSegmentsAuto = Boolean(req.body.skipSegmentsAuto);
       if (req.body.subtitleAutoSync !== undefined) prefs.subtitleAutoSync = Boolean(req.body.subtitleAutoSync);
+      if (req.body.askUnderstood !== undefined) prefs.askUnderstood = Boolean(req.body.askUnderstood);
       if (req.body.styledSubtitles !== undefined) prefs.styledSubtitles = Boolean(req.body.styledSubtitles);
       if (req.body.hideSpoilers !== undefined) prefs.hideSpoilers = Boolean(req.body.hideSpoilers);
       if (req.body.skipBackSubtitles !== undefined) prefs.skipBackSubtitles = Boolean(req.body.skipBackSubtitles);

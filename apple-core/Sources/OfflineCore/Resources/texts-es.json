@@ -535,6 +535,8 @@
 "series_bulk_unnumbered": "%1$s sin numeración",
 "series_bulk_unreleased": "%1$s aún sin estrenar",
 "series_bulk_whole_series": "Serie completa",
+"settings_ask_understood": "Preguntar por un idioma desconocido",
+"settings_ask_understood_hint": "Si un archivo no indica en qué idioma se habla, el reproductor pregunta durante unos segundos si lo entiendes. También puedes indicarlo cuando quieras en los ajustes de sonido del reproductor.",
 "settings_audio_fallback": "Segundo idioma de audio",
 "settings_audio_fallback_none": "Ninguno",
 "settings_audio_language": "Idioma de audio",
