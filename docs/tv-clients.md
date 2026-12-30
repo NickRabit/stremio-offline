@@ -23,7 +23,7 @@ a difference from it needs a reason, and the reason is here.
 | People and everything they made | Yes | Yes | Yes | Yes |
 | Play random from a library or a folder | Yes | Yes | Yes | Yes |
 | Continue watching, Favourites, Lists | Yes | Yes | Yes | Yes |
-| A way to the catalogue from an empty Continue watching, Favourites or list | No [16] | Not yet | Yes | Not yet |
+| A way to the catalogue from an empty Continue watching, Favourites or list | No [16] | Yes | Yes | Not yet |
 | Continue watching on the home screen of the television | – | Yes | Not yet [4] | No [5] |
 
 ## A title

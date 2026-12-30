@@ -251,6 +251,8 @@ class HomeViewModel(
       // the first rows a viewer would reach next. A row asked here is marked Loading like one
       // revealed by focus, so nothing asks it a second time.
       val prefetch = slots.filter { it.catalog && it.content == RowContent.Placeholder }.map { it.id }.take(CATALOG_PREFETCH)
+        // One the viewer reached while the built-ins were on their way is asked already.
+        .filter { id -> state.rows.any { it.id == id && it.content == RowContent.Placeholder } }
       prefetch.forEach { id -> update(id) { it.copy(content = RowContent.Loading, answerSeq = it.answerSeq + 1) } }
       val asked = (revealedCatalogRows(slots) + prefetch).distinct()
       if (asked.isNotEmpty()) {
