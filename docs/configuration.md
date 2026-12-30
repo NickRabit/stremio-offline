@@ -322,7 +322,7 @@ Details in [Troubleshooting](troubleshooting.md#when-an-addon-stops-answering).
 | `ADDON_MAX_CONCURRENT` | `8` | Concurrent requests allowed to one host. |
 | `ADDON_MAX_QUEUE` | `256` | Requests waiting for a slot on one host. |
 | `ADDON_MIN_INTERVAL_MS` | `0` | Minimum gap between requests to one host. |
-| `ADDON_BREAKER_FAILURES` | `5` | Consecutive failures before a host is taken out of service. |
+| `ADDON_BREAKER_FAILURES` | `5` | Consecutive failures before an addon installation, or a host nobody can connect to, is taken out of service. |
 | `ADDON_BREAKER_COOLDOWN_MS` | `30000` | First cooldown; each further outage doubles it. |
 | `ADDON_BREAKER_MAX_COOLDOWN_MS` | `300000` | Ceiling for that doubling. |
 

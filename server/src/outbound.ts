@@ -1,12 +1,15 @@
 import { log } from "./logger.js";
-import { safeFetch } from "./security.js";
+import { failedPastRedirect, safeFetch } from "./security.js";
 import { AppError } from "./errors.js";
 import { connectivity, isOfflineError } from "./connectivity.js";
 
 /**
  * Guards outgoing calls to third-party addons. The circuit breaker is the point of
  * this module: a dead addon fails instantly instead of costing a full timeout on
- * every search. The concurrency cap only stops requests from piling up without
+ * every search. What counts against whom follows from what failed: a host nobody can
+ * connect to is out for everyone, while a late or broken answer pauses only the addon
+ * installation that gave it -- one server often carries several of them, and one with a
+ * slow provider behind it says nothing about its neighbours. The concurrency cap only stops requests from piling up without
  * bound; it sits high enough not to slow down a normal fan-out, because one addon
  * routinely serves a dozen catalogs from a single host. The queue behind it holds a
  * whole search fan-out -- a waiting entry is a closure, so refusing one costs the
@@ -94,14 +97,16 @@ interface HostState {
   lastKey: string;
   lastStartedAt: number;
   touchedAt: number;
-  state: BreakerState;
-  failures: number;
-  openUntil: number;
-  cooldownMs: number;
-  trialInFlight: boolean;
-  rejected: number;
-  opened: number;
-  openedAt: number;
+  /** Whether the host can be connected to at all, shared by everything on it. */
+  reach: Breaker;
+  /** How it answers, for each installation by its key and under "" for everything else. */
+  lines: Map<string, Breaker>;
+}
+
+/** An installed addon, named by what is safe to log: its address may carry a password. */
+export interface GuardedAddon {
+  key: string;
+  name: string;
 }
 
 const seconds = (ms: number) => Math.max(1, Math.round(ms / 1000));
@@ -122,6 +127,157 @@ export function retryAfterMs(header: string | null, now: number): number | undef
   if (Number.isFinite(asSeconds)) return asSeconds > 0 ? asSeconds * 1000 : undefined;
   const asDate = Date.parse(header);
   return Number.isFinite(asDate) && asDate > now ? asDate - now : undefined;
+}
+
+/** Codes of a connection that was never made. One that broke later belongs to whoever was answering. */
+const UNREACHABLE = new Set(["ECONNREFUSED", "ENOTFOUND", "ENODATA", "EAI_AGAIN", "EAI_FAIL", "ETIMEDOUT", "EHOSTUNREACH", "EHOSTDOWN",
+  "ENETUNREACH", "ENETDOWN", "UND_ERR_CONNECT_TIMEOUT"]);
+
+function neverConnected(error: unknown): boolean {
+  if (failedPastRedirect(error)) return false;
+  let current = error as { code?: unknown; cause?: unknown } | null | undefined;
+  for (let depth = 0; current && depth < 8; depth += 1) {
+    if (typeof current.code === "string" && UNREACHABLE.has(current.code)) return true;
+    current = current.cause as typeof current;
+  }
+  return false;
+}
+
+class Breaker {
+  state: BreakerState = "closed";
+  failures = 0;
+  rejected = 0;
+  opened = 0;
+  private openUntil = 0;
+  private openedAt = 0;
+  private cooldownMs: number;
+  /** Who has a trial under way. Each installation has its own, so that a slow one does not keep the others waiting. */
+  private trials = new Set<string>();
+
+  constructor(private config: GuardConfig, private now: () => number, private host: string, readonly addon?: GuardedAddon) {
+    this.cooldownMs = config.cooldownMs;
+  }
+
+  private get subject() { return this.addon ? { host: this.host, addon: this.addon.name } : { host: this.host }; }
+  private get name() { return this.addon?.name ?? this.host; }
+
+  remainingMs(): number {
+    return this.state === "open" ? Math.max(0, this.openUntil - this.now()) : 0;
+  }
+
+  /** Lets a request through or refuses it; true when the request is a trial. */
+  admit(by: string, interactive: boolean): boolean {
+    if (this.state === "closed") return false;
+    const wait = this.openUntil - this.now();
+    // A person waiting at the screen takes the single trial slot even before the cooldown
+    // ends. The sweep that opened the breaker keeps failing fast and leaves the slot alone.
+    if (wait > 0 && !interactive) {
+      this.rejected += 1;
+      throw new GuardRejection(`${this.name} keeps not answering, the next attempt is in ${seconds(wait)} s.`, this.name, wait);
+    }
+    if (this.state === "open") {
+      this.state = "half-open";
+      this.trials.clear();
+      log("INFO", this.addon ? "Circuit breaker is testing the addon again" : "Circuit breaker is testing the host again", this.subject);
+    }
+    // Half-open lets one request of each through; everything else keeps failing fast
+    // so a burst of searches cannot hammer a host that has not proven itself yet.
+    if (this.trials.has(by)) {
+      this.rejected += 1;
+      throw new GuardRejection(`${this.name} is being retried after an outage, try again in a moment.`, this.name, this.cooldownMs);
+    }
+    this.trials.add(by);
+    return true;
+  }
+
+  /** The trial ended without saying anything about the outage. */
+  release(by: string): void { this.trials.delete(by); }
+
+  succeed(): void {
+    if (this.state !== "closed") {
+      log("INFO", this.addon ? "The addon answers again, circuit breaker closed" : "The host answers again, circuit breaker closed", this.subject);
+    }
+    this.close();
+  }
+
+  fail(trial: boolean, reason: OutboundCode, pauseMs?: number): void {
+    this.failures += 1;
+    const failedTrial = trial && this.state === "half-open";
+    if (!failedTrial && this.failures < this.config.failureThreshold && pauseMs === undefined) return;
+    this.trials.clear();
+    // A failed trial means the previous cooldown was too short; each further outage waits longer.
+    if (failedTrial) this.cooldownMs = Math.min(this.config.maxCooldownMs, this.cooldownMs * 2);
+    const pause = Math.min(this.config.maxCooldownMs, Math.max(pauseMs ?? 0, this.cooldownMs));
+    this.state = "open";
+    this.openUntil = this.now() + pause;
+    this.opened += 1;
+    this.openedAt = this.now();
+    log("WARN", this.addon ? "Circuit breaker opened for the addon" : "Circuit breaker opened for the host",
+      { ...this.subject, failures: this.failures, pauseSeconds: seconds(pause), reason });
+  }
+
+  closeAfterOutage(since: number): void {
+    if (this.state !== "closed" && this.openedAt >= since) this.close();
+  }
+
+  private close(): void {
+    this.state = "closed";
+    this.failures = 0;
+    this.openUntil = 0;
+    this.cooldownMs = this.config.cooldownMs;
+    this.trials.clear();
+  }
+
+  diagnostics() {
+    const wait = this.remainingMs();
+    return {
+      // Once the cooldown is over the next request is the trial, whoever sends it.
+      state: this.state === "open" && !wait ? "half-open" as const : this.state,
+      failures: this.failures, rejected: this.rejected, opened: this.opened,
+      opensInSeconds: wait ? seconds(wait) : undefined,
+    };
+  }
+}
+
+/** One admitted request and what its outcome says: about the host, or about whoever answers there. */
+class Admission {
+  private readonly by: string;
+  private readonly line: Breaker;
+  private readonly lineTrial: boolean;
+  private readonly hostTrial: boolean;
+
+  constructor(private reach: Breaker, line: Breaker, by: string, interactive: boolean) {
+    this.by = by;
+    this.line = line;
+    this.lineTrial = line.admit(by, interactive);
+    try {
+      this.hostTrial = reach.admit(by, interactive);
+    } catch (error) {
+      if (this.lineTrial) line.release(by);
+      throw error;
+    }
+  }
+
+  release(): void {
+    if (this.lineTrial) this.line.release(this.by);
+    if (this.hostTrial) this.reach.release(this.by);
+  }
+
+  /** Any answer, an error page too, shows that the host is there. */
+  answered(): void { this.reach.succeed(); }
+
+  succeed(): void { this.line.succeed(); }
+
+  fail(reason: OutboundCode, pauseMs?: number): void {
+    if (this.hostTrial) this.reach.release(this.by);
+    this.line.fail(this.lineTrial, reason, pauseMs);
+  }
+
+  broke(error: unknown): void {
+    if (!neverConnected(error)) return this.fail(reasonCategory(error));
+    if (this.lineTrial) this.line.release(this.by);
+    this.reach.fail(this.hostTrial, reasonCategory(error));
+  }
 }
 
 const IDLE_MS = 60 * 60_000;
@@ -159,6 +315,14 @@ export interface GuardedBodyOptions {
   key?: string;
 }
 
+export interface GuardedJsonOptions extends GuardedBodyOptions {
+  maxBytes: number;
+  /** The installation asked, whose late and broken answers are its own. */
+  addon?: GuardedAddon;
+}
+
+const STATE_ORDER: Record<BreakerState, number> = { closed: 0, "half-open": 1, open: 2 };
+
 export class OutboundGuard {
   private hosts = new Map<string, HostState>();
 
@@ -173,8 +337,7 @@ export class OutboundGuard {
     if (!entry) {
       entry = {
         active: 0, queue: [], lastKey: "", lastStartedAt: 0, touchedAt: this.now(),
-        state: "closed", failures: 0, openUntil: 0, cooldownMs: this.config.cooldownMs,
-        trialInFlight: false, rejected: 0, opened: 0, openedAt: 0,
+        reach: new Breaker(this.config, this.now, host), lines: new Map(),
       };
       this.hosts.set(host, entry);
     }
@@ -187,34 +350,17 @@ export class OutboundGuard {
     if (this.hosts.size < 64) return;
     const cutoff = this.now() - IDLE_MS;
     for (const [host, entry] of this.hosts) {
-      if (entry.touchedAt < cutoff && !entry.active && !entry.queue.length && entry.state === "closed") this.hosts.delete(host);
+      if (entry.touchedAt < cutoff && !entry.active && !entry.queue.length && this.breakersOf(entry).every((breaker) => breaker.state === "closed")) this.hosts.delete(host);
     }
   }
 
-  private admit(host: string, entry: HostState, interactive: boolean) {
-    if (entry.state === "open") {
-      // A person waiting at the screen takes the single trial slot even before the cooldown
-      // ends. The sweep that opened the breaker keeps failing fast and leaves the slot alone.
-      if (this.now() < entry.openUntil && !interactive) {
-        entry.rejected += 1;
-        throw new GuardRejection(
-          `${host} keeps not answering, the next attempt is in ${seconds(entry.openUntil - this.now())} s.`,
-          host, entry.openUntil - this.now(),
-        );
-      }
-      entry.state = "half-open";
-      entry.trialInFlight = false;
-      log("INFO", "Circuit breaker is testing the host again", { host });
-    }
-    // Half-open lets exactly one request through; everything else keeps failing fast
-    // so a burst of searches cannot hammer a host that has not proven itself yet.
-    if (entry.state === "half-open") {
-      if (entry.trialInFlight) {
-        entry.rejected += 1;
-        throw new GuardRejection(`${host} is being retried after an outage, try again in a moment.`, host, entry.cooldownMs);
-      }
-      entry.trialInFlight = true;
-    }
+  private breakersOf(entry: HostState): Breaker[] { return [entry.reach, ...entry.lines.values()]; }
+
+  private admit(host: string, entry: HostState, interactive: boolean, addon?: GuardedAddon): Admission {
+    const key = addon?.key ?? "";
+    let line = entry.lines.get(key);
+    if (!line) entry.lines.set(key, line = new Breaker(this.config, this.now, host, addon));
+    return new Admission(entry.reach, line, key, interactive);
   }
 
   private nextWaiter(entry: HostState): QueueWaiter | undefined {
@@ -291,62 +437,40 @@ export class OutboundGuard {
     this.nextWaiter(entry)?.resolve();
   }
 
-  private succeed(host: string, entry: HostState) {
-    entry.trialInFlight = false;
-    if (entry.state !== "closed") log("INFO", "The host answers again, circuit breaker closed", { host });
-    entry.state = "closed";
-    entry.failures = 0;
-    entry.cooldownMs = this.config.cooldownMs;
-  }
-
-  private fail(host: string, entry: HostState, reason: OutboundCode, pauseMs?: number) {
-    entry.failures += 1;
-    const trial = entry.state === "half-open";
-    entry.trialInFlight = false;
-    if (!trial && entry.failures < this.config.failureThreshold && pauseMs === undefined) return;
-    // A failed trial means the previous cooldown was too short; each further outage waits longer.
-    if (trial) entry.cooldownMs = Math.min(this.config.maxCooldownMs, entry.cooldownMs * 2);
-    const pause = Math.min(this.config.maxCooldownMs, Math.max(pauseMs ?? 0, entry.cooldownMs));
-    entry.state = "open";
-    entry.openUntil = this.now() + pause;
-    entry.opened += 1;
-    entry.openedAt = this.now();
-    log("WARN", "Circuit breaker opened for the host", { host, failures: entry.failures, pauseSeconds: seconds(pause), reason });
-  }
-
   /** Leaves the slot at response headers; use runJson when reading the body is part of the call. */
   async run(host: string, task: () => Promise<Response>, interactive = false): Promise<Response> {
     if (!this.config.enabled) return task();
     this.prune();
     const entry = this.stateOf(host);
-    this.admit(host, entry, interactive);
+    const call = this.admit(host, entry, interactive);
     try {
       await this.acquire(entry);
     } catch (error) {
-      entry.trialInFlight = false;
+      call.release();
       throw error;
     }
     try {
       const response = await task();
+      call.answered();
       // Only the provider's own trouble counts. A 404 on metadata is a plain answer,
       // not an outage, and must never take the addon out of service.
       if (response.status === 429 || response.status >= 500) {
-        this.fail(host, entry, httpCode(response.status), retryAfterMs(response.headers.get("retry-after"), this.now()));
+        call.fail(httpCode(response.status), retryAfterMs(response.headers.get("retry-after"), this.now()));
       } else {
-        this.succeed(host, entry);
+        call.succeed();
       }
       return response;
     } catch (error) {
       if (isOfflineError(error)) {
-        entry.trialInFlight = false;
+        call.release();
         throw error;
       }
       // A deadline we set ourselves says nothing about the provider. The call still fails
       // and the caller still copes; it just must not count towards opening the breaker.
       if (this.config.countTimeoutsAsFailure || !isOwnTimeout(error)) {
-        this.fail(host, entry, reasonCategory(error));
+        call.broke(error);
       } else {
-        entry.trialInFlight = false;
+        call.release();
       }
       throw error;
     } finally {
@@ -354,16 +478,14 @@ export class OutboundGuard {
     }
   }
 
-  async runJson<T>(host: string, task: (signal: AbortSignal) => Promise<Response>, options: {
-    signal?: AbortSignal; deadlineMs: number; maxBytes: number; interactive?: boolean; key?: string;
-  }): Promise<T> {
+  async runJson<T>(host: string, task: (signal: AbortSignal) => Promise<Response>, options: GuardedJsonOptions): Promise<T> {
     const entry = this.config.enabled ? (this.prune(), this.stateOf(host)) : undefined;
+    const call = entry && this.admit(host, entry, options.interactive ?? false, options.addon);
     if (entry) {
-      this.admit(host, entry, options.interactive ?? false);
       try {
         await this.acquire(entry, options.signal, options.key ?? "");
       } catch (error) {
-        entry.trialInFlight = false;
+        call?.release();
         if (error instanceof Error && error.message === QUEUE_FULL) throw new OutboundError("queue-full");
         throw error;
       }
@@ -373,28 +495,22 @@ export class OutboundGuard {
       ? AbortSignal.any([options.signal, AbortSignal.timeout(options.deadlineMs)])
       : AbortSignal.timeout(options.deadlineMs);
 
-    const fail = (reason: OutboundCode, pauseMs?: number) => {
-      if (entry) this.fail(host, entry, reason, pauseMs);
-    };
-    const succeed = () => {
-      if (entry) this.succeed(host, entry);
-    };
     const failed = (error: unknown): never => {
       if (isOfflineError(error)) {
-        if (entry) entry.trialInFlight = false;
+        call?.release();
         throw error;
       }
       if (options.signal?.aborted) {
-        if (entry) entry.trialInFlight = false;
+        call?.release();
         throw new OutboundError("cancelled");
       }
       if (signal.aborted) {
-        if (this.config.countTimeoutsAsFailure) fail("timeout");
-        else if (entry) entry.trialInFlight = false;
+        if (this.config.countTimeoutsAsFailure) call?.fail("timeout");
+        else call?.release();
         throw new OutboundError("timeout");
       }
       const reason = reasonCategory(error);
-      fail(reason);
+      call?.broke(error);
       if (error instanceof AppError) throw error;
       throw new OutboundError(reason);
     };
@@ -434,27 +550,28 @@ export class OutboundGuard {
       } catch (error) {
         return failed(error);
       }
+      call?.answered();
 
       if (response.status === 429 || response.status >= 500) {
         const code = httpCode(response.status);
-        fail(code, retryAfterMs(response.headers.get("retry-after"), this.now()));
+        call?.fail(code, retryAfterMs(response.headers.get("retry-after"), this.now()));
         throw new OutboundError(code);
       }
       if (response.status < 200 || response.status >= 300) {
-        succeed();
+        call?.succeed();
         throw new OutboundError(httpCode(response.status));
       }
 
       const contentType = response.headers.get("content-type") ?? "";
       if (!contentType.includes("json")) {
-        fail("invalid-json");
+        call?.fail("invalid-json");
         throw new OutboundError("invalid-json");
       }
 
       const contentLength = Number(response.headers.get("content-length"));
       if (Number.isFinite(contentLength) && contentLength > options.maxBytes) {
         void response.body?.cancel().catch(() => undefined);
-        fail("too-large");
+        call?.fail("too-large");
         throw new OutboundError("too-large");
       }
 
@@ -463,7 +580,7 @@ export class OutboundGuard {
         body = await readBody(response);
       } catch (error) {
         if (error instanceof OutboundError && error.code === "too-large") {
-          fail("too-large");
+          call?.fail("too-large");
           throw error;
         }
         return failed(error);
@@ -473,10 +590,10 @@ export class OutboundGuard {
       try {
         parsed = JSON.parse(new TextDecoder().decode(body)) as T;
       } catch {
-        fail("invalid-json");
+        call?.fail("invalid-json");
         throw new OutboundError("invalid-json");
       }
-      succeed();
+      call?.succeed();
       return parsed;
     } finally {
       if (entry) this.release(entry);
@@ -492,12 +609,12 @@ export class OutboundGuard {
     options: GuardedBodyOptions,
   ): Promise<T> {
     const entry = this.config.enabled ? (this.prune(), this.stateOf(host)) : undefined;
+    const call = entry && this.admit(host, entry, options.interactive ?? false);
     if (entry) {
-      this.admit(host, entry, options.interactive ?? false);
       try {
         await this.acquire(entry, options.signal, options.key ?? "");
       } catch (error) {
-        entry.trialInFlight = false;
+        call?.release();
         if (error instanceof Error && error.message === QUEUE_FULL) throw new OutboundError("queue-full");
         throw error;
       }
@@ -509,23 +626,23 @@ export class OutboundGuard {
     let statusFailure = false;
     const failed = (error: unknown): never => {
       if (isOfflineError(error)) {
-        if (entry) entry.trialInFlight = false;
+        call?.release();
         throw error;
       }
       if (options.signal?.aborted) {
-        if (entry) entry.trialInFlight = false;
+        call?.release();
         throw new OutboundError("cancelled");
       }
       if (signal.aborted) {
         if (this.config.countTimeoutsAsFailure) {
-          if (entry) this.fail(host, entry, "timeout");
-        } else if (entry) {
-          entry.trialInFlight = false;
+          call?.fail("timeout");
+        } else {
+          call?.release();
         }
         throw new OutboundError("timeout");
       }
       const reason = reasonCategory(error);
-      if (entry) this.fail(host, entry, reason);
+      call?.broke(error);
       if (error instanceof AppError) throw error;
       throw new OutboundError(reason);
     };
@@ -537,15 +654,16 @@ export class OutboundGuard {
       } catch (error) {
         return failed(error);
       }
+      call?.answered();
 
       if (response.status === 429 || response.status >= 500) {
         statusFailure = true;
-        if (entry) this.fail(host, entry, httpCode(response.status), retryAfterMs(response.headers.get("retry-after"), this.now()));
+        call?.fail(httpCode(response.status), retryAfterMs(response.headers.get("retry-after"), this.now()));
       }
 
       try {
         const value = await raceAbort(read(response, signal), signal);
-        if (entry && !statusFailure) this.succeed(host, entry);
+        if (!statusFailure) call?.succeed();
         return value;
       } catch (error) {
         if (statusFailure) throw error;
@@ -557,39 +675,33 @@ export class OutboundGuard {
   }
 
   diagnostics() {
-    const now = this.now();
-    return [...this.hosts.entries()]
-      .filter(([, entry]) => entry.state !== "closed" || entry.failures || entry.rejected || entry.active)
-      .map(([host, entry]) => ({
-        host,
-        // Once the cooldown is over the next request is the trial, whoever sends it.
-        state: entry.state === "open" && now >= entry.openUntil ? "half-open" as const : entry.state,
-        active: entry.active,
-        queued: entry.queue.length,
-        failures: entry.failures,
-        rejected: entry.rejected,
-        opened: entry.opened,
-        opensInSeconds: entry.state === "open" && now < entry.openUntil ? seconds(entry.openUntil - now) : undefined,
-      }));
+    return [...this.hosts.entries()].flatMap(([host, entry]) => {
+      const rows = [...entry.lines.entries()]
+        .filter(([key]) => key)
+        .map(([key, line]) => ({ host, addon: line.addon?.name, addonKey: key, active: 0, queued: 0, ...line.diagnostics() }));
+      // The host itself and what no addon asked of it read as one: to a person both are the host.
+      const [worst, other] = [entry.reach, entry.lines.get("")]
+        .flatMap((breaker) => breaker ? [breaker.diagnostics()] : [])
+        .sort((left, right) => STATE_ORDER[right.state] - STATE_ORDER[left.state] || (right.opensInSeconds ?? 0) - (left.opensInSeconds ?? 0));
+      const own = {
+        host, active: entry.active, queued: entry.queue.length, ...worst!,
+        failures: worst!.failures + (other?.failures ?? 0),
+        rejected: worst!.rejected + (other?.rejected ?? 0),
+        opened: worst!.opened + (other?.opened ?? 0),
+      };
+      return [own, ...rows].filter((row) => row.state !== "closed" || row.failures || row.rejected || row.active);
+    });
   }
 
-  /** Time this host is still refused by an open breaker. */
-  closedFor(host: string): number {
+  /** Time this host still refuses what the addon asks, or without one what nobody's addon does. */
+  closedFor(host: string, addonKey = ""): number {
     const entry = this.hosts.get(host);
-    return entry?.state === "open" ? Math.max(0, entry.openUntil - this.now()) : 0;
+    return entry ? Math.max(entry.reach.remainingMs(), entry.lines.get(addonKey)?.remainingMs() ?? 0) : 0;
   }
 
   /** Closes the breakers the outage opened; a host that was dead before it stays out. */
   closeAfterOutage(since: number): void {
-    for (const entry of this.hosts.values()) {
-      if (entry.state !== "open" && entry.state !== "half-open") continue;
-      if (entry.openedAt < since) continue;
-      entry.state = "closed";
-      entry.failures = 0;
-      entry.cooldownMs = this.config.cooldownMs;
-      entry.openUntil = 0;
-      entry.trialInFlight = false;
-    }
+    for (const entry of this.hosts.values()) for (const breaker of this.breakersOf(entry)) breaker.closeAfterOutage(since);
   }
 }
 
@@ -607,6 +719,12 @@ const hostOf = (raw: string): string | undefined => {
   catch { return undefined; }
 };
 
+/** Time an installed addon is still left alone, for its own failures or for those of its host. */
+export function addonPauseMs(addon: { key: string; manifestUrl: string }): number {
+  const host = hostOf(addon.manifestUrl);
+  return host ? outbound.closedFor(host, addon.key) : 0;
+}
+
 /**
  * safeFetch plus the guard above. Only for short third-party calls -- addon JSON,
  * subtitles, artwork. Media transfers keep using safeFetch directly.
@@ -617,9 +735,7 @@ export async function guardedFetch(raw: string, init: RequestInit = {}, interact
   return outbound.run(host, () => safeFetch(raw, init), interactive);
 }
 
-export async function guardedJson<T>(raw: string, init: { headers?: HeadersInit }, options: {
-  signal?: AbortSignal; deadlineMs: number; maxBytes: number; interactive?: boolean; key?: string;
-}): Promise<T> {
+export async function guardedJson<T>(raw: string, init: { headers?: HeadersInit }, options: GuardedJsonOptions): Promise<T> {
   const host = hostOf(raw);
   if (!host) throw new OutboundError("network");
   return outbound.runJson(host, (signal) => safeFetch(raw, { ...init, signal }), options);

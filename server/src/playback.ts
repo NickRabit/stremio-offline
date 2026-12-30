@@ -48,7 +48,8 @@ export async function sourceReachable(stream: StreamItem, timeoutMs = REACHABILI
   return (await askSource(stream, timeoutMs, signal)).state === "ready";
 }
 
-type SourceAnswer = { state: "ready" | "slow" | "refused"; retryAt?: number };
+/** `down`: nobody could be reached. `refused`: the host is there and does not give out this one file. */
+type SourceAnswer = { state: "ready" | "slow" | "refused" | "down"; retryAt?: number };
 
 async function askSource(stream: StreamItem, timeoutMs: number, signal?: AbortSignal, range = "bytes=0-0"): Promise<SourceAnswer> {
   signal?.throwIfAborted();
@@ -68,19 +69,30 @@ async function askSource(stream: StreamItem, timeoutMs: number, signal?: AbortSi
     return { state: "slow", ...(retryAt > Date.now() ? { retryAt } : {}) };
   } catch (error) {
     if (signal?.aborted) throw signal.reason ?? error;
-    return { state: deadline.aborted ? "slow" : "refused" };
+    // An address we may not ask, or the server without the internet, is our own refusal.
+    return { state: deadline.aborted ? "slow" : error instanceof AppError ? "refused" : "down" };
   }
 }
 
 /** Asks for a link the host is still preparing until it is there. The request stays open, because some hosts start over
  *  when it is dropped. It asks for the whole file, as FFmpeg does: a host can be silent about a single byte only. */
 export async function linkPrepared(stream: StreamItem, waitMs = LINK_WAIT_MS, pauseMs = LINK_PAUSE_MS, notBefore = 0): Promise<boolean> {
+  return await waitForLink(stream, waitMs, pauseMs, notBefore) === "ready";
+}
+
+/** Whether the host of a file still answers for it, given the time a player would give it. */
+export async function hostGivesFiles(stream: StreamItem): Promise<boolean> {
+  const state = await waitForLink(stream);
+  return state === "ready" || state === "refused";
+}
+
+async function waitForLink(stream: StreamItem, waitMs = LINK_WAIT_MS, pauseMs = LINK_PAUSE_MS, notBefore = 0): Promise<SourceAnswer["state"]> {
   const until = Date.now() + waitMs;
   for (let pause = pauseMs, next = notBefore; ; pause = Math.min(pause * 2, LINK_PAUSE_MAX_MS)) {
-    if (next >= until || Date.now() >= until) return false;
+    if (next >= until || Date.now() >= until) return "slow";
     if (next > Date.now()) await sleep(next - Date.now());
     const answer = await askSource(stream, Math.max(1, until - Date.now()), undefined, "bytes=0-");
-    if (answer.state !== "slow") return answer.state === "ready";
+    if (answer.state !== "slow") return answer.state;
     next = Math.max(Date.now() + pause, answer.retryAt ?? 0);
   }
 }
@@ -657,6 +669,8 @@ export class PlaybackManager {
   private capabilityState: "pending" | "ready" | "failed" = "pending";
   private readonly pausedReleaseMs: number;
   private readonly conversionSlots = new Map<string, Set<Session>>();
+  /** Told of every remote file somebody looked into or wanted to play: whether it came. */
+  onFileAsked?: (stream: StreamItem, came: boolean) => void;
 
   constructor(
     dataDir = process.env.DATA_DIR ?? "/data",
@@ -909,7 +923,9 @@ export class PlaybackManager {
     const waiting = this.preparing.get(key);
     if (waiting) return waiting;
     const started = Date.now();
-    const pending = linkPrepared(stream, this.linkWaitMs, LINK_PAUSE_MS, this.slowLinks.get(key)).then((ready) => {
+    const pending = waitForLink(stream, this.linkWaitMs, LINK_PAUSE_MS, this.slowLinks.get(key)).then((state) => {
+      const ready = state === "ready";
+      this.fileAsked(stream, state);
       this.slowLinks.delete(key);
       if (this.readyLinks.size > 200) this.readyLinks.clear();
       if (ready) this.readyLinks.set(key, Date.now() + LINK_READY_MS);
@@ -1095,6 +1111,8 @@ export class PlaybackManager {
     this.slowLinks.delete(key);
     const { state, retryAt }: SourceAnswer = (this.readyLinks.get(key) ?? 0) > Date.now()
       ? { state: "ready" } : await askSource(stream, REACHABILITY_TIMEOUT_MS, signal);
+    // Of a slow one the wait says more.
+    if (state !== "slow") this.fileAsked(stream, state);
     if (state !== "ready") {
       if (this.slowLinks.size > 200) this.slowLinks.clear();
       if (state === "slow") this.slowLinks.set(key, retryAt ?? 0);
@@ -1103,6 +1121,11 @@ export class PlaybackManager {
     }
     signal?.throwIfAborted();
     return probe(this.localUrl(this.proxyPath(stream)), signal);
+  }
+
+  /** A file the host answered no about is only gone itself. */
+  private fileAsked(stream: StreamItem, state: SourceAnswer["state"]) {
+    if (state !== "refused") this.onFileAsked?.(stream, state === "ready");
   }
 
   private hostOf(url?: string) { try { return url ? new URL(url).hostname : undefined; } catch { return undefined; } }

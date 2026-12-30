@@ -17,6 +17,7 @@ import {
   retryAfterMs,
   raceAbort,
 } from "./outbound.js";
+import { safeFetch, setDnsLookup, setFetchTransport } from "./security.js";
 import { readLimitedBody, ResponseTooLargeError } from "./response-body.js";
 
 process.env.LOG_STDOUT = "0";
@@ -335,6 +336,152 @@ test("hosts do not share a breaker", async () => {
   const { guard } = harness();
   for (let attempt = 0; attempt < 3; attempt += 1) await assert.rejects(guard.run("broken.test", boom));
   assert.equal((await guard.run("healthy.test", reply(200))).status, 200);
+});
+
+const WEB = { key: "k-web", name: "Slow films" };
+const TV = { key: "k-tv", name: "Quick films" };
+const ask = (guard: OutboundGuard, addon: { key: string; name: string } | undefined, task: () => Promise<Response>, interactive = false, signal?: AbortSignal) =>
+  guard.runJson("shared.example", task, { deadlineMs: 1_000, maxBytes: 1024, addon, interactive, signal });
+const refused = async (): Promise<Response> => {
+  throw new TypeError("fetch failed", { cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }) });
+};
+const brokeOff = async (): Promise<Response> => {
+  throw new TypeError("fetch failed", { cause: Object.assign(new Error("other side closed"), { code: "UND_ERR_SOCKET" }) });
+};
+const fails = async (guard: OutboundGuard, addon: { key: string; name: string } | undefined, task: () => Promise<Response>, times: number) => {
+  for (let index = 0; index < times; index += 1) await assert.rejects(ask(guard, addon, task));
+};
+const row = (guard: OutboundGuard, addon?: string) => guard.diagnostics().find((item) => ("addon" in item ? item.addon : undefined) === addon);
+
+for (const [what, task] of [
+  ["timeouts", ownTimeout], ["server errors", reply(502)], ["refusals for asking too often", reply(429)],
+  ["pages in place of JSON", async () => new Response("<html>", { headers: { "content-type": "text/html" } })], ["broken connections", brokeOff],
+] as const) {
+  test(`${what} of one installation leave another on the same host in service`, async () => {
+    const { guard } = harness();
+    await fails(guard, WEB, task, 3);
+    await assert.rejects(ask(guard, WEB, async () => jsonReply()), GuardRejection);
+    assert.deepEqual(await ask(guard, TV, async () => jsonReply({ ok: true })), { ok: true });
+    assert.equal(row(guard, WEB.name)?.state, "open", "the answer of the other one does not put it back");
+    assert.equal(row(guard), undefined, "nothing is held against the host");
+  });
+}
+
+test("a trial of one installation does not hold up another", async () => {
+  const { guard, advance } = harness();
+  await fails(guard, WEB, reply(503), 3);
+  await fails(guard, TV, reply(503), 3);
+  advance(30_000);
+  let answer!: (response: Response) => void;
+  const slow = ask(guard, WEB, () => new Promise((resolve) => { answer = resolve; }), true);
+  await assert.rejects(ask(guard, WEB, async () => jsonReply(), true), GuardRejection, "one trial of its own at a time");
+  await ask(guard, TV, async () => jsonReply(), true);
+  assert.equal(row(guard, TV.name), undefined);
+  answer(jsonReply());
+  await slow;
+  assert.equal(row(guard, WEB.name)?.state, "closed");
+});
+
+test("a host nobody can connect to is out for every installation", async () => {
+  const { guard } = harness();
+  await fails(guard, WEB, refused, 2);
+  await fails(guard, TV, refused, 1);
+  let calls = 0;
+  for (const addon of [WEB, TV, undefined]) await assert.rejects(ask(guard, addon, async () => { calls += 1; return jsonReply(); }), GuardRejection);
+  assert.equal(calls, 0);
+  assert.equal(row(guard)?.state, "open");
+  assert.equal(row(guard, WEB.name), undefined, "none of them is blamed for it");
+  assert.equal(guard.closedFor("shared.example", TV.key), 30_000);
+});
+
+test("a dead host is tried by each installation, and one failed round doubles the pause once", async () => {
+  const { guard, advance } = harness();
+  await fails(guard, WEB, refused, 3);
+  advance(30_000);
+  const ends: Array<() => void> = [];
+  const trial = (addon: typeof WEB) => ask(guard, addon, () => new Promise((_resolve, reject) => { ends.push(() => void refused().catch(reject)); }));
+  const both = [trial(WEB), trial(TV)].map((call) => assert.rejects(call));
+  await tick();
+  assert.equal(ends.length, 2);
+  for (const end of ends) end();
+  await Promise.all(both);
+  assert.equal(guard.closedFor("shared.example"), 60_000);
+});
+
+test("any answer puts a host back, and its late one stays with the installation", async () => {
+  const { guard, advance } = harness();
+  await fails(guard, WEB, refused, 3);
+  advance(30_000);
+  await assert.rejects(ask(guard, WEB, reply(502)));
+  assert.deepEqual(await ask(guard, TV, async () => jsonReply({ ok: true })), { ok: true });
+  assert.equal(row(guard), undefined);
+  assert.equal(row(guard, WEB.name)?.failures, 1);
+});
+
+test("a trial given up or timed out frees its place on both", async () => {
+  const { guard, advance } = harness();
+  await fails(guard, WEB, refused, 3);
+  advance(30_000);
+  const gone = new AbortController();
+  const left = ask(guard, WEB, () => new Promise<Response>(() => undefined), true, gone.signal);
+  gone.abort();
+  await assert.rejects(left);
+  await assert.rejects(ask(guard, WEB, ownTimeout, true));
+  assert.deepEqual(await ask(guard, WEB, async () => jsonReply({ ok: true }), true), { ok: true });
+});
+
+test("what no addon asked for is counted apart from the addons of its host", async () => {
+  const { guard } = harness();
+  for (let index = 0; index < 3; index += 1) await guard.run("shared.example", reply(502));
+  await assert.rejects(guard.run("shared.example", reply(200)), GuardRejection);
+  await ask(guard, TV, async () => jsonReply());
+  assert.equal(guard.closedFor("shared.example"), 30_000);
+  assert.equal(guard.closedFor("shared.example", TV.key), 0);
+});
+
+test("installations share the places of their host", async () => {
+  const { guard } = harness({ maxConcurrent: 1 });
+  let answer!: (response: Response) => void;
+  const first = ask(guard, WEB, () => new Promise((resolve) => { answer = resolve; }));
+  let started = false;
+  const second = ask(guard, TV, async () => { started = true; return jsonReply(); });
+  await tick();
+  assert.equal(started, false);
+  answer(jsonReply());
+  await Promise.all([first, second]);
+  assert.equal(started, true);
+});
+
+test("a dead address behind a redirect is not held against the host that sent it", async (t) => {
+  setDnsLookup((_host, options, callback) => options.all ? callback(null, [{ address: "93.184.216.34", family: 4 }]) : callback(null, "93.184.216.34", 4));
+  setFetchTransport(async (url) => url.hostname === "away.example" ? refused() : Response.redirect("https://away.example/x", 302));
+  t.after(() => { setDnsLookup(); setFetchTransport(); });
+  const { guard } = harness();
+  await fails(guard, WEB, () => safeFetch("https://shared.example/a"), 3);
+  await ask(guard, TV, async () => jsonReply());
+  assert.equal(row(guard, WEB.name)?.state, "open");
+});
+
+test("an outage that ended returns the installations it paused", async () => {
+  const { guard, advance } = harness();
+  await fails(guard, WEB, reply(502), 3);
+  advance(1_000);
+  await fails(guard, TV, ownTimeout, 3);
+  guard.closeAfterOutage(1_000_500);
+  assert.equal(guard.closedFor("shared.example", TV.key), 0);
+  assert.ok(guard.closedFor("shared.example", WEB.key) > 0);
+});
+
+test("a paused addon is named in its refusal, its key in none of the log", async () => {
+  const folder = await mkdtemp(path.join(os.tmpdir(), "stremio-outbound-names-"));
+  await initLogger(folder);
+  const { guard } = harness();
+  await fails(guard, WEB, reply(503), 3);
+  await assert.rejects(ask(guard, WEB, reply(200)), (error: GuardRejection) => error.host === WEB.name);
+  await flushLog();
+  const text = await readFile(path.join(folder, "app.log"), "utf8");
+  assert.match(text, /Circuit breaker opened for the addon.*"addon":"Slow films"/);
+  assert.ok(!text.includes(WEB.key));
 });
 
 test("the guard can be switched off entirely", async () => {

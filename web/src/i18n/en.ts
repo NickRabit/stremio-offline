@@ -2584,6 +2584,7 @@ export const en = {
   "diag.hostHalfOpen": "being retried after an outage",
   "diag.hostFailures": { one: "1 failure in a row", other: "{count} failures in a row" },
   "diag.hostRejected": { one: "1 rejected request", other: "{count} rejected requests" },
+  "diag.sourcesPaused": "files do not come, its sources are not listed; next attempt after {seconds} s",
   "diag.searchMessages": "Search messages",
   "diag.searchPlaceholder": "e.g. ffmpeg, hls.js, addon",
   "diag.recentIssues": "Recent trouble",

@@ -2501,6 +2501,7 @@ export const fr: Catalog = {
   "diag.hostHalfOpen": "en cours de nouvelle tentative après une panne",
   "diag.hostFailures": { one: "{count} échec d'affilée", other: "{count} échecs consécutifs" },
   "diag.hostRejected": { one: "{count} demande rejetée", other: "{count} demandes rejetées" },
+  "diag.sourcesPaused": "les fichiers n’arrivent pas, ses sources ne sont pas proposées ; prochain essai après {seconds} s",
   "diag.searchMessages": "Rechercher des messages",
   "diag.searchPlaceholder": "par ex. ffmpeg, hls.js, module complémentaire",
   "diag.recentIssues": "Problème récent",

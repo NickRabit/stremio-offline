@@ -2583,6 +2583,7 @@ export const cs: Catalog = {
   "diag.hostHalfOpen": "zkouší se po výpadku",
   "diag.hostFailures": { one: "1 selhání po sobě", few: "{count} selhání po sobě", other: "{count} selhání po sobě" },
   "diag.hostRejected": { one: "1 odmítnutý dotaz", few: "{count} odmítnuté dotazy", other: "{count} odmítnutých dotazů" },
+  "diag.sourcesPaused": "soubory nepřicházejí, zdroje se nenabízejí; další pokus po {seconds} s",
   "diag.searchMessages": "Hledat ve zprávách",
   "diag.searchPlaceholder": "např. ffmpeg, hls.js, addon",
   "diag.recentIssues": "Poslední problémy",
