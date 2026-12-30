@@ -198,9 +198,17 @@ not offer changes without the server. New in 0.9.51.
 
 For a dimmed film, open the menu on its poster and choose **Download when the server is back**. The
 film then waits in **Downloads** and comes by itself once the server answers and the app is open.
-A film from the catalogue uses your own rules for downloads, and its card says so when no source fits them. Series don't have this choice: without
-the server the app can't know which episodes you mean. **Downloads** also say when the device was
+A film from the catalogue uses your own rules for downloads, and its card says so when no source fits them. **Downloads** also say when the device was
 last matched with the server. New in 0.9.52, and the server needs that version too.
+
+From 0.9.72, saving an episode also keeps the catalogue’s episode numbers on this device.
+In **Favourites** or **Lists**, open the series menu and tap **Choose episode**. Pick a season
+and one missing episode, then tap **Download when the server is back**. The app checks the
+episode again before looking for a source. You can cancel the request in **Downloads**.
+
+The menu appears only for catalogue series with known episodes outside the device and queue.
+The phone remembers up to 1,500 entries for each of the last 24 series. Older downloads may
+need another episode saved before the menu appears.
 
 A title you match on the server only after you saved it stays dimmed in a list until the app talks to
 the server again. It learns about the match within an hour, since 0.9.53.

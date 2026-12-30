@@ -604,7 +604,10 @@ final class PocketSnapshotTests: XCTestCase {
             ["kind": "catalog", "type": "movie", "id": "missing", "name": "Missing"],
         ]
         store.write("copy-favorites", ["at": "now", "items": .array(rows)])
+        store.rememberEpisodes(["type": "series", "id": "tt9", "videos": [["id": "next", "season": 1, "episode": 3]]],
+                               of: "tt9", at: "2026-01-01")
         let all = read("/api/favorites?limit=120")
+        XCTAssertEqual(all["items"].items[2]["episodeChoices"], [["season": 1, "episode": 3, "videoId": "next"]])
         XCTAssertEqual(all["items"].items.compactMap { $0["here"]["path"].string },
                        [film.path, film.path, "Shows/Show", remote.path])
         XCTAssertEqual(all["items"].items[2]["here"]["folder"], true)
@@ -622,6 +625,7 @@ final class PocketSnapshotTests: XCTestCase {
             "items": ["lst_1": ["at": "now", "items": [series]]],
         ])
         let detail = read("/api/lists/lst_1")
+        XCTAssertEqual(detail["items"].items[0]["episodeChoices"], all["items"].items[2]["episodeChoices"])
         XCTAssertEqual(detail["items"].items[0]["here"], ["path": "Shows/Show", "folder": true, "episodes": 2])
     }
 

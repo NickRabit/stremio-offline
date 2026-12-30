@@ -612,6 +612,13 @@ public final class PocketServer: @unchecked Sendable {
         return ["items": .array(Array(cards.dropFirst(skip).prefix(limit))), "total": .number(Double(cards.count)), "pending": false]
     }
 
+    private func withEpisodeChoices(_ item: JSON) -> JSON {
+        guard item["type"].text == "series", let id = item["id"].text,
+              item["kind"].isNull || item["kind"].text == "catalog" else { return item }
+        let choices = store.episodeChoices(id)
+        return choices.isEmpty ? item : item.with("episodeChoices", .array(choices))
+    }
+
     private func favoriteIndex(_ query: [String: String]) -> JSON {
         let copy = store.read("copy-favorites")
         guard let at = copy["at"].text, copy["items"].list != nil else {
@@ -640,7 +647,7 @@ public final class PocketServer: @unchecked Sendable {
         let skip = max(0, query["skip"].flatMap(Int.init) ?? 0)
         let limit = pageLimit(query, most: 120)
         let items = kept.dropFirst(skip).prefix(limit).map { item -> JSON in
-            lookup.dressed(item, lookup.favorite(item))
+            withEpisodeChoices(lookup.dressed(item, lookup.favorite(item)))
         }
         return ["items": .array(Array(items)), "total": .number(Double(kept.count)), "pending": false, "syncedAt": .string(at)]
     }
@@ -666,7 +673,7 @@ public final class PocketServer: @unchecked Sendable {
               let saved = copy["items"][id].fields, let at = saved["at"]?.text, let rows = saved["items"]?.list else { return .missing }
         let lookup = PocketPlayable(store.ready)
         let all = rows.compactMap { PocketSnapshots.listItem($0, store: store) }.map { item -> JSON in
-            lookup.dressed(item, lookup.item(item))
+            withEpisodeChoices(lookup.dressed(item, lookup.item(item)))
         }
         let offset = max(0, query["offset"].flatMap(Int.init) ?? 0)
         let limit = pageLimit(query, most: 200)

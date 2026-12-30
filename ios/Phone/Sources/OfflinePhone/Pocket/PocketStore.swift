@@ -183,6 +183,35 @@ public final class PocketStore: @unchecked Sendable {
         return place
     }
 
+    static func episodeChoices(in meta: JSON, of id: String, at stamp: String) -> [JSON]? {
+        guard meta["id"].text == id, meta["type"].text == "series", let videos = meta["videos"].list else { return nil }
+        var counts: [PocketRule.Part: Int] = [:], videosByID: [String: Int] = [:]
+        for video in videos {
+            if let part = PocketRule.Part(video) { counts[part, default: 0] += 1 }
+            if let key = video["id"].text { videosByID[key, default: 0] += 1 }
+        }
+        return videos.compactMap { video -> JSON? in
+            guard let part = PocketRule.Part(video), part.season >= 0, part.episode > 0, counts[part] == 1,
+                  let key = video["id"].text, key.utf8.count <= 256, videosByID[key] == 1,
+                  video["released"].text.map({ $0 <= stamp }) ?? true else { return nil }
+            return part.json.with("videoId", .string(key))
+        }
+    }
+
+    func rememberEpisodes(_ meta: JSON, of id: String, at stamp: String) {
+        guard let choices = Self.episodeChoices(in: meta, of: id, at: stamp) else { return }
+        // Keep one bounded index per account. The playable catalogue still lists only local files.
+        var index = read("episode-index").items.filter { $0["id"].text != id }
+        if !choices.isEmpty {
+            index.insert(["id": .string(id), "choices": .array(Array(choices.prefix(1500)))], at: 0)
+        }
+        write("episode-index", .array(Array(index.prefix(24))))
+    }
+
+    func episodeChoices(_ id: String) -> [JSON] {
+        read("episode-index").items.first { $0["id"].text == id }?["choices"].items ?? []
+    }
+
     /// A small list kept beside the films, for example the positions.
     public func read(_ name: String) -> JSON {
         lock.withLock {

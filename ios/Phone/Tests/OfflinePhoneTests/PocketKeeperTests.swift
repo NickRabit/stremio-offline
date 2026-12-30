@@ -1020,6 +1020,7 @@ final class PocketKeeperTests: XCTestCase {
         }
         let device = PocketServer(store, version: "1")
         let meta = json(device.answer(PocketRequest("GET", URL(string: "http://x/api/meta/series/tt9?language=cs")!)))
+        XCTAssertEqual(store.episodeChoices("tt9").last, ["season": 1, "episode": 3, "videoId": "tt9:1:3"])
         XCTAssertEqual(meta["description"].string, "What it is about.")
         XCTAssertEqual(meta["videos"].items.map { $0["title"].words }, ["One", "Two"])
         XCTAssertEqual(meta["genres"], ["Drama"])

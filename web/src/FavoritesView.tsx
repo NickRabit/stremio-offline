@@ -1,4 +1,4 @@
-import { Film, FolderOpen, HardDrive, Star, StarOff } from "lucide-react";
+import { Download, Film, FolderOpen, HardDrive, Star, StarOff } from "lucide-react";
 import { useState, type JSX, type ReactNode } from "react";
 import { Empty, LoadMore, ShapeToggle } from "./app-chrome";
 import { useChildMode } from "./child-mode";
@@ -7,8 +7,8 @@ import { FilterTabs } from "./FilterTabs";
 import { t } from "./i18n";
 import { HereMark } from "./HereMark";
 import { usePocket } from "./pocket";
-import { PocketLaterAction, pocketLaterCaption } from "./PocketLater";
-import { pocketLaterState } from "./pocket-later";
+import { EpisodeLaterDialog, PocketLaterAction, pocketLaterCaption } from "./PocketLater";
+import { laterShow, type LaterShow, pocketLaterState } from "./pocket-later";
 import { episodesHere, PocketCopyNotice } from "./PocketPages";
 import { TileArt } from "./TileArt";
 import type { FavoriteCatalogItem, FavoriteFilter, FavoriteItem, FavoriteLibraryItem, FavoriteRemoteItem, TileShape } from "./types";
@@ -67,6 +67,7 @@ export function FavoritesView({ filter, onFilter, items, busy, shape, onToggleSh
   const pocket = useChildMode().pocket === true;
   const kept = usePocket();
   const empty = EMPTY[filter];
+  const [show, setShow] = useState<LaterShow>();
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const laterFor = (item: FavoriteItem) => pocket ? pocketLaterState(kept, item) : undefined;
   const hereFor = (item: FavoriteItem) => laterFor(item)?.here ?? item.here;
@@ -85,20 +86,24 @@ export function FavoritesView({ filter, onFilter, items, busy, shape, onToggleSh
     const key = favoriteKey(item);
     const menuOpen = menuFor === key;
     const later = laterFor(item);
+    const choice = pocket ? laterShow(kept, item) : undefined;
     const menu = !pocket ? {
         label: t("home.menu", { title: itemTitle(item) }),
         open: menuOpen,
         onToggle: () => setMenuFor(menuOpen ? null : key),
         children: <button onClick={() => { setMenuFor(null); onRemove(item); }}><StarOff/> {t("favorite.remove")}</button>,
-      } : later?.request && !later.here ? {
+      } : later && (choice || later.request && !later.here) ? {
         label: t("home.menu", { title: itemTitle(item) }),
         open: menuOpen,
         onToggle: () => setMenuFor(menuOpen ? null : key),
-        children: <PocketLaterAction later={later} onDone={() => setMenuFor(null)}/>,
+        children: choice
+          ? <button type="button" onClick={() => { setMenuFor(null); setShow(choice); }}><Download/> {t("pocket.pickEpisode")}</button>
+          : <PocketLaterAction later={later} onDone={() => setMenuFor(null)}/>,
       } : undefined;
     return <OverviewCard key={key} className={pocket && !hereFor(item) ? "pocket-unsaved" : undefined} open={open} menu={menu}/>;
   };
   return <div className="favorites-view">
+    {pocket && show && <EpisodeLaterDialog show={show} close={() => setShow(undefined)}/>}
     <div className="heading"><small>{t("home.eyebrow")}</small><h2>{t("favorites.title")}</h2></div>
     <div className="filterbar section-filter">
       <FilterTabs label={t("favorites.title")} value={filter} onChange={onFilter}

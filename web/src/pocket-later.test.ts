@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PocketTitle } from "./pocket";
-import { pocketLater, pocketLaterState } from "./pocket-later";
+import { laterEpisode, laterShow, pocketLater, pocketLaterState } from "./pocket-later";
 import type { FavoriteCatalogItem, FavoriteLibraryItem, FavoriteRemoteItem, ListItemView } from "./types";
 
 const favoriteLibrary = (over: Partial<FavoriteLibraryItem> = {}): FavoriteLibraryItem => ({
@@ -92,6 +92,30 @@ describe("pocketLaterState", () => {
   const kept = (over: Partial<PocketTitle>): PocketTitle => ({
     id: "wish", path: "lib_00000001/Films/Heat", name: "Heat", state: "waiting", received: 0, ...over,
   } as PocketTitle);
+
+  it("offers only explicit missing episodes in favourites and lists, preserving opaque IDs and specials", () => {
+    const episodeChoices = [
+      { season: 2, episode: 3, videoId: "another" },
+      { season: 0, episode: 1, videoId: "opaque-special" },
+      { season: 1, episode: 2, videoId: "ready" },
+      { season: 1, episode: 3, videoId: "waiting" },
+      { season: 1, episode: 4, videoId: "" },
+    ];
+    const item = { type: "series" as const, id: "show", name: "Series", episodeChoices };
+    const title = { titleType: "series", titleId: "show", season: 1 };
+    const titles = [kept({ ...title, episode: 2, state: "ready" }), kept({ ...title, episode: 3 })];
+    for (const row of [listItem(item), favoriteCatalog(item)]) {
+      const show = laterShow(titles, row)!;
+      expect(show.episodes.map((part) => part.videoId)).toEqual(["opaque-special", "another"]);
+      expect(laterEpisode(show, "")).toBeUndefined();
+      expect(laterEpisode(show, "ready")).toBeUndefined();
+      expect(laterEpisode(show, "opaque-special")).toEqual({
+        kind: "catalogue", type: "series", id: "show", title: "Series", season: 0, episode: 1, videoId: "opaque-special", later: true,
+      });
+    }
+    expect(laterShow(titles, favoriteCatalog({ ...item, episodeChoices: [] }))).toBeUndefined();
+    expect(laterShow(titles, favoriteRemote({ itemType: "series" }))).toBeUndefined();
+  });
 
   it("waits with the folder itself and with the files it became", () => {
     const whole = kept({}), first = kept({ id: "a", path: "lib_00000001/Films/Heat/CD1.mkv" }), second = kept({ id: "b", path: "lib_00000001/Films/Heat/CD2.mkv" });
