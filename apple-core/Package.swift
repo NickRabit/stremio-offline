@@ -9,6 +9,7 @@ let package = Package(
         .target(name: "OfflineCore", resources: [.process("Resources")]),
         .target(name: "OfflineEngine", dependencies: ["OfflineCore"]),
         .testTarget(name: "OfflineCoreTests", dependencies: ["OfflineCore"]),
+        .testTarget(name: "OfflineEngineTests", dependencies: ["OfflineCore", "OfflineEngine"]),
         .testTarget(name: "LiveTests", dependencies: ["OfflineCore", "OfflineEngine"]),
     ]
 )
