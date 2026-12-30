@@ -56,6 +56,42 @@ afterEach(() => {
 });
 
 describe("taking the page stand", () => {
+  const library = { folder: "Movies/Weekend", sort: "size", desc: true, rows: true, query: "Heat" };
+  const showFolder = async (folder: string) => {
+    const takeLibrary = vi.fn();
+    await act(async () => root.render(createElement(Stand, { place: { view: "library", folder }, takeQuery: vi.fn(), takeLibrary })));
+    return takeLibrary;
+  };
+
+  it("restores sorting, layout and search in the same folder only once", async () => {
+    const apply = await showFolder(library.folder);
+    take({ view: "library", library });
+    take({ view: "library", library });
+    expect(apply).toHaveBeenCalledExactlyOnceWith(library);
+  });
+
+  it("leaves the fallback folder unfiltered when the requested folder is missing", async () => {
+    const apply = await showFolder("");
+    take({ view: "library", library });
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it("preserves a newer filter edit", async () => {
+    const apply = await showFolder(library.folder);
+    const input = document.createElement("input");
+    input.className = "browse-fold-inner";
+    host.append(input);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    take({ view: "library", library });
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it("ignores invalid sorting from another app version", async () => {
+    const apply = await showFolder(library.folder);
+    take({ view: "library", library: { ...library, sort: "bogus" } });
+    expect(apply).not.toHaveBeenCalled();
+  });
+
   it("runs a query when the Search place matches", async () => {
     const takeQuery = await mount({ view: "search" });
     take({ view: "search", query: "  heat  " });

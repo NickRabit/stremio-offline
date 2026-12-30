@@ -172,6 +172,8 @@ is one. Home videos keep their folders.
 - A film is never interrupted by either change. Before replacing the page, the app asks it to
   finish its last save, for up to 5 seconds. If the page is busy, the app waits and asks again.
 - The title, folder or list you had open stays open, if it is saved in the device.
+- When the same library folder opens on both sides, you keep the search text, sort
+  order and choice of tiles or rows. If the folder is missing, the filter stays behind.
 - The text you typed in Search stays, and Favourites, Continue watching and Lists stay scrolled to where
   you were. New in 0.9.53.
 
@@ -180,8 +182,8 @@ Changing the pages by itself is new in 0.9.50.
 **Continue watching** shows films and episodes you can play on this device. Changing
 stars, lists, ratings or settings needs the server. The app remembers where you stopped.
 When it reconnects, it sends your changes and checks for newer positions from other
-devices. With app and server version 0.9.65 or later, it can check up to 100 position
-keys per request. With an older server it checks them one at a time.
+devices. With the app from 0.9.65 and a server from 0.9.67, all accounts can check several
+positions in one request. The app can still check them one at a time on older servers.
 
 **Favourites**, **Continue watching** and **Lists** still open without the server. Favourites
 and Lists show the last complete copy from the server, or say that the page will be filled in

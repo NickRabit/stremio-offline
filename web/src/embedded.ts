@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import type { LibrarySort } from "./types";
 import type { View } from "./App";
 import type { TripRequest } from "./trip";
 
@@ -124,7 +125,10 @@ export type PagePlace = {
   item?: { library: string; item: string };
 };
 
+type LibraryStand = { folder: string; query: string; sort: LibrarySort; desc: boolean; rows: boolean };
+
 export type PageStand = {
+  library?: LibraryStand;
   view: View;
   list?: string;
   filter?: "all" | "movies" | "series";
@@ -225,16 +229,17 @@ export function useAppPlace(place: PagePlace | null, session: string): void {
   }, [session, words]);
 }
 
-export type AppStandPlace = Pick<PagePlace, "view" | "list" | "filter">;
+export type AppStandPlace = Pick<PagePlace, "view" | "list" | "filter" | "folder">;
 
 export type AppStandOptions = {
   /** Null while a detail, player or other layer covers the page. */
   place: AppStandPlace | null;
   takeQuery: (query: string) => void;
+  takeLibrary?: (library: LibraryStand) => void;
 };
 
 const standView = (value: unknown): value is View =>
-  typeof value === "string" && ["search", "favorites", "resume", "lists"].includes(value);
+  typeof value === "string" && ["search", "favorites", "resume", "lists", "library"].includes(value);
 
 const standFilter = (value: unknown): "all" | "movies" | "series" | undefined =>
   value === "all" || value === "movies" || value === "series" ? value : undefined;
@@ -243,6 +248,13 @@ function readStand(value: unknown): PageStand | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const fields = value as Record<string, unknown>;
   if (!standView(fields.view)) return null;
+  if (fields.view === "library") {
+    const saved = fields.library as Partial<LibraryStand> | undefined;
+    if (!saved || typeof saved.folder !== "string" || typeof saved.query !== "string"
+      || typeof saved.desc !== "boolean" || typeof saved.rows !== "boolean"
+      || !saved.sort || !["name", "added", "size", "random"].includes(saved.sort)) return null;
+    return { view: "library", library: { folder: saved.folder, query: saved.query.slice(0, 512), sort: saved.sort, desc: saved.desc, rows: saved.rows } };
+  }
   if (fields.list !== undefined && typeof fields.list !== "string") return null;
   if (fields.filter !== undefined && standFilter(fields.filter) === undefined) return null;
   if (fields.query !== undefined && typeof fields.query !== "string") return null;
@@ -326,9 +338,14 @@ export function useAppStand(options: AppStandOptions): void {
     if (!insideApp()) return;
     let used = false;
     let typedHere = false;
+    let editedLibrary = false;
     let moved = false;
     let release: (() => void) | null = null;
+    const onLibraryEdit = (event: Event) => {
+      if (event.target instanceof Element && event.target.closest(".browse-fold-inner")) editedLibrary = true;
+    };
     const onInput = (event: Event) => {
+      onLibraryEdit(event);
       if (event.target instanceof HTMLInputElement && event.target.matches("[data-search-input]")) typedHere = true;
     };
     const onMove = () => { moved = true; };
@@ -339,6 +356,10 @@ export function useAppStand(options: AppStandOptions): void {
       const arriving = current.place;
       const stand = readStand(value);
       if (!stand || !arriving || !sameStandPlace(stand, arriving)) return;
+      if (stand.view === "library") {
+        if (!editedLibrary && stand.library && stand.library.folder === arriving.folder) current.takeLibrary?.(stand.library);
+        return;
+      }
       if (stand.view === "search") {
         if (stand.query && !typedHere) current.takeQuery(stand.query);
         return;
@@ -350,12 +371,14 @@ export function useAppStand(options: AppStandOptions): void {
         });
       }
     };
+    window.addEventListener("click", onLibraryEdit, true);
     window.addEventListener("input", onInput, true);
     window.addEventListener("touchstart", onMove, { passive: true });
     window.addEventListener("wheel", onMove, { passive: true });
     window.stremioOfflineStand = take;
     return () => {
       release?.();
+      window.removeEventListener("click", onLibraryEdit, true);
       window.removeEventListener("input", onInput, true);
       window.removeEventListener("touchstart", onMove);
       window.removeEventListener("wheel", onMove);

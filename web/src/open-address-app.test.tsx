@@ -1111,6 +1111,20 @@ describe("keeping the search text and scroll when the page changes", () => {
     await flush();
   };
 
+  it("restores and hands back the library controls for the same folder", async () => {
+    phoneBridge();
+    state.browseRows = [{ kind: "folder", path: "/docs/Instructions", name: "Instructions", fileCount: 2, size: 20, match: "unmatched" }];
+    await render("/?open=folder&path=%2Fdocs%2FInstructions");
+    await until(() => host.querySelector(".browse-fold-inner input") !== null, "folder filter");
+    await flush();
+    const library = { folder: "/docs/Instructions", query: "Heat", sort: "size" as const, desc: true, rows: true };
+    await act(async () => window.stremioOfflineStand!({ view: "library", library }));
+    await flush();
+    expect(host.querySelector<HTMLInputElement>(".browse-fold-inner input")?.value).toBe("Heat");
+    expect(host.querySelector<HTMLSelectElement>(".browse-fold-inner select")?.value).toBe("size");
+    await expect(leave()).resolves.toEqual({ busy: false, stand: { view: "library", library } });
+  });
+
   it("answers with the typed Search query, trimmed to 1024 characters", async () => {
     state.searchEverywhere = true;
     phoneBridge();
