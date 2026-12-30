@@ -25,12 +25,13 @@ import type {
   ListSummary as ServerListSummary,
 } from "../../server/src/lists";
 export type { RemoteHomeCard, ResumeCard } from "../../server/src/home";
+export interface PocketEpisode { season: number; episode: number; videoId: string }
 export interface PocketHere { path: string; folder: boolean; episodes?: number }
 export type FavoriteLibraryItem = ServerFavoriteLibraryItem & { here?: PocketHere };
-export type FavoriteCatalogItem = ServerFavoriteCatalogItem & { here?: PocketHere };
+export type FavoriteCatalogItem = ServerFavoriteCatalogItem & { here?: PocketHere; episodeChoices?: PocketEpisode[] };
 export type FavoriteRemoteItem = ServerFavoriteRemoteItem & { here?: PocketHere };
 export type FavoriteItem = FavoriteLibraryItem | FavoriteCatalogItem | FavoriteRemoteItem;
-export type ListItemView = ServerListItemView & { here?: PocketHere };
+export type ListItemView = ServerListItemView & { here?: PocketHere; episodeChoices?: PocketEpisode[] };
 export type ListSort = ServerListSort;
 export type ListSummary = ServerListSummary;
 /** What the interface offers: the kind of title. The server keeps answering the card kinds an

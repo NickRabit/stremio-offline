@@ -1650,6 +1650,8 @@ export const es: Catalog = {
   "pocket.asOf": "Estado a {when}",
   "pocket.notCopied": "Esta página se copiará del servidor la próxima vez que la app se conecte.",
   "pocket.notSaved": "No guardado en este dispositivo",
+  "pocket.pickEpisode": "Elegir episodio",
+  "pocket.cachedEpisodes": "Solo se muestran los episodios conocidos que no están en el dispositivo ni en la cola. Al volver a conectar, solo se descargará el episodio elegido.",
   "pocket.later": "Descargar cuando vuelva el servidor",
   "pocket.waitsForServer": "Esperando al servidor",
   "pocket.episodesHere": { one: "{count} episodio aquí", other: "{count} episodios aquí" },

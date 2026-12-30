@@ -3,6 +3,7 @@ import { placesOutdated, usePagePlace } from "./page-places";
 import {
   ChevronDown,
   ChevronLeft,
+  Download,
   ExternalLink,
   ListVideo,
   Pencil,
@@ -25,8 +26,8 @@ import { askConfirm } from "./confirm-dialog";
 import { localeTag, t, useI18n } from "./i18n";
 import { PosterMosaic, TileArt } from "./TileArt";
 import { usePocket } from "./pocket";
-import { PocketLaterAction, pocketLaterCaption } from "./PocketLater";
-import { pocketLaterState } from "./pocket-later";
+import { EpisodeLaterDialog, PocketLaterAction, pocketLaterCaption } from "./PocketLater";
+import { laterShow, type LaterShow, pocketLaterState } from "./pocket-later";
 import { episodesHere, PocketCopyNotice } from "./PocketPages";
 import type { ListItemView, ListSort, ListSummary, SourceProfile, TileShape } from "./types";
 import { TileMenu } from "./tile-menu";
@@ -82,6 +83,7 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
   const [busy, setBusy] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState("");
+  const [show, setShow] = useState<LaterShow>();
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [moving, setMoving] = useState<string | null>(null);
   const [editOpen, setEditOpen] = useState(false);
@@ -519,6 +521,7 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
   }
 
   return <div className="favorites-view lists-view list-detail-view">
+    {pocket && show && <EpisodeLaterDialog show={show} close={() => setShow(undefined)}/>}
     <button type="button" data-back="" className="lists-back" onClick={() => { changes.current += 1; setOutsideNotice(""); setSelectedId(null); }}><ChevronLeft/> {t("lists.back")}</button>
     {outsideNotice && <p className="notice" role="status">{outsideNotice}</p>}
     {error && <div className="remote-error" role="alert"><span>{error}</span></div>}
@@ -576,6 +579,7 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
             {items.map((item, index) => {
               const menu = menuFor === itemKey(item);
               const later = pocket ? pocketLaterState(kept, item) : undefined;
+              const choice = pocket ? laterShow(kept, item) : undefined;
               const here = later?.here ?? item.here;
               const unavailable = pocket && !here;
               const caption = !pocket
@@ -597,11 +601,13 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
                       <button type="button" className="danger" disabled={moving !== null} onClick={() => void remove(item)}><Trash2/>{t("lists.remove")}</button>
                     </>,
                   } : undefined
-                : later?.request && !here ? {
+                : later && (choice || later.request && !later.here) ? {
                     label: t("home.menu", { title: item.name }),
                     open: menu,
                     onToggle: () => setMenuFor(menu ? null : itemKey(item)),
-                    children: <PocketLaterAction later={later} onDone={() => setMenuFor(null)}/>,
+                    children: choice
+                    ? <button type="button" onClick={() => { setMenuFor(null); setShow(choice); }}><Download/> {t("pocket.pickEpisode")}</button>
+                    : <PocketLaterAction later={later} onDone={() => setMenuFor(null)}/>,
                   } : undefined;
               return <OverviewCard key={itemKey(item)} className={`list-title-tile${unavailable ? " pocket-unsaved" : ""}`} open={
                 <button type="button" className="browse-open" aria-disabled={unavailable ? "true" : undefined}

@@ -1650,6 +1650,8 @@ export const ptBR: Catalog = {
   "pocket.asOf": "Estado em {when}",
   "pocket.notCopied": "Esta página será copiada do servidor na próxima vez que o app se conectar.",
   "pocket.notSaved": "Não está salvo neste aparelho",
+  "pocket.pickEpisode": "Escolher episódio",
+  "pocket.cachedEpisodes": "Só aparecem episódios conhecidos que não estão no aparelho nem na fila. Ao reconectar, apenas o episódio escolhido será baixado.",
   "pocket.later": "Baixar quando o servidor voltar",
   "pocket.waitsForServer": "Aguardando o servidor",
   "pocket.episodesHere": { one: "{count} episódio aqui", other: "{count} episódios aqui" },

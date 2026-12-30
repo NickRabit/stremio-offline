@@ -75,6 +75,57 @@ final class PocketLaterTests: XCTestCase {
         ], status: 201)
     }
 
+    func testDeferredEpisodeRequiresAnExactCachedMatchAndSurvivesRestart() async {
+        let disk = store()
+        disk.rememberEpisodes(["type": "series", "id": "tt9", "videos": [
+            ["season": 0, "episode": 3, "id": "special-3", "url": "private"],
+            ["season": 1, "episode": 1, "id": "first"],
+            ["season": 1, "episode": 1, "id": "other"],
+            ["season": 1, "episode": 2, "id": "future", "released": "2099-01-01"],
+            ["season": 1, "episode": 3],
+        ]], of: "tt9", at: "2026-01-01")
+        let part: JSON = ["season": 0, "episode": 3, "videoId": "special-3"]
+        XCTAssertEqual(store().episodeChoices("tt9"), [part])
+        XCTAssertTrue(store("bob").episodeChoices("tt9").isEmpty)
+        let request: JSON = ["kind": "catalogue", "type": "series", "id": "tt9", "videoId": "special-3",
+                             "title": "Show", "season": 0, "episode": 3, "later": true]
+        let meta: JSON = ["type": "series", "id": "tt9", "videos": [["season": 0, "episode": 3, "id": "special-3"]]]
+        let away = FakeServer()
+        away.on("GET /api/meta/series/tt9", meta)
+        away.fail("POST /api/device-source")
+        let first = keeper(disk, away, Carrier())
+        first.keep([request.with("season", .null), request.with("episode", 1), request.with("videoId", "other")])
+        XCTAssertTrue(first.titles.isEmpty)
+        first.keep([request, request])
+        await until("one attempt") { away.lines.contains("POST /api/device-source") }
+        XCTAssertEqual(disk.titles.count, 1)
+        first.retire()
+
+        let server = FakeServer(), carrier = Carrier()
+        allowServer(server)
+        server.on("GET /api/meta/series/tt9", meta)
+        let restarted = keeper(store(), server, carrier)
+        await restarted.resume()
+        await until("one episode") { carrier.handed.count == 1 }
+        XCTAssertEqual(server.bodies("POST /api/device-source").map { $0["videoId"] }, ["special-3"])
+        XCTAssertEqual(restarted.titles.first?.season, 0)
+        XCTAssertEqual(restarted.titles.first?.episode, 3)
+    }
+
+    func testRenumberedEpisodeNeverChoosesASource() async {
+        let disk = store(), server = FakeServer()
+        let old: JSON = ["season": 2, "episode": 3, "id": "original"]
+        let meta: JSON = ["type": "series", "id": "tt9", "videos": [old]]
+        disk.rememberEpisodes(meta, of: "tt9", at: "2026-01-01")
+        server.on("GET /api/meta/series/tt9", meta.with("videos", [old.with("episode", 4)]))
+        let phone = keeper(disk, server, Carrier())
+        phone.keep([["kind": "catalogue", "type": "series", "id": "tt9", "videoId": "original",
+                     "title": "Show", "season": 2, "episode": 3, "later": true]])
+        await until("stale choice refused") { phone.titles.first?.state == .failed }
+        XCTAssertTrue(server.bodies("POST /api/device-source").isEmpty)
+        XCTAssertTrue(server.bodies("POST /api/device-download").isEmpty)
+    }
+
     func testALaterWishStaysWaitingAndItsStoreSurvivesANewKeeper() async {
         let server = FakeServer(), carrier = Carrier(), store = store()
         server.fail("POST /api/device-source")
