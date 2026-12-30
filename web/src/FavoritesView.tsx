@@ -1,10 +1,15 @@
 import { Film, FolderOpen, HardDrive, Star, StarOff } from "lucide-react";
 import { useState, type JSX, type ReactNode } from "react";
 import { Empty, LoadMore, ShapeToggle } from "./app-chrome";
+import { useChildMode } from "./child-mode";
 import { OverviewCard } from "./OverviewCard";
 import { FilterTabs } from "./FilterTabs";
 import { t } from "./i18n";
 import { HereMark } from "./HereMark";
+import { usePocket } from "./pocket";
+import { PocketLaterAction, pocketLaterCaption } from "./PocketLater";
+import { pocketLaterState } from "./pocket-later";
+import { episodesHere, PocketCopyNotice } from "./PocketPages";
 import { TileArt } from "./TileArt";
 import type { FavoriteCatalogItem, FavoriteFilter, FavoriteItem, FavoriteLibraryItem, FavoriteRemoteItem, TileShape } from "./types";
 
@@ -36,7 +41,7 @@ export const favoriteKey = (item: FavoriteItem): string =>
 const itemTitle = (item: FavoriteItem): string =>
   item.kind === "library" ? item.label : item.kind === "catalog" ? item.name : item.title;
 
-export function FavoritesView({ filter, onFilter, items, busy, shape, onToggleShape, keep, onPlay, onOpenFolder, onOpenTitle, onOpenCatalog, onOpenRemote, onRemove, hasMore, loadingMore, onLoadMore, failed, onRetry }: {
+export function FavoritesView({ filter, onFilter, items, busy, shape, onToggleShape, keep, onPlay, onOpenFolder, onOpenTitle, onOpenCatalog, onOpenRemote, onRemove, hasMore, loadingMore, onLoadMore, failed, onRetry, syncedAt }: {
   filter: FavoriteFilter;
   onFilter: (filter: FavoriteFilter) => void;
   items: FavoriteItem[];
@@ -57,19 +62,41 @@ export function FavoritesView({ filter, onFilter, items, busy, shape, onToggleSh
   onLoadMore: () => void;
   failed?: boolean;
   onRetry?: () => void;
+  syncedAt?: string;
 }) {
+  const pocket = useChildMode().pocket === true;
+  const kept = usePocket();
   const empty = EMPTY[filter];
   const [menuFor, setMenuFor] = useState<string | null>(null);
+  const laterFor = (item: FavoriteItem) => pocket ? pocketLaterState(kept, item) : undefined;
+  const hereFor = (item: FavoriteItem) => laterFor(item)?.here ?? item.here;
+  const unavailable = (item: FavoriteItem) => pocket && !hereFor(item);
+  const caption = (item: FavoriteItem, ordinary: string) => !pocket
+    ? ordinary
+    : !hereFor(item)
+      ? pocketLaterCaption(laterFor(item))
+      : [ordinary, episodesHere(hereFor(item))].filter(Boolean).join(" · ");
+  const opened = <T extends FavoriteItem>(item: T): T => {
+    const here = hereFor(item);
+    return here && here !== item.here ? { ...item, here } as T : item;
+  };
   /** The card's open button plus the menu the Continue watching cards draw on the artwork. */
   const card = (item: FavoriteItem, open: JSX.Element) => {
     const key = favoriteKey(item);
     const menuOpen = menuFor === key;
-    return <OverviewCard key={key} open={open} menu={{
-      label: t("home.menu", { title: itemTitle(item) }),
-      open: menuOpen,
-      onToggle: () => setMenuFor(menuOpen ? null : key),
-      children: <button onClick={() => { setMenuFor(null); onRemove(item); }}><StarOff/> {t("favorite.remove")}</button>,
-    }}/>;
+    const later = laterFor(item);
+    const menu = !pocket ? {
+        label: t("home.menu", { title: itemTitle(item) }),
+        open: menuOpen,
+        onToggle: () => setMenuFor(menuOpen ? null : key),
+        children: <button onClick={() => { setMenuFor(null); onRemove(item); }}><StarOff/> {t("favorite.remove")}</button>,
+      } : later?.request && !later.here ? {
+        label: t("home.menu", { title: itemTitle(item) }),
+        open: menuOpen,
+        onToggle: () => setMenuFor(menuOpen ? null : key),
+        children: <PocketLaterAction later={later} onDone={() => setMenuFor(null)}/>,
+      } : undefined;
+    return <OverviewCard key={key} className={pocket && !hereFor(item) ? "pocket-unsaved" : undefined} open={open} menu={menu}/>;
   };
   return <div className="favorites-view">
     <div className="heading"><small>{t("home.eyebrow")}</small><h2>{t("favorites.title")}</h2></div>
@@ -77,19 +104,23 @@ export function FavoritesView({ filter, onFilter, items, busy, shape, onToggleSh
       <FilterTabs label={t("favorites.title")} value={filter} onChange={onFilter}
         tabs={FILTERS.map((entry) => ({ value: entry.value, label: t(entry.label) }))}/>
       <ShapeToggle shape={shape} onToggle={onToggleShape}/>
-      {keep}
+      {!pocket && keep}
     </div>
+    {pocket && syncedAt && <PocketCopyNotice syncedAt={syncedAt}/>}
     {busy && !items.length
       ? <div className="loading">{t("common.loading")}</div>
       : failed && !items.length
         ? <Empty icon={<Star/>} title={t("detail.row.failed")} onRetry={onRetry}/>
       : !items.length
-        ? <Empty icon={<Star/>} title={t(empty.title)} text={t(empty.text)}/>
+        ? pocket && !syncedAt
+          ? <PocketCopyNotice/>
+          : <Empty icon={<Star/>} title={t(empty.title)} text={t(empty.text)}/>
         : <>
           <div className={`browse-grid favorites-grid tile-shape-${shape}`}>
             {items.map((item) => card(item, item.kind === "library"
               ? <button className="browse-open" data-path={item.path} data-kind="favorite-library"
-                  onClick={() => item.title ? onOpenTitle(item) : item.itemKind === "folder" ? onOpenFolder(item) : onPlay(item)}>
+                  aria-disabled={unavailable(item) ? "true" : undefined}
+                  onClick={unavailable(item) ? undefined : () => item.title ? onOpenTitle(opened(item)) : item.itemKind === "folder" ? onOpenFolder(opened(item)) : onPlay(opened(item))}>
                   <span className="browse-art">
                     <TileArt shape={shape} poster={item.poster} wide={item.wide} fallback={item.itemKind === "folder" ? <FolderOpen/> : <Film/>}/>
                     <i className="fav-mark"><Star/></i>
@@ -97,22 +128,24 @@ export function FavoritesView({ filter, onFilter, items, busy, shape, onToggleSh
                     {percent(item) != null && <i className="resume-bar"><i style={{ width: `${percent(item)}%` }}/></i>}
                   </span>
                   <strong>{item.label}</strong>
-                  <small>{item.year ?? (item.itemKind === "folder" ? t("library.openFolder") : "")}</small>
+                  <small>{caption(item, item.year ?? (item.itemKind === "folder" ? t("library.openFolder") : ""))}</small>
                 </button>
               : item.kind === "catalog"
                 ? <button className="browse-open" data-catalog-key={`${item.type}:${item.id}`} data-kind="favorite-catalog"
-                    onClick={() => onOpenCatalog(item)}>
+                    aria-disabled={unavailable(item) ? "true" : undefined}
+                    onClick={unavailable(item) ? undefined : () => onOpenCatalog(opened(item))}>
                     <span className="browse-art"><TileArt shape={shape} poster={item.poster} wide={item.wide} fallback={<Film/>}/><i className="fav-mark"><Star/></i><HereMark type={item.type} id={item.id}/></span>
                     <strong>{item.name}</strong>
-                    <small>{item.year ?? ""}</small>
+                    <small>{caption(item, item.year ?? "")}</small>
                   </button>
                 : <button className="browse-open" data-remote-id={item.itemId} data-kind="favorite-remote"
-                    onClick={() => onOpenRemote(item)}>
+                    aria-disabled={unavailable(item) ? "true" : undefined}
+                    onClick={unavailable(item) ? undefined : () => onOpenRemote(opened(item))}>
                     <span className="browse-art"><TileArt shape={shape} poster={item.poster} wide={item.wide} fallback={<HardDrive/>}/><i className="fav-mark"><Star/></i></span>
                     <strong>{item.title}</strong>
                     {/* A list never names its source, and the card projection carries no year of
                         its own: the caption line stays empty rather than naming the server. */}
-                    <small>{""}</small>
+                    <small>{caption(item, "")}</small>
                   </button>))}
           </div>
           {hasMore && <LoadMore count={items.length} busy={busy} loading={loadingMore} onLoad={onLoadMore}/>}

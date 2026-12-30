@@ -93,6 +93,28 @@ describe("childRefuses", () => {
     expect(childRefuses("GET", "/api/search", false, true)).toBe(true);
   });
 
+  it.each([
+    "/api/resume",
+    "/api/favorites",
+    "/api/lists",
+    "/api/lists/lst_weekend",
+  ])("lets the pocket read %s", (path) => {
+    expect(childRefuses("GET", path, false, true)).toBe(false);
+  });
+
+  it.each([
+    ["POST", "/api/resume"],
+    ["POST", "/api/favorites"],
+    ["POST", "/api/lists"],
+    ["PATCH", "/api/lists/lst_weekend"],
+    ["DELETE", "/api/lists/lst_weekend"],
+    ["POST", "/api/lists/lst_weekend/items"],
+    ["PUT", "/api/lists/lst_weekend/order"],
+    ["GET", "/api/lists/lst_weekend/items"],
+  ])("still refuses %s %s in the pocket", (method, path) => {
+    expect(childRefuses(method, path, false, true)).toBe(true);
+  });
+
   it("distinguishes the singular subtitle route from the addon subtitle list", () => {
     expect(childRefuses("GET", "/api/subtitle/x", false)).toBe(false);
     expect(childRefuses("GET", "/api/subtitles/movie/tt1", false)).toBe(true);

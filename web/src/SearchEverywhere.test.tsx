@@ -51,6 +51,7 @@ const member = (over: Partial<SearchMember> = {}): SearchMember => ({
 
 const controller = (over: Partial<SearchEverywhereController> = {}): SearchEverywhereController => ({
   draft: "alpha",
+  draftId: 1,
   setDraft: vi.fn(),
   compositionStart: vi.fn(),
   compositionEnd: vi.fn(),

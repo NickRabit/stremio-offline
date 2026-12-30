@@ -58,6 +58,8 @@ const REFUSED_WITHOUT_CATALOGUE: readonly Rule[] = [
 
 /** What the phone app keeps with a saved title. */
 const KEPT_ON_THE_PHONE = /^\/api\/meta\/[^/]+\/[^/]+(?:\/extras)?$/;
+const POCKET_PAGE_READ = /^\/api\/(?:resume|favorites|lists(?:\/[^/]+)?)$/;
+const POCKET_PAGE_PATH = /^\/api\/(?:resume|favorites|lists)(?:\/|$)/;
 
 let session: ChildSession | null = null;
 
@@ -73,7 +75,10 @@ export function childSession(): ChildSession | null {
 /** Whether a child client must not send this request. `path` is the URL path with the `/api`
  *  prefix, without a query. */
 export function childRefuses(method: string, path: string, catalogue: boolean, pocket = false): boolean {
-  if (pocket && method.toUpperCase() === "GET" && KEPT_ON_THE_PHONE.test(path)) return false;
+  if (pocket) {
+    if (method.toUpperCase() === "GET" && (KEPT_ON_THE_PHONE.test(path) || POCKET_PAGE_READ.test(path))) return false;
+    if (POCKET_PAGE_PATH.test(path)) return true;
+  }
   const allMethods = (rules: readonly Rule[]) => rules.some((entry) =>
     (entry.method === "" || entry.method === method.toUpperCase()) && entry.pattern.test(path));
   return allMethods(REFUSED_FOR_CHILD) || (!catalogue && allMethods(REFUSED_WITHOUT_CATALOGUE));

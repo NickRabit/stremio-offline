@@ -46,10 +46,58 @@ final class PagesAndAddressTests: XCTestCase {
         XCTAssertEqual(Navigation(account: ordinary, preferences: Preferences(["startView": "library"]), restricted: true).start, .library)
     }
 
+    func testPocketNavigationAddsOnlyWhatThePocketCanDraw() {
+        let ordinary = Account(["username": "ada"])
+        let pocket = Navigation(account: ordinary, preferences: Preferences(), restricted: false, pocket: true)
+        XCTAssertEqual(pocket.bar, [.home, .library, .downloads])
+        XCTAssertEqual(pocket.more, [.resume, .favorites, .lists])
+        XCTAssertEqual(pocket.side, [.home, .library, .resume, .favorites, .lists, .downloads])
+
+        let child = Account(["username": "kid", "child": true, "catalogue": true])
+        let little = Navigation(account: child, preferences: Preferences(), restricted: false, pocket: true)
+        XCTAssertEqual(little.bar, [.home, .catalog, .library, .downloads])
+        XCTAssertEqual(little.side, little.bar)
+        XCTAssertTrue(little.more.isEmpty)
+
+        let noCatalogue = Account(["username": "kid", "child": true])
+        let plain = Navigation(account: noCatalogue, preferences: Preferences(), restricted: false, pocket: true)
+        XCTAssertEqual(plain.bar, [.home, .library, .downloads])
+    }
+
     func testEveryPageHasATextAndAnIcon() {
         for page in Page.allCases {
             XCTAssertTrue(texts.has(page.title), page.title)
             XCTAssertTrue(page.icon.path.hasPrefix("M"), "\(page)")
+        }
+    }
+
+    func testBrandButtonNamesWhereItLeads() {
+        let ordinary = Account(["username": "ada"])
+        let child = Account(["username": "kid", "child": true])
+        let cases: [(Navigation, [String: String])] = [
+            (Navigation(account: ordinary, preferences: Preferences(), restricted: false), [
+                "en": "Go to the start page", "cs": "Na úvodní stránku",
+            ]),
+            (Navigation(account: ordinary, preferences: Preferences(["startView": "catalog"]), restricted: false), [
+                "en": "Back to a clean catalog", "cs": "Zpět na čistý katalog",
+            ]),
+            (Navigation(account: ordinary, preferences: Preferences(["startView": "library"]), restricted: false), [
+                "en": "Go to the library", "cs": "Přejít do knihovny",
+            ]),
+            (Navigation(account: child, preferences: Preferences(["startView": "library"]), restricted: false), [
+                "en": "Go to the start page", "cs": "Na úvodní stránku",
+            ]),
+            (Navigation(account: ordinary, preferences: Preferences(), restricted: true), [
+                "en": "Back to a clean catalog", "cs": "Zpět na čistý katalog",
+            ]),
+            (Navigation(account: ordinary, preferences: Preferences(), restricted: false, pocket: true), [
+                "en": "Go to the start page", "cs": "Na úvodní stránku",
+            ]),
+        ]
+        for (navigation, expected) in cases {
+            for (language, label) in expected {
+                XCTAssertEqual(phoneTexts(language)(navigation.brandLabel), label)
+            }
         }
     }
 

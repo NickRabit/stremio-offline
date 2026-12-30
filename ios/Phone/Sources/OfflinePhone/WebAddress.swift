@@ -51,7 +51,7 @@ public enum WebAddress {
         return "?" + pairs.map { encoded($0.0) + "=" + encoded($0.1) }.joined(separator: "&")
     }
 
-    private static func encoded(_ value: String) -> String {
+    static func encoded(_ value: String) -> String {
         value.utf8.map { byte -> String in
             switch byte {
             case 65...90, 97...122, 48...57, 45, 46, 95, 126: String(UnicodeScalar(byte))

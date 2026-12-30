@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { ChildModeProvider } from "./child-mode";
 import { ResumeView } from "./ResumeView";
 import type { HomeCardActions } from "./HomeCard";
 import { setLocale } from "./i18n";
@@ -28,13 +29,17 @@ afterEach(() => {
 
 type Overrides = Partial<Parameters<typeof ResumeView>[0]>;
 
-const render = async (over: Overrides = {}) => {
+const render = async (over: Overrides = {}, pocket = false) => {
   const actions: HomeCardActions = { play: vi.fn(), open: vi.fn(), reveal: vi.fn(), forget: vi.fn() };
   const props: Parameters<typeof ResumeView>[0] = {
     filter: "all", onFilter: vi.fn(), items: [], busy: false, shape: "wide", actions,
     onToggleShape: vi.fn(), hasMore: false, loadingMore: false, onLoadMore: vi.fn(), ...over,
   };
-  await act(async () => { root.render(<ResumeView {...props}/>); });
+  await act(async () => {
+    root.render(pocket
+      ? <ChildModeProvider child catalogue pocket><ResumeView {...props}/></ChildModeProvider>
+      : <ResumeView {...props}/>);
+  });
   return props;
 };
 
@@ -106,5 +111,26 @@ describe("ResumeView", () => {
     expect(onLoadMore).toHaveBeenCalled();
     await render({ items: [file()], hasMore: false });
     expect(host.querySelector(".load-more")).toBeNull();
+  });
+
+  it("offers no changing control in the pocket", async () => {
+    await render({
+      items: [file()],
+      keep: <button type="button">Keep in this device</button>,
+    }, true);
+
+    expect(host.querySelector(".browse-menu")).not.toBeNull();
+    await click(cards()[0]!.querySelector<HTMLButtonElement>(".browse-menu")!);
+    expect(host.querySelector(".home-actions")).not.toBeNull();
+    expect(host.textContent).not.toContain("Keep in this device");
+    expect(host.textContent).not.toContain("Forget progress");
+  });
+
+  it("renders the ordinary page as before outside the pocket", async () => {
+    await render({ items: [file()] });
+
+    expect(host.querySelector(".section-view.section-view")?.className).toBe("section-view");
+    expect(host.querySelectorAll(".browse-menu")).toHaveLength(1);
+    expect(host.classList.contains("pocket-unsaved")).toBe(false);
   });
 });
