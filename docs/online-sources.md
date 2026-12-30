@@ -130,7 +130,7 @@ addon is asked for `"protocol": "dash"` and does nothing more. The film has to l
 period, its description has to name the key ids, and a file has to be cut either by a
 template or by an index in front of the pieces (`sidx`).
 
-Apple TV apps older than 0.9.62 cannot ask for a licence of such a film. In what the server
+Apple TV apps older than 0.9.63 cannot ask for a licence of such a film. In what the server
 passes on, `drm` therefore names only the protections that come in their usual format;
 newer apps look at `variants`.
 
