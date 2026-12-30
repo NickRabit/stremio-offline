@@ -872,7 +872,7 @@ public enum PocketNews: Sendable {
                 try await Comparison.$current.withValue(comparison) {
                     try await readServer()
                     await sendEvents()
-                    for title in titles where title.isReady { await readPlace(of: title) }
+                    await readPlaces(of: titles.filter(\.isReady))
                     await readMarks(of: titles.filter(\.isReady))
                 }
             } catch { return (error as? ApiError)?.isAway != true }
@@ -2069,33 +2069,74 @@ public enum PocketNews: Sendable {
     }
 
     private func readPlace(of title: PocketTitle, timeout: TimeInterval = 20) async {
-        let key = title.progressKey, before = store.read("progress")[key]
-        var rows: [JSON] = [], whole = true
-        for asked in Set([key, "file:" + title.path]) {
-            guard let row = try? await ask("/api/progress/" + Self.encoded(asked), timeout: timeout) else { whole = false; continue }
-            if !row.isNull { rows.append(row) }
-        }
-        guard let current = store.title(title.id) else { return }
-        // The film was named meanwhile, so its place is kept elsewhere now.
-        guard current.progressKey == key else { return await readPlace(of: current, timeout: timeout) }
-        let row = rows.max { $0["updatedAt"].words < $1["updatedAt"].words }
-        let mine = progressKeys(title)
-        let told = store.read("events").items.filter { mine.contains($0["key"].words) }.map { $0["at"].words }.max(), waits = told != nil
-        store.change("progress") { rows in
-            let known = rows.isObject ? rows : .object([:])
-            // What was watched here meanwhile is newer than the answer.
-            guard known[key] == before, store.title(title.id)?.progressKey == key else { return known }
-            if let row {
-                // The server has not heard yet what was done here after this place.
-                if let told, row["updatedAt"].words < told { return known }
-                return row["updatedAt"].words >= before["updatedAt"].words || before["served"].isTrue && !waits
-                    ? known.with(key, row.with("key", .string(key)).with("served", true)) : known
+        await readPlaces(of: [title], timeout: timeout)
+    }
+
+    @ObservationIgnored private var legacyProgress = false
+
+    private func readPlaces(of asked: [PocketTitle], timeout: TimeInterval = 20) async {
+        guard !asked.isEmpty else { return }
+        let progress = store.read("progress"), sessionTurn = client.cookiesTurn
+        var seen = Set<String>()
+        let keys = asked.flatMap { [$0.progressKey, "file:" + $0.path] }.filter { seen.insert($0).inserted }
+        var found: [String: JSON] = [:]
+        for start in stride(from: 0, to: keys.count, by: 100) {
+            guard !retired, !Task.isCancelled, sessionTurn == client.cookiesTurn else { return }
+            if legacyProgress { break }
+            let chunk = keys[start..<min(start + 100, keys.count)]
+            do {
+                let answer = try await client.json("/api/progress/batch", ["keys": .array(chunk.map(JSON.string))],
+                                                   timeout: timeout, turn: try await session())
+                for item in answer["items"].items {
+                    guard let key = item["key"].text, chunk.contains(key), found[key] == nil,
+                          let row = item.fields?["progress"], row.isNull || row["updatedAt"].text != nil else { continue }
+                    found[key] = row
+                }
+            } catch let error as ApiError where [403, 404, 405].contains(error.status) {
+                legacyProgress = true
+            } catch let error as ApiError where [400, 413].contains(error.status) {
+                continue
+            } catch {
+                // A server outage must not fan out into one retry per key.
+                Comparison.current?.isWhole = false
+                return
             }
-            // The server had it and has it no more: it was finished or cleared elsewhere.
-            guard whole, before["served"].isTrue, !waits, case .object(var left) = known else { return known }
-            left[key] = nil
-            return .object(left)
         }
+        for key in keys where found[key] == nil {
+            guard !retired, !Task.isCancelled, sessionTurn == client.cookiesTurn else { return }
+            found[key] = try? await ask("/api/progress/" + Self.encoded(key), timeout: timeout)
+        }
+        guard !retired, !Task.isCancelled, sessionTurn == client.cookiesTurn else { return }
+        var renamed: [PocketTitle] = []
+        store.change("progress") { rows in
+            var known = rows.fields ?? [:]
+            let events = store.read("events").items
+            let unchanged = asked.filter { title in
+                guard let current = store.title(title.id) else { return false }
+                if current.progressKey != title.progressKey { renamed.append(current); return false }
+                return current.path == title.path
+            }
+            // All copies share one position. Compare their file aliases before changing it.
+            for (key, copies) in Dictionary(grouping: unchanged, by: \.progressKey) {
+                let before = progress[key]
+                guard rows[key] == before else { continue }
+                let aliases = [key] + copies.map { "file:" + $0.path }
+                let mine = copies.reduce(into: Set<String>()) { $0.formUnion(progressKeys($1)) }
+                let told = events.filter { mine.contains($0["key"].words) }.map { $0["at"].words }.max()
+                let row = aliases.compactMap { found[$0] }.filter { !$0.isNull }
+                    .max { $0["updatedAt"].words < $1["updatedAt"].words }
+                if let row {
+                    if let told, row["updatedAt"].words < told { continue }
+                    if row["updatedAt"].words >= before["updatedAt"].words || before["served"].isTrue && told == nil {
+                        known[key] = row.with("key", .string(key)).with("served", true)
+                    }
+                } else if before["served"].isTrue, told == nil, aliases.allSatisfy({ found[$0] != nil }) {
+                    known[key] = nil
+                }
+            }
+            return .object(known)
+        }
+        if !renamed.isEmpty { await readPlaces(of: renamed, timeout: timeout) }
     }
 
     /// The account and what surrounds the films. Read whenever the server is there.

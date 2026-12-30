@@ -58,6 +58,8 @@ const WATCHLIST_ID_MAX = 300;
 const WATCHLIST_NAME_MAX = 300;
 const OFFLINE_PROGRESS_LIMIT = 500;
 const OFFLINE_EVENT_ID_MAX = 64;
+const PROGRESS_BATCH_LIMIT = 100;
+const PROGRESS_KEY_MAX = 2_048;
 const OFFLINE_PROGRESS_MAX_AGE_MS = 180 * 24 * 60 * 60 * 1000;
 const OFFLINE_FINISH_WINDOW_MS = 5 * 60 * 1000;
 
@@ -903,9 +905,8 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
   app.get("/api/progress", asyncRoute(async (req, res) => {
     res.json((await progressRows(req)).items);
   }));
-  app.get("/api/progress/:key", asyncRoute(async (req, res) => {
-    const raw = String(req.params.key);
-    if (isRemoteProgressKey(raw)) return void res.json(null);
+  const progressByKey = async (req: express.Request, raw: string) => {
+    if (isRemoteProgressKey(raw)) return null;
     const all = progressOf(dataOf(req));
     const resolved = await resolveProgressKey(storedProgressKey(raw), req);
     const units = await libraryUnits();
@@ -934,10 +935,23 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       : undefined;
     if (found && visible) {
       const answer = { ...found, poster: images.proxied(found.poster), ...(stalePath ? { path: undefined } : {}) };
-      res.json(answer.remote && !remoteWriterVisible(answer.remote, req) ? { ...answer, remote: undefined } : answer);
-      return;
+      return answer.remote && !remoteWriterVisible(answer.remote, req) ? { ...answer, remote: undefined } : answer;
     }
-    res.json(covered ?? null);
+    return covered ?? null;
+  };
+  app.get("/api/progress/:key", asyncRoute(async (req, res) => {
+    res.json(await progressByKey(req, String(req.params.key)));
+  }));
+  app.post("/api/progress/batch", asyncRoute(async (req, res) => {
+    const keys = (req.body as { keys?: unknown } | undefined)?.keys;
+    if (!Array.isArray(keys) || keys.length > PROGRESS_BATCH_LIMIT
+      || keys.some((key) => typeof key !== "string" || !key || key.length > PROGRESS_KEY_MAX)) {
+      throw new AppError("The request is invalid.", "err.invalidRequest", 400);
+    }
+    const unique = [...new Set(keys)];
+    res.json({
+      items: await mapBounded(unique, 4, async (key) => ({ key, progress: await progressByKey(req, key) })),
+    });
   }));
   app.get("/api/watched/title/:type/:id", asyncRoute(async (req, res) => {
     res.set("Cache-Control", "no-store");
