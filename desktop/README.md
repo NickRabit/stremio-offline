@@ -422,7 +422,7 @@ scripts/release-mac.sh vX.Y.Z
 ```
 
 - It takes the tag as GitHub has it, refuses one that is not on `main`, and builds it in a temporary
-  folder with `npm ci`.
+  folder with `npm ci`. The first run also builds FFmpeg, which takes about ten minutes more.
 - electron-builder signs the app with the Developer ID certificate from the keychain, has Apple
   notarise it and staples the ticket.
 - Then it opens the finished files like a download: signature, ticket, Gatekeeper, the fuses and the
@@ -445,7 +445,8 @@ runtime compiled JavaScript and nothing else.
 ### Once on that Mac
 
 1. The **Developer ID Application** certificate with its private key in the login keychain.
-   `security find-identity -v -p codesigning` lists it.
+   `security find-identity -v -p codesigning` lists it. The first time macOS asks whether `codesign`
+   may use the key; **Always Allow** saves a question for every file in the app.
 2. A key for Apple's notary: in App Store Connect, **Users and Access → Integrations → Team Keys**, make
    one with the **Developer** role. TestFlight's key is not used, because its Admin role allows far more.
    Store it in the keychain, with the issuer ID shown on the same page:

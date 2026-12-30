@@ -45,7 +45,8 @@ check_files() {
   hdiutil attach "$out/$name.dmg" -mountpoint "$work/volume" -nobrowse -noautoopen -quiet
   mkdir -p "$work/dmg" "$work/zip"
   ditto "$work/volume/Stremio Offline.app" "$work/dmg/Stremio Offline.app"
-  hdiutil detach "$work/volume" -quiet
+  # A volume the system still looks at must not throw away what Apple has already notarised.
+  hdiutil detach "$work/volume" -quiet || hdiutil detach "$work/volume" -force -quiet
   ditto -x -k "$out/$name.zip" "$work/zip"
   check "$work/dmg/Stremio Offline.app"
   check "$work/zip/Stremio Offline.app"
@@ -78,12 +79,16 @@ commit=$(git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}" | tail -1 | c
 git cat-file -e "$commit^{commit}" 2> /dev/null || git fetch --quiet origin "$commit"
 git merge-base --is-ancestor "$commit" origin/main || fail "$tag is not on main"
 source="$work/source"
-mkdir "$source"
-git archive "$commit" | tar -x -C "$source"
+git clone --quiet --shared --no-checkout "$root" "$source"
+# FFmpeg's build writes this address into the app; a clone would give it the path on this Mac.
+git -C "$source" remote set-url origin https://github.com/NickRabit/stremio-offline
+git -C "$source" checkout --quiet --detach "$commit"
 [ "$(node -p "require('$source/desktop/package.json').version")" = "${tag#v}" ] || fail "$tag carries another version"
 
-# FFmpeg takes minutes to build; its script knows whether this copy is current.
-if [ -d desktop/ffmpeg ]; then ditto desktop/ffmpeg "$source/desktop/ffmpeg"; fi
+# FFmpeg takes minutes to build; its script knows whether this copy is current. The copy comes only from
+# here, never from desktop/ffmpeg: it names the revision it was built from, which has to be a public one.
+ffmpeg="$root/desktop/release/ffmpeg-of-releases"
+if [ -d "$ffmpeg" ]; then ditto "$ffmpeg" "$source/desktop/ffmpeg"; fi
 
 entitlements="$root/desktop/entitlements.mac.plist"
 if [ -n "${DRY_RUN:-}" ]; then
@@ -98,10 +103,12 @@ else
 fi
 cd "$source"
 npm ci
-APPLE_KEYCHAIN_PROFILE="$profile" npm run package:mac:arm64 -w desktop -- \
+# Apple may take long over its answer, and the Mac must not fall asleep meanwhile.
+env -u APPLE_ID -u APPLE_API_KEY APPLE_KEYCHAIN_PROFILE="$profile" caffeinate -i npm run package:mac:arm64 -w desktop -- \
   "${signing[@]}" "-c.mac.entitlements=$entitlements" "-c.mac.entitlementsInherit=$entitlements"
 cd "$root"
-ditto "$source/desktop/ffmpeg" desktop/ffmpeg
+rm -rf "$ffmpeg"
+ditto "$source/desktop/ffmpeg" "$ffmpeg"
 
 rm -rf "$out"
 mkdir -p "$out/sources"
