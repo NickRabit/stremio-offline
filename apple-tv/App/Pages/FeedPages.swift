@@ -12,6 +12,7 @@ struct FeedPage: View {
     @FocusState private var focus: GridSpot?
     @Environment(\.entered) private var entered
     @Environment(\.isOnScreen) private var isOnScreen
+    @Environment(\.openCatalogue) private var openCatalogue
 
     init(_ session: Session, _ feed: FeedModel.Feed) { _model = State(initialValue: FeedModel(session.client, feed, session.texts)) }
 
@@ -32,7 +33,7 @@ struct FeedPage: View {
             VStack(alignment: .leading, spacing: 6.dp) {
                 if model.grid.partial { Text(texts("media_server_personal_partial")).type(11, .regular, .red) }
                 if !model.emptyTitle.isEmpty { Text(model.emptyTitle).type(18, .heavy) }
-                Text(model.emptyText).type(12, .regular, .muted)
+                EmptyCatalogue(text: model.emptyText, offers: model.filter == .all && !model.grid.partial, focus: $focus)
             }
         }
         .task { model.load() }
@@ -42,7 +43,10 @@ struct FeedPage: View {
             if seen { model.grid.refresh() } else { seen = true }
         }
         .onChange(of: session.changes) { model.grid.refresh() }
-        .onChange(of: model.grid.isEmpty) { _, now in if now, focus == .waiting || focus == nil { Task { focus = .button(model.filter.rawValue) } } }
+        .onChange(of: model.grid.isEmpty) { _, now in
+            guard now, focus == .waiting || focus == nil else { return }
+            focus = openCatalogue != nil && model.filter == .all && !model.grid.partial ? .button("open-catalogue") : .button(model.filter.rawValue)
+        }
         .over($opened, closed: { session.changes += 1 }) { PageOf($0).environment(session) }
     }
 }
@@ -136,24 +140,28 @@ struct ListPage: View {
     @Environment(\.revisited) private var revisited
     @Environment(\.isTopLevel) private var isTopLevel
     @Environment(\.popLevel) private var popLevel
+    @Environment(\.openCatalogue) private var openCatalogue
 
     init(_ session: Session, _ id: String, _ name: String) { _model = State(initialValue: ListModel(session.client, id, name: name, session.texts)) }
 
     var body: some View {
         let texts = session.texts, count = model.count.map { texts.count("lists_count", $0) } ?? ""
-        GridPage(title: model.name, under: model.linked ? "\(count) · \(texts("lists_linked"))" : count, grid: model.grid, startsAbove: "pin", keepsTitle: true, focus: $focus) { card in
+        GridPage(title: model.name, under: model.linked ? "\(count) · \(texts("lists_linked"))" : count, grid: model.grid, startsAbove: emptyFocus, keepsTitle: true, focus: $focus) { card in
             if let way = card.way { opened = Opening(way: way, card: card) }
         } buttons: {
             FocusButton(texts(model.pinned ? "lists_unpin" : "lists_pin")) { Task { await model.togglePin(); session.changes += 1 } }.focused($focus, equals: .button("pin"))
             if let failure = model.failure { Text(failure).type(11, .regular, .red) }
-        } empty: { Text(texts("lists_empty_list")).type(12, .regular, .muted).frame(maxWidth: .infinity, maxHeight: .infinity) }
+        } empty: { EmptyCatalogue(text: texts("lists_empty_list"), offers: deeper != nil && !model.linked, focus: $focus) }
         .covering(deeper == nil)
         .task { model.load() }
         .onChange(of: revisited, initial: true) { _, now in
             guard now > 0, isTopLevel else { return }
             if seen { model.grid.refresh() } else { seen = true }
         }
-        .onChange(of: model.grid.isEmpty) { _, now in if now, focus == .waiting { focus = .button("pin") } }
+        .onChange(of: model.grid.isEmpty) { _, now in
+            guard now, focus == .waiting || focus == .button("pin") else { return }
+            focus = .button(catalogueFromList ? "open-catalogue" : "pin")
+        }
         .onAppear { Task { focus = .waiting } }
         .onChange(of: model.grid.gone) { _, gone in
             guard gone else { return }
@@ -161,4 +169,7 @@ struct ListPage: View {
         }
         .over($opened, closed: { model.grid.refresh() }) { PageOf($0).environment(session).environment(\.deeper, nil) }
     }
+
+    private var catalogueFromList: Bool { deeper != nil && !model.linked && openCatalogue != nil }
+    private var emptyFocus: String { model.grid.isEmpty && catalogueFromList ? "open-catalogue" : "pin" }
 }

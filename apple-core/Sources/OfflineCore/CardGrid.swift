@@ -4,6 +4,10 @@ import Observation
 /// Cards that come in pages: a catalogue, a folder, Favourites.
 @MainActor @Observable
 public final class CardGrid {
+    public enum PageDirection: Sendable { case up, down }
+
+    public nonisolated static let pageRows = 5
+
     public enum Phase: Equatable { case loading, ready, failed }
     public struct Page: Sendable {
         public var cards: [Card]
@@ -193,6 +197,14 @@ public final class CardGrid {
 
     func lend(_ picture: Pictures.Preview, to id: Card.ID) {
         if let at = cards.firstIndex(where: { $0.id == id }) { cards[at].lend(picture) }
+    }
+
+    /// The card five rows away, kept in the same column and on loaded cards.
+    public nonisolated static func pageTarget(_ cards: [Card.ID], columns: Int, from: Card.ID?, rows: Int = pageRows, direction: PageDirection) -> Card.ID? {
+        guard columns > 0, rows > 0, let from, let at = cards.firstIndex(of: from) else { return nil }
+        let column = at % columns, lastRow = (cards.count - 1) / columns
+        let row = min(max(at / columns + (direction == .down ? rows : -rows), 0), lastRow)
+        return cards[min(row * columns + column, cards.count - 1)]
     }
 }
 

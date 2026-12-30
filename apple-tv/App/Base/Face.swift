@@ -8,15 +8,34 @@ struct Face: View {
     let client: Client
     var size = 22.0
     var back: AnyShapeStyle?
-    @State private var drawing: SvgPicture?
-    @State private var photo: UIImage?
+    var scope: PictureScope?
+    @State private var shown: (request: Request, value: Shown)?
+
+    private struct Request: Hashable {
+        let scope: PictureScope
+        let path: String
+        let drawn: Bool
+        let side: Int
+    }
+
+    private enum Shown {
+        case drawing(SvgPicture)
+        case photo(UIImage)
+    }
+
+    private func request(_ room: CGSize) -> Request? {
+        guard let (path, drawn) = Profile.picture(avatar) else { return nil }
+        return Request(scope: scope ?? PictureScope(client.address, nil), path: path, drawn: drawn, side: Int(room.width))
+    }
 
     var body: some View {
         let room = CGSize(width: size.dp, height: size.dp)
+        let request = request(room)
+        let value = shown?.request == request ? shown?.value : nil
         ZStack {
-            if let photo {
+            if case .photo(let photo)? = value {
                 Image(uiImage: photo).resizable().scaledToFill()
-            } else if let drawing {
+            } else if case .drawing(let drawing)? = value {
                 Tone.panel2.color
                 Drawn(picture: drawing).frame(width: room.width * 0.72, height: room.height * 0.72)
             } else {
@@ -25,10 +44,19 @@ struct Face: View {
             }
         }
         .frame(width: room.width, height: room.height).clipShape(Circle())
-        .task(id: Profile.picture(avatar)?.path) {
-            (drawing, photo) = (nil, nil)
-            guard let (path, drawn) = Profile.picture(avatar) else { return }
-            if drawn { drawing = await Drawings.shared.load(path, client) } else { photo = await Pictures.shared.load(path, room.width, client) }
+        .task(id: request) {
+            guard let request else {
+                shown = nil
+                return
+            }
+            let value: Shown?
+            if request.drawn {
+                value = await Drawings.shared.load(request.path, client, request.scope).map(Shown.drawing)
+            } else {
+                value = await Pictures.shared.load(request.path, CGFloat(request.side), client, request.scope).map(Shown.photo)
+            }
+            guard !Task.isCancelled, request == self.request(room) else { return }
+            shown = value.map { (request, $0) }
         }
         .accessibilityHidden(true)
     }
@@ -54,13 +82,25 @@ private struct Drawn: View {
 
 /// Drawings from the server that have been read.
 @MainActor private final class Drawings {
-    static let shared = Drawings()
-    private var known: [String: SvgPicture] = [:]
+    private struct Key: Hashable, Sendable {
+        let scope: PictureScope
+        let path: String
+    }
 
-    func load(_ path: String, _ client: Client) async -> SvgPicture? {
-        if let ready = known[path] { return ready }
-        guard let data = try? await client.data(path), let made = SvgPicture(data) else { return nil }
-        known[path] = made
+    static let shared = Drawings()
+    private var known: [Key: SvgPicture] = [:]
+    private let reads = SharedWork<Key, SvgPicture>()
+
+    func load(_ path: String, _ client: Client, _ scope: PictureScope) async -> SvgPicture? {
+        let key = Key(scope: scope, path: path)
+        if let ready = known[key] { return ready }
+        let made = await reads.value(key) {
+            guard !Task.isCancelled, let data = try? await client.data(path), !Task.isCancelled else { return nil }
+            return SvgPicture(data)
+        }
+        guard !Task.isCancelled, let made else { return nil }
+        if known.count >= 200 { known.removeAll() }
+        known[key] = made
         return made
     }
 }
