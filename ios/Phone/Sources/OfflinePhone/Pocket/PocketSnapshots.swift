@@ -67,7 +67,7 @@ final class PocketSnapshots: @unchecked Sendable {
             let start: Start = lock.withLock {
                 guard stops == asked.stops, client.cookiesTurn == asked.turn else { return .skip }
                 if running { return .wait }
-                if !force, let last, now().timeIntervalSince(last) < 15 * 60 { return .skip }
+                if !force, PocketMembership(store: store).pending.isEmpty, let last, now().timeIntervalSince(last) < 15 * 60 { return .skip }
                 generation += 1
                 running = true
                 return .run(generation)
@@ -91,6 +91,21 @@ final class PocketSnapshots: @unchecked Sendable {
     }
 
     private func update(_ client: Client, turn: Int, ticket: Int, wiped: Int) async -> Result {
+        guard store.beginMembershipSync() else { return .stopped }
+        defer { store.finishMembershipSync() }
+        let sent = child ? [:] : PocketMembership(store: store).pending
+        var resolved: [String: Bool] = [:]
+        for (key, batch) in sent.sorted(by: { $0.key < $1.key }) {
+            guard alive(client, turn, ticket), store.wiped == wiped else { return .stopped }
+            let path = key == PocketMembership.stars ? "/api/watchlist/offline" : "/api/lists/" + PocketKeeper.encoded(key) + "/offline"
+            do {
+                let reply = try await client.json(path, batch, turn: turn)
+                guard let applied = reply["applied"].bool else { return .stopped }
+                resolved[key] = applied
+            } catch let error as ApiError where [403, 404, 409].contains(error.status) {
+                resolved[key] = false
+            } catch { return .stopped }
+        }
         let favorites = await favorites(client, turn: turn, ticket: ticket)
         if case .unauthorized = favorites { return .unauthorized }
         if case .stopped = favorites { return .stopped }
@@ -113,7 +128,29 @@ final class PocketSnapshots: @unchecked Sendable {
         case .keep:
             break
         }
-        return commit(changes, client, turn, ticket, wiped) ? .complete : .stopped
+        guard commit(changes, client, turn, ticket, wiped) else { return .stopped }
+        return store.together {
+            guard store.wiped == wiped else { return .stopped }
+            var queue = PocketMembership(store: store).pending
+            for (key, applied) in resolved where queue[key] == sent[key] {
+                let name = key == PocketMembership.stars ? "copy-favorites" : "copy-lists"
+                guard let copy = changes.first(where: { $0.0 == name })?.1 else { continue }
+                let fresh = key == PocketMembership.stars ? copy : copy["items"][key]
+                // A failed list read retains the old rows without their revision. Keep the local overlay.
+                if !fresh.isNull && fresh["revision"].isNull { continue }
+                let present = Set(fresh["items"].items.compactMap { row -> String? in
+                    guard row["kind"].isNull || row["kind"].text == "catalog" else { return nil }
+                    return Self.itemKey(row)
+                })
+                let converged = sent[key]?["edits"].items.allSatisfy {
+                    present.contains(Self.itemKey($0)) == $0["wanted"].isTrue
+                } == true
+                if !applied && !converged { store.write("membership-conflict", true) }
+                queue[key] = nil
+            }
+            if !resolved.isEmpty && !store.write(PocketMembership.queue, .object(queue)) { return .stopped }
+            return .complete
+        }
     }
 
     private func favorites(_ client: Client, turn: Int, ticket: Int) async -> Copy {
@@ -123,10 +160,11 @@ final class PocketSnapshots: @unchecked Sendable {
             var seen: Set<String> = []
             var offset = 0
             var count: Int?
+            var revision: JSON?
             while items.count < 2_000 {
                 let answer: JSON
                 do {
-                    answer = try await client.json("/api/favorites?filter=all&skip=\(offset)&limit=120", turn: turn)
+                    answer = try await client.json("/api/favorites?filter=all&skip=\(offset)&limit=120&offline=1", turn: turn)
                 } catch let error as ApiError {
                     return refusal(error, lists: false, client, turn: turn, ticket: ticket)
                 } catch is CancellationError {
@@ -137,12 +175,13 @@ final class PocketSnapshots: @unchecked Sendable {
                 guard alive(client, turn, ticket) else { return .stopped }
                 guard let rows = answer["items"].list, let total = answer["total"].int, total >= 0,
                       !answer["partial"].isTrue, !(answer["pending"].isTrue && rows.isEmpty) else { return .keep }
-                if let count, count != total {
+                if let count, count != total || revision != answer["membershipRevision"] {
                     if restarted { return .keep }
                     restarted = true
                     continue restart
                 }
                 count = total
+                revision = answer["membershipRevision"]
                 let fresh = rows.filter { seen.insert(Self.favoriteKey($0)).inserted }
                 // A page that brings nothing before the end is a cut answer, not the end.
                 guard !fresh.isEmpty else {
@@ -159,6 +198,7 @@ final class PocketSnapshots: @unchecked Sendable {
             }
             let clean = items.prefix(2_000).compactMap { Self.favorite($0, store: store) }
             let copy: JSON = ["at": .string(PocketServer.stamp(now())), "items": .array(clean)]
+            if let revision, revision.text?.count == 64, clean.count == count { return .ready(copy.with("revision", revision)) }
             return .ready(copy)
         }
     }
@@ -235,7 +275,7 @@ final class PocketSnapshots: @unchecked Sendable {
                 let asked = id.addingPercentEncoding(withAllowedCharacters: CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")) ?? id
                 let answer: JSON
                 do {
-                    answer = try await client.json("/api/lists/\(asked)?offset=\(offset)&limit=200", turn: turn)
+                    answer = try await client.json("/api/lists/\(asked)?offset=\(offset)&limit=200&offline=1", turn: turn)
                 } catch let error as ApiError {
                     switch refusal(error, lists: true, client, turn: turn, ticket: ticket) {
                     case .remove: return .remove
@@ -251,7 +291,7 @@ final class PocketSnapshots: @unchecked Sendable {
                 guard alive(client, turn, ticket) else { return .stopped }
                 guard let rows = answer["items"].list, let total = answer["total"].int, total >= 0,
                       !answer["partial"].isTrue else { return .keep }
-                let edited = answer["list"]["updatedAt"]
+                let edited = answer["membershipRevision"].isNull ? answer["list"]["updatedAt"] : answer["membershipRevision"]
                 if let count, count != total || revision != edited {
                     if restarted { return .keep }
                     restarted = true
@@ -273,7 +313,9 @@ final class PocketSnapshots: @unchecked Sendable {
                 continue restart
             }
             let clean = items.prefix(1_000).compactMap { Self.listItem($0, store: store) }
-            return .complete(["at": .string(PocketServer.stamp(now())), "items": .array(clean)])
+            let copy: JSON = ["at": .string(PocketServer.stamp(now())), "items": .array(clean)]
+            if let revision, revision.text?.count == 64, clean.count == count { return .complete(copy.with("revision", revision)) }
+            return .complete(copy)
         }
     }
 

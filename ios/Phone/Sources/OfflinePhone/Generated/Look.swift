@@ -75,6 +75,7 @@ public enum Icon: CaseIterable, Sendable {
   case library
   case link2
   case list
+  case listChecks
   case listFilter
   case listOrdered
   case listPlus
@@ -213,6 +214,7 @@ public enum Icon: CaseIterable, Sendable {
     case .library: return "M 16 6 L 20 20 M 12 6 L 12 20 M 8 8 L 8 20 M 4 4 L 4 20"
     case .link2: return "M 9 17 L 7 17 C 4.2386 17 2 14.7614 2 12 C 2 9.2386 4.2386 7 7 7 L 9 7 M 15 7 L 17 7 C 19.7614 7 22 9.2386 22 12 C 22 14.7614 19.7614 17 17 17 L 15 17 M 8 12 L 16 12"
     case .list: return "M 3 5 L 3.01 5 M 3 12 L 3.01 12 M 3 19 L 3.01 19 M 8 5 L 21 5 M 8 12 L 21 12 M 8 19 L 21 19"
+    case .listChecks: return "M 13 5 L 21 5 M 13 12 L 21 12 M 13 19 L 21 19 M 3 17 L 5 19 L 9 15 M 3 7 L 5 9 L 9 5"
     case .listFilter: return "M 2 5 L 22 5 M 6 12 L 18 12 M 9 19 L 15 19"
     case .listOrdered: return "M 11 5 L 21 5 M 11 12 L 21 12 M 11 19 L 21 19 M 4 4 L 5 4 L 5 9 M 4 9 L 6 9 M 6.5 20 L 3.4 20 C 3.4 19 6 18.075 6 16.5 C 6.0001 15.8829 5.6223 15.3288 5.0478 15.1034 C 4.4734 14.8781 3.8195 15.0275 3.4 15.48"
     case .listPlus: return "M 16 5 L 3 5 M 11 12 L 3 12 M 16 19 L 3 19 M 18 9 L 18 15 M 21 12 L 15 12"

@@ -40,6 +40,17 @@ export interface RemoteItemState {
   updatedAt?: string;
 }
 
+/** A resume position made by a downloaded copy while it could not reach this server. */
+export interface OfflineRemoteProgress {
+  id: string;
+  libraryId: string;
+  itemId: string;
+  progressKey: string;
+  position: number;
+  duration: number;
+  at: Date;
+}
+
 interface RemoteSeries { id?: string; name?: string; season?: number; episode?: number }
 
 /** The catalogue title a remote item stands for, when the provider named one. */
@@ -255,8 +266,10 @@ const CARD_SKIP_MAX = 1000;
 const CARD_DEADLINE_HOME_MS = 1500;
 const CARD_DEADLINE_MS = 5000;
 const CARD_CONCURRENCY = 2;
+const OFFLINE_PROGRESS_CONCURRENCY = 4;
 const CARD_RESUME_MIN_POSITION = 5;
 const CARD_FINISHED_RATIO = 0.94;
+const REMOTE_PROGRESS_KEY = /^remote:[0-9a-f]{64}$/;
 const invalid = (message: string): MediaServerError => new MediaServerError("invalid-input", message);
 const notFound = (message: string): MediaServerError => new MediaServerError("not-found", message);
 
@@ -735,6 +748,133 @@ export class MediaServerPersonal {
         watched,
         ...ratingAnswer(data.ratings, ratedAs({ key: resolved.key, type, ...(title ? { title } : {}) })),
       };
+  }
+
+  /** A known download already carries the server-issued identity. Recheck access locally
+   *  without opening a connection to the provider for each copy on every reconnect. */
+  offlinePlaces(authority: MediaServerAuthority, references: readonly unknown[]) {
+    const user = this.currentActor(authority);
+    const records = this.mapOf(user.id);
+    return references.map((reference) => {
+      const { libraryId, itemId, progressKey } = (reference ?? {}) as Record<string, unknown>;
+      if (typeof libraryId !== "string" || typeof itemId !== "string" || typeof progressKey !== "string"
+        || !REMOTE_PROGRESS_KEY.test(progressKey)) return null;
+      const record = projectableRecord(progressKey, records[progressKey]);
+      if (!record || record.itemId !== itemId) return null;
+      try {
+        const { library, connection } = this.capture(libraryId, user);
+        if (!recordAttachedTo(record, library) || progressKey !== remoteProgressKey(progressIdentity(connection, library, itemId))) return null;
+        return { key: progressKey, position: record.position, duration: record.duration, updatedAt: record.updatedAt,
+          watched: record.watched, mediaSourceId: record.mediaSourceId };
+      } catch (error) {
+        if (error instanceof MediaServerError && error.code === "not-found") return null;
+        throw error;
+      }
+    });
+  }
+
+  /** Keeps resume positions made offline in the account's own media-server state. Playback reports
+   *  are deliberately not replayed upstream: Plex and Jellyfin tie those writes to a live player
+   *  session, which an offline event no longer has. No mark is queued for later either, so one
+   *  playback tick never becomes an upstream request. Positions changed directly at Plex or
+   *  Jellyfin are not observed by this path. The server-issued key binds the library, connection
+   *  account and item; the event time is compared with this account's stored row inside the
+   *  store's write chain. */
+  async applyOfflineProgress(
+    authority: MediaServerAuthority,
+    events: readonly OfflineRemoteProgress[],
+  ): Promise<Array<{ id: string; outcome: "applied" | "older" | "invalid" | "retry" }>> {
+    const user = this.currentActor(authority);
+    const results: Array<{ id: string; outcome: "applied" | "older" | "invalid" | "retry" }> =
+      events.map(({ id }) => ({ id, outcome: "invalid" as const }));
+    const asks = new Map<string, { libraryId: string; itemId: string; indexes: number[] }>();
+    events.forEach((event, index) => {
+      if (!Number.isFinite(event.at.getTime()) || !REMOTE_PROGRESS_KEY.test(event.progressKey)) return;
+      try {
+        const libraryId = boundedId(event.libraryId);
+        const itemId = boundedId(event.itemId);
+        seconds(event.position, "position");
+        seconds(event.duration, "duration");
+        const key = JSON.stringify([libraryId, itemId]);
+        const ask = asks.get(key) ?? { libraryId, itemId, indexes: [] };
+        ask.indexes.push(index);
+        asks.set(key, ask);
+      } catch {
+        // This event is already invalid.
+      }
+    });
+
+    type Prepared = {
+      event: OfflineRemoteProgress;
+      resolved: Resolved;
+      title?: RemoteTitle;
+    };
+    const prepared = new Map<number, Prepared>();
+    await runBounded([...asks.values()], OFFLINE_PROGRESS_CONCURRENCY, async (ask) => {
+      try {
+        const resolved = await this.resolve(authority, ask.libraryId, ask.itemId);
+        if (!resolved.playable) throw invalid("That item has no playable media.");
+        const bound: Array<{ index: number; event: OfflineRemoteProgress }> = [];
+        for (const index of ask.indexes) {
+          const event = events[index]!;
+          if (event.progressKey === resolved.key) bound.push({ index, event });
+          else results[index] = { id: event.id, outcome: "older" };
+        }
+        if (bound.length === 0) return;
+        const written = await this.titleOfWrite(authority, resolved.library.id, resolved.item);
+        for (const { index, event } of bound) {
+          prepared.set(index, { event, resolved, ...(written.title ? { title: written.title } : {}) });
+        }
+      } catch (error) {
+        if (error instanceof MediaServerError) {
+          const outcome = ["not-found", "invalid-input", "forbidden", "identity-changed"].includes(error.code) ? "invalid" : "retry";
+          for (const index of ask.indexes) results[index] = { id: events[index]!.id, outcome };
+          return;
+        }
+        throw error;
+      }
+    }, () => false);
+
+    if (prepared.size === 0) return results;
+    await this.store.update((next) => {
+      const data = next.userData?.[user.id] ?? emptyUserData();
+      const map = { ...(data.remoteMedia ?? {}) };
+      let changed = false;
+      for (const index of [...prepared.keys()].sort((left, right) =>
+        events[left]!.at.getTime() - events[right]!.at.getTime() || left - right)) {
+        const { event, resolved, title } = prepared.get(index)!;
+        this.assertWrite(next, authority, resolved);
+        if (!this.trackProgressOf(next, user.id)) {
+          results[index] = { id: event.id, outcome: "applied" };
+          continue;
+        }
+        const previous = projectableRecord(resolved.key, map[resolved.key]);
+        if (previous && (!recordAttachedTo(previous, resolved.library) ||
+          (resolved.remoteGuid !== undefined && previous.remoteGuid !== undefined && previous.remoteGuid !== resolved.remoteGuid))) {
+          results[index] = { id: event.id, outcome: "older" };
+          continue;
+        }
+        const was = previous ? Date.parse(previous.updatedAt) : Number.NaN;
+        if (Number.isFinite(was) && was >= event.at.getTime()) {
+          results[index] = { id: event.id, outcome: "older" };
+          continue;
+        }
+        if (!previous && event.position === 0 && event.duration === 0) {
+          results[index] = { id: event.id, outcome: "applied" };
+          continue;
+        }
+        const built = this.build(previous, resolved, { position: event.position, duration: event.duration }, true, title);
+        map[resolved.key] = { ...built, updatedAt: event.at.toISOString() };
+        results[index] = { id: event.id, outcome: "applied" };
+        changed = true;
+      }
+      if (!changed) return false;
+      this.enforceBound(map);
+      next.userData = { ...(next.userData ?? {}), [user.id]: { ...data, remoteMedia: map } };
+      return true;
+    });
+    authority.assertCurrent();
+    return results;
   }
 
   /** Stores the title of a record kept without one. The read that found it does not wait. */

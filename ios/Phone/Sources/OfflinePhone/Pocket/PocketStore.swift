@@ -12,6 +12,18 @@ public final class PocketStore: @unchecked Sendable {
     /// When each title last ended, so that its credits stay one play even after the server has heard of it.
     private var endings: [String: String] = [:]
     private var wipes = 0
+    private var sendingMembership = false
+
+    func beginMembershipSync() -> Bool {
+        together {
+            guard !sendingMembership else { return false }
+            sendingMembership = true
+            return true
+        }
+    }
+
+    func finishMembershipSync() { together { sendingMembership = false } }
+    var membershipBusy: Bool { together { sendingMembership } }
     /// Grows whenever everything of the account is deleted.
     var wiped: Int { lock.withLock { wipes } }
     private var lists: [String: JSON] = [:]

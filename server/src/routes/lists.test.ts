@@ -1087,3 +1087,22 @@ test("new child-reachable list routes stay refused for a child", async (t) => {
     assert.equal((answer.body as { messageKey?: string }).messageKey, "err.notAllowed");
   }
 });
+
+test("offline edits are atomic, serialized against other devices and limited to the list owner", async (t) => {
+  const harness = await mount(t);
+  t.after(() => harness.close());
+  const list = await createList(harness.lists, "lst_bbbbbbbbbb01", "Offline");
+  const url = "/api/lists/" + list.id;
+  const snapshot = await call(harness, owner, "GET", url + "?offline=1");
+  const revision = (snapshot.body as { membershipRevision: string }).membershipRevision;
+  const edit = { type: "movie", id: "tt9", name: "Film", wanted: true };
+  const batch = { revision, edits: [edit, { ...edit, id: "tt8" }] };
+  assert.equal((await call(harness, owner, "POST", url + "/offline", { revision, edits: [edit, edit] })).status, 400);
+  assert.notEqual((await call(harness, recipient, "POST", url + "/offline", batch)).status, 200);
+  const replies = await Promise.all([1, 2].map(() => call(harness, owner, "POST", url + "/offline", batch)));
+  assert.deepEqual(replies.map((r) => (r.body as { applied: boolean }).applied).sort(), [false, true]);
+  assert.equal(harness.lists.items(list.id).length, 2);
+  assert.deepEqual((await call(harness, owner, "POST", url + "/offline",
+    { revision, edits: [{ ...edit, wanted: false }] })).body, { applied: false });
+  assert.equal(harness.lists.items(list.id).length, 2);
+});

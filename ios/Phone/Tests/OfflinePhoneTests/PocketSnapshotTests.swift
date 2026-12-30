@@ -46,6 +46,64 @@ final class PocketSnapshotTests: XCTestCase {
         try? FileManager.default.removeItem(at: root)
     }
 
+    func testOfflineChangesSurviveRestartAndServerWinsOnConflict() async throws {
+        let version = JSON.string(String(repeating: "a", count: 64))
+        let newer = JSON.string(String(repeating: "b", count: 64))
+        let film = favorite("tt9", "Film")
+        store.write("copy-favorites", ["at": "now", "revision": version, "items": [film]])
+        store.write("copy-lists", ["at": "now", "lists": [listSummary("lst_1", "List")],
+                                   "items": ["lst_1": ["at": "now", "revision": version, "items": []]]])
+        let remove: JSON = ["id": "favorites", "revision": version, "before": true, "wanted": false]
+        let add: JSON = ["id": "lst_1", "revision": version, "before": false, "wanted": true]
+        let edits = PocketMembership(store: store)
+        XCTAssertEqual(edits.answer(film.with("changes", [remove, add])).status, 200)
+        XCTAssertEqual(read("/api/favorites")["total"], 0)
+        XCTAssertEqual(read("/api/lists/lst_1")["items"].items.first?["id"], "tt9")
+        let reopened = PocketStore(root, server: "http://home.test:8080", account: "ada")
+        XCTAssertEqual(PocketMembership(store: reopened).pending.count, 2)
+        XCTAssertEqual(edits.answer(film.with("changes", [remove])).status, 404)
+        let remote = FakeServer(), snapshots = PocketSnapshots(reopened)
+        remote.on("POST /api/watchlist/offline", [:], status: 503)
+        remote.on("POST /api/lists/lst_1/offline", ["applied": true])
+        await snapshots.refresh(makeClient(remote))
+        XCTAssertEqual(PocketMembership(store: reopened).pending.count, 2)
+        remote.on("POST /api/watchlist/offline", ["applied": false])
+        remote.on("GET /api/favorites", ["items": [film], "total": 1, "membershipRevision": newer])
+        remote.on("GET /api/lists", ["available": true, "lists": [listSummary("lst_1", "List")]])
+        remote.on("GET /api/lists/lst_1", [:], status: 503)
+        await snapshots.refresh(makeClient(remote))
+        let waiting = PocketMembership(store: reopened)
+        XCTAssertEqual(Set(waiting.pending.keys), ["lst_1"])
+        XCTAssertEqual(waiting.rows("lst_1")["items"].items.first?["id"], "tt9")
+        remote.on("POST /api/lists/lst_1/offline", ["applied": false])
+        remote.on("GET /api/lists/lst_1", ["list": listSummary("lst_1", "List"), "items": [listItem("movie", "tt9", "Film")],
+                                          "total": 1, "membershipRevision": newer])
+        await snapshots.refresh(makeClient(remote))
+        XCTAssertTrue(PocketMembership(store: reopened).pending.isEmpty)
+        XCTAssertEqual(reopened.read("copy-favorites")["items"].items.count, 1)
+        XCTAssertTrue(reopened.read("membership-conflict").isTrue)
+        XCTAssertEqual(remote.bodies("POST /api/watchlist/offline").last?["edits"].items.count, 1)
+    }
+
+    func testOfflineEditUndoCancelsTheWriteAndChildCannotQueue() {
+        let version = JSON.string(String(repeating: "a", count: 64))
+        let edits = PocketMembership(store: store), film = favorite("tt9", "Film")
+        let change: JSON = ["id": "favorites", "revision": version, "before": false, "wanted": true]
+        let add = film.with("changes", [change])
+        XCTAssertEqual(edits.answer(add).status, 404)
+        store.write("copy-favorites", ["at": "now", "revision": version, "items": []])
+        XCTAssertTrue(store.beginMembershipSync())
+        XCTAssertEqual(edits.answer(add).status, 409)
+        XCTAssertTrue(edits.pending.isEmpty)
+        store.finishMembershipSync()
+        XCTAssertEqual(edits.answer(add).status, 200)
+        XCTAssertEqual(edits.answer(film.with("changes", [change.with("before", true).with("wanted", false)])).status, 200)
+        XCTAssertTrue(edits.pending.isEmpty)
+        store.write("account", ["child": true])
+        XCTAssertEqual(edits.answer(add).status, 404)
+        XCTAssertTrue(edits.pending.isEmpty)
+    }
+
     func testFavoritesAreCopiedAcrossPagesAndWrittenOnlyAfterTheLastPage() async throws {
         let server = FakeServer()
         let client = makeClient(server)

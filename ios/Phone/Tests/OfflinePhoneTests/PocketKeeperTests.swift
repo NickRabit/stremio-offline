@@ -487,6 +487,29 @@ final class PocketKeeperTests: XCTestCase {
         XCTAssertEqual(keeper.listed.items.first?["remote"], "a/1")
     }
 
+    func testAMediaServerDownloadKeepsTheStableProgressIdentityItWasGiven() async {
+        let server = FakeServer(), carrier = Carrier(), store = store()
+        let remote = "remote:" + String(repeating: "d", count: 64)
+        server.on("GET /api/remote-libraries/rlib_a/items/1/sources", ["streams": [[
+            "sourceId": "server-source", "name": "Remote film", "playable": true, "subtitles": [],
+            "capabilities": ["downloadToDevice": true],
+            "remoteItem": ["libraryId": "rlib_a", "itemId": "1", "mediaSourceId": "v1", "progressKey": .string(remote)],
+        ]]])
+        server.on("POST /api/device-download", [
+            "url": "/ticket", "filename": "remote.mp4", "converted": false, "size": 100, "duration": 100,
+            "texts": [], "playback": [:],
+        ], status: 201)
+        let keeper = keeper(store, server, carrier)
+
+        keeper.keep([["kind": "catalogue", "type": "movie", "title": "Remote film", "remote": ["libraryId": "rlib_a", "itemId": "1"]]])
+        await until("the remote original is handed over") { carrier.handed.count == 1 }
+
+        let saved = try! XCTUnwrap(store.titles.first)["offlineRemote"]
+        XCTAssertEqual(saved["progressKey"].text, remote)
+        XCTAssertEqual(saved["mediaSourceId"].text, "v1")
+        XCTAssertEqual(saved["libraryId"].text, "rlib_a")
+    }
+
     func testTheRoomLeftIsToldInStepsAndWithoutTheReserve() {
         let keeper = keeper(store(), FakeServer(), Carrier(), room: { PocketKeeper.spare + 1_234_567_890 })
         XCTAssertEqual(keeper.network["free"], 1_200_000_000)
@@ -1504,6 +1527,137 @@ final class PocketKeeperTests: XCTestCase {
         XCTAssertEqual(store.read("progress")["movie:tt1"]["position"], 40)
         await keeper.refreshPlace("movie:tt1")
         XCTAssertTrue(store.read("progress")["movie:tt1"].isNull)
+    }
+
+    func testPlaybackTicksKeepOneGenericAndOneRemoteOfflineEvent() async {
+        let server = FakeServer(), store = store(), clock = Box(Date(timeIntervalSince1970: 1_800_000_000))
+        let remote = "remote:" + String(repeating: "a", count: 64)
+        var title = PocketTitle(path: "Film/Film.mp4", addedAt: "2026-01-01T00:00:00.000Z")
+        title["trail"] = [["kind": "file", "path": "Film/Film.mp4", "label": "Film", "titleType": "movie", "titleId": "tt1"]]
+        title["wish"] = ["kind": "catalogue", "type": "movie", "id": "tt1", "title": "Film"]
+        title["offlineRemote"] = ["libraryId": "rlib_a", "itemId": "remote-movie", "mediaSourceId": "v1", "progressKey": .string(remote)]
+        title.state = .ready
+        store.put(title)
+        let pages = PocketServer(store, version: "1", now: { clock.value })
+        for position in [40.0, 60.0] {
+            clock.value.addTimeInterval(10)
+            _ = pages.answer(PocketRequest("POST", URL(string: "pocket://phone/api/progress")!,
+                body: JSON.object(["key": "movie:tt1", "position": .number(position), "duration": 100]).data))
+        }
+
+        let pending = store.read("events").items
+        XCTAssertEqual(pending.compactMap { $0["kind"].text }, ["progress", "remote-progress"])
+        XCTAssertEqual(store.read("events").items.map { $0["body"]["position"].double }, [60, 60])
+        XCTAssertEqual(pending[1]["body"], ["key": .string(remote), "libraryId": "rlib_a", "itemId": "remote-movie", "position": 60, "duration": 100])
+
+        server.on("POST /api/progress/offline", { request in
+            let body = try! JSON(data: request.httpBody!)
+            return Reply(body: JSON.object(["results": .array(body["events"].items.map { ["id": $0["id"], "outcome": "applied"] })]).data)
+        })
+        await keeper(store, server, Carrier(), now: { clock.value }).report()
+
+        let sent = server.bodies("POST /api/progress/offline")
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertEqual(sent[0]["events"].items.compactMap { $0["kind"].text }, ["progress", "remote-progress"])
+        XCTAssertTrue(store.read("events").items.isEmpty)
+    }
+
+    func testAnOldServerCanRefuseTheRemoteEventWhileKeepingGenericProgress() async {
+        let server = FakeServer(), store = store()
+        let remote = "remote:" + String(repeating: "b", count: 64)
+        store.write("events", [
+            ["id": "generic", "kind": "progress", "key": "movie:tt1", "at": "2026-01-01T00:00:00.000Z",
+             "body": ["key": "movie:tt1", "position": 40, "duration": 100]],
+            ["id": "remote", "kind": "remote-progress", "key": .string(remote), "at": "2026-01-01T00:00:00.000Z",
+             "body": ["key": .string(remote), "position": 40, "duration": 100]],
+        ])
+        store.write("progress", ["movie:tt1": ["position": 40, "duration": 100, "updatedAt": "2026-01-01T00:00:00.000Z"]])
+        server.on("POST /api/progress/offline", { request in
+            let body = try! JSON(data: request.httpBody!)
+            return Reply(body: JSON.object(["results": .array(body["events"].items.map { event in
+                ["id": event["id"], "outcome": .string(event["kind"].text == "remote-progress" ? "invalid" : "applied")]
+            })]).data)
+        })
+
+        await keeper(store, server, Carrier()).report()
+
+        XCTAssertTrue(store.read("events").items.isEmpty)
+        XCTAssertEqual(store.read("progress")["movie:tt1"]["served"], true)
+    }
+
+    func testAnUnavailableLibraryOnlyKeepsItsOwnEventForLater() async {
+        let server = FakeServer(), store = store()
+        store.write("events", [["id": "generic", "kind": "progress"], ["id": "remote", "kind": "remote-progress"]])
+        server.on("POST /api/progress/offline", ["results": [
+            ["id": "generic", "outcome": "applied"], ["id": "remote", "outcome": "retry"],
+        ]])
+        await keeper(store, server, Carrier()).report()
+        XCTAssertEqual(store.read("events").items.map { $0["id"].words }, ["remote"])
+    }
+
+    func testForgettingAPlaceClearsTheRemoteResumeAtTheNewerTime() {
+        let store = store(), clock = Box(Date(timeIntervalSince1970: 1_800_000_000))
+        let remote = "remote:" + String(repeating: "e", count: 64)
+        var title = PocketTitle(path: "Film/Film.mp4", addedAt: "2026-01-01T00:00:00.000Z")
+        title["trail"] = [["kind": "file", "path": "Film/Film.mp4", "label": "Film", "titleType": "movie", "titleId": "tt1"]]
+        title["wish"] = ["kind": "catalogue", "type": "movie", "id": "tt1", "title": "Film"]
+        title["offlineRemote"] = ["libraryId": "rlib_a", "itemId": "remote-movie", "progressKey": .string(remote)]
+        title.state = .ready
+        store.put(title)
+        let pages = PocketServer(store, version: "1", now: { clock.value })
+        _ = pages.answer(PocketRequest("POST", URL(string: "pocket://phone/api/progress")!,
+            body: JSON.object(["key": "movie:tt1", "position": 60, "duration": 100]).data))
+        clock.value.addTimeInterval(5)
+
+        XCTAssertEqual(pages.answer(PocketRequest("DELETE", URL(string: "pocket://phone/api/progress/movie%3Att1")!)).status, 204)
+
+        let pending = store.read("events").items
+        let clear = try! XCTUnwrap(pending.first { $0["kind"].text == "remote-progress" })
+        XCTAssertEqual(clear["key"].text, remote)
+        XCTAssertEqual(clear["body"]["position"], 0)
+        XCTAssertEqual(clear["body"]["duration"], 0)
+        XCTAssertGreaterThan(clear["at"].words, pending.first { $0["kind"].text == "progress" }?["at"].words ?? "")
+    }
+
+    func testRemoteResumeReadBindsTheServerKeyAndFillsGenericProgress() async {
+        let server = FakeServer(), store = store()
+        let remote = "remote:" + String(repeating: "c", count: 64)
+        var title = PocketTitle(path: "A/Film.mp4", addedAt: "2026-01-01T00:00:00.000Z")
+        title["trail"] = [["kind": "file", "path": "A/Film.mp4", "label": "Film", "titleType": "movie", "titleId": "tt1"]]
+        title["wish"] = ["kind": "catalogue", "type": "movie", "id": "tt1", "title": "Film",
+                         "remote": ["libraryId": "rlib_a", "itemId": "remote-movie"]]
+        title.state = .ready
+        store.put(title)
+        server.on("POST /api/progress/batch") { request in
+            let body = try! JSON(data: request.httpBody!)
+            return Reply(body: JSON.object(["items": .array(body["keys"].items.map { ["key": $0, "progress": .null] })]).data)
+        }
+        server.on("GET /api/progress/movie:tt1", .null)
+        server.on("GET /api/progress/file:A/Film.mp4", .null)
+        server.on("GET /api/remote-libraries/rlib_a/items/remote-movie/state", [
+            "key": .string(remote), "position": 70, "duration": 100, "updatedAt": "2026-02-01T00:00:00.000Z",
+        ])
+
+        await keeper(store, server, Carrier()).refreshPlace("movie:tt1")
+
+        XCTAssertEqual(store.read("progress")["movie:tt1"]["position"], 70)
+        XCTAssertEqual(store.titles.first?["offlineRemote"]["progressKey"].text, remote)
+        XCTAssertEqual(store.titles.first?["offlineRemote"]["libraryId"], "rlib_a")
+
+        server.on("POST /api/progress/batch") { request in
+            let body = try! JSON(data: request.httpBody!)
+            if !body["remote"].items.isEmpty {
+                XCTAssertEqual(body["remote"].items.first?["progressKey"].text, remote)
+                let finished: JSON = ["key": .string(remote), "position": 0, "duration": 0, "watched": true,
+                                      "updatedAt": "2026-03-01T00:00:00.000Z"]
+                return Reply(body: JSON.object(["items": [], "remote": .array([finished])]).data)
+            }
+            let old: JSON = ["position": 50, "duration": 100, "updatedAt": "2026-01-01T00:00:00.000Z"]
+            return Reply(body: JSON.object(["items": .array(body["keys"].items.map { ["key": $0, "progress": old] })]).data)
+        }
+        await keeper(store, server, Carrier()).refreshPlace("movie:tt1")
+        XCTAssertTrue(store.read("progress")["movie:tt1"].isNull)
+        XCTAssertEqual(server.lines.filter { $0.contains("/remote-libraries/") }.count, 1)
     }
 
     private func version(_ path: String, in store: PocketStore) -> PocketTitle {

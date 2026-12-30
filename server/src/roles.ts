@@ -83,6 +83,7 @@ export const USER_ALLOWED: Rule[] = [
   // Their own rows: watchlist, progress, favourites and resume.
   { method: "GET", pattern: /^\/watchlist$/ },
   { method: "POST", pattern: /^\/watchlist$/ },
+  { method: "POST", pattern: /^\/watchlist\/offline$/ },
   { method: "GET", pattern: /^\/progress$/ },
   { method: "GET", pattern: /^\/progress\/[^/]+$/ },
   { method: "POST", pattern: /^\/progress$/ },
@@ -153,6 +154,7 @@ export const USER_ALLOWED: Rule[] = [
   { method: "PATCH", pattern: /^\/lists\/[^/]+$/ },
   { method: "DELETE", pattern: /^\/lists\/[^/]+$/ },
   { method: "POST", pattern: /^\/lists\/[^/]+\/items$/ },
+  { method: "POST", pattern: /^\/lists\/[^/]+\/offline$/ },
   { method: "DELETE", pattern: /^\/lists\/[^/]+\/items\/[^/]+\/[^/]+$/ },
   { method: "PUT", pattern: /^\/lists\/[^/]+\/order$/ },
   { method: "PUT", pattern: /^\/lists\/[^/]+\/pin$/ },

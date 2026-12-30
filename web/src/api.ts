@@ -326,6 +326,10 @@ function putAside(payload: ProgressPayload): [(() => Promise<unknown>)?, ((error
 }
 
 export const api = {
+  pocketMembership: ({ type, id, name }: { type: string; id: string; name: string },
+    changes?: Array<{ id: string; revision: string; before: boolean; wanted: boolean }>) =>
+    request<{ options: Array<{ id: string; name?: string; selected: boolean; revision: string }>; conflict: boolean }>(
+      "/api/pocket-membership", { method: "POST", body: JSON.stringify({ type, id, name, changes }) }),
   startPairing: (deviceLabel: string, signal?: AbortSignal) =>
     request<PairingStart>("/api/auth/pair/start", { method: "POST", body: JSON.stringify({ deviceLabel }), signal }),
   /** `signedOut` asks the server not to replace a session this browser gained meanwhile. */
