@@ -111,7 +111,7 @@ public final class HomeModel {
             let catalogues = (shown + first).filter { id in slots.contains { $0.id == id && $0.claim <= dropped } }
             if !catalogues.isEmpty { try? await ask(catalogues) }
             if slots.contains(where: \.stale) { start { await $0.askStale() } }
-        } catch let error as ApiError {
+        } catch let error as ApiError where !Task.isCancelled {
             let refused = [403, 404].contains(error.status)
             if refused || !slots.contains(where: { !$0.cards.isEmpty }) {
                 // An answer still on its way would open the page again.

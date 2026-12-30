@@ -138,6 +138,24 @@ import XCTest
         XCTAssertEqual(page.rows.map(\.state), [.ready, .ready, .ready, .ready])
     }
 
+    func testARefusalOfAnOlderQuestionIsNotTheAnswerToTheNewOne() async {
+        order("recent")
+        server.on("GET /api/home?rows=recent", ["rows": ["recent": ["items": [["kind": "recent", "path": "A.mkv", "title": "A"]]]]])
+        let page = home()
+        server.on("GET /api/home?rows=") { _ in
+            // On its way already, so that nothing can stop it any more.
+            usleep(100_000)
+            return Reply(status: 403, body: Data(#"{"error":"refused"}"#.utf8))
+        }
+        let old = page.load()
+        await until("the older question") { server.lines.contains("GET /api/home?rows=") }
+        try? await Task.sleep(for: .milliseconds(20))
+        order("recent")
+        await page.load().value
+        await old.value
+        XCTAssertEqual(page.phase, .ready)
+    }
+
     func testLoadingAgainAfterAFailureShowsThatItIsLoading() async {
         let page = home()
         await page.load().value
