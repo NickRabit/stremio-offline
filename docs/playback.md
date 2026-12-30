@@ -536,7 +536,7 @@ entry for the rest of the title. See [Languages](languages.md).
 
 When a television starts the same film again, after an error or with another source, it brings back the
 subtitles you were watching, full or forced only. When the new source does not have them, an addon's subtitles
-in the same language fill in, also when they arrive after the start. New in 0.9.47 (Android TV and Apple TV).
+in the same language fill in, also when they arrive after the start. New in 0.9.57 (Android TV and Apple TV).
 
 Some files do not say what language their audio is in, and nor does the source's
 listing. The player then cannot know that you understand it, so it starts
