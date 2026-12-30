@@ -529,6 +529,7 @@
 "diag_show_log": "Mostra registro dettagliato",
 "diag_since_count": "%1$s× dalle %2$s",
 "diag_software": "nel software",
+"diag_sources_paused": "i file non arrivano, le sue fonti non vengono proposte; prossimo tentativo dopo %1$s s",
 "diag_subtitle": "Stato del server e problemi recenti",
 "diag_title": "Diagnostica",
 "diag_uptime": "Server attivo",
