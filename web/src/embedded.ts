@@ -3,7 +3,7 @@ import type { View } from "./App";
 import type { TripRequest } from "./trip";
 
 export type KeepProfile = { profileId: string; revision: number };
-export type CatalogueKeepRequest = {
+type CatalogueKeep = {
   kind: "catalogue";
   type: "movie" | "series";
   id?: string;
@@ -17,7 +17,8 @@ export type CatalogueKeepRequest = {
   episodeTitle?: string;
   poster?: string;
   background?: string;
-} & KeepSource;
+};
+export type CatalogueKeepRequest = CatalogueKeep & (KeepSource | { later: true });
 export interface KeepRemote { libraryId: string; itemId: string; seriesId?: string }
 /** A chosen source, the rules that find one, or a film of a media server, whose version is asked for when its turn comes.
  *  A source chosen on the page of a media server's title says which title it is, so that its tile can be marked. */

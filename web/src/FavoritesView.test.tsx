@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { ChildModeProvider } from "./child-mode";
 import { FavoritesView } from "./FavoritesView";
 import { localeTag, setLocale } from "./i18n";
+import { listenToPocket } from "./pocket";
 import type { FavoriteCatalogItem, FavoriteFilter, FavoriteItem, FavoriteLibraryItem, FavoriteRemoteItem } from "./types";
 
 const film = (over: Partial<FavoriteLibraryItem> = {}): FavoriteLibraryItem =>
@@ -19,6 +20,7 @@ const remoteStar = (over: Partial<FavoriteRemoteItem> = {}): FavoriteRemoteItem 
 
 let root: Root;
 let host: HTMLDivElement;
+let stopPocket: () => void = () => undefined;
 
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -29,8 +31,12 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  stopPocket();
+  stopPocket = () => undefined;
   act(() => root.unmount());
   host.remove();
+  Reflect.deleteProperty(window, "webkit");
+  vi.unstubAllGlobals();
 });
 
 type Overrides = Partial<Parameters<typeof FavoritesView>[0]>;
@@ -60,6 +66,22 @@ const press = async (button: HTMLButtonElement, key: string) => {
     button.click();
     button.dispatchEvent(new KeyboardEvent("keyup", { key, bubbles: true, cancelable: true }));
   });
+};
+const listenForPocket = () => {
+  const postMessage = vi.fn();
+  vi.stubGlobal("navigator", { userAgent: "StremioOfflinePhone/1" });
+  Object.defineProperty(window, "webkit", {
+    configurable: true,
+    value: { messageHandlers: { stremioOffline: { postMessage } } },
+  });
+  stopPocket = listenToPocket();
+  postMessage.mockClear();
+  return {
+    postMessage,
+    say: (titles: unknown) => act(() => {
+      window.dispatchEvent(new CustomEvent("stremio-offline-pocket", { detail: titles }));
+    }),
+  };
 };
 
 describe("FavoritesView", () => {
@@ -221,6 +243,81 @@ describe("FavoritesView", () => {
     expect(buttons[2]!.textContent).toContain("3 episodes here");
     await click(buttons[2]!);
     expect(onOpenCatalog).toHaveBeenCalledWith(show);
+  });
+
+  it("asks once for a film while the server is away, then offers to cancel it", async () => {
+    const { postMessage, say } = listenForPocket();
+    const item = film();
+    await render({ items: [item] }, true);
+
+    await click(menus()[0]!);
+    const ask = [...host.querySelectorAll<HTMLButtonElement>(".browse-actions button")]
+      .find((button) => button.textContent?.trim() === "Download when the server is back")!;
+    await click(ask);
+    expect(postMessage).toHaveBeenLastCalledWith({
+      type: "keep",
+      titles: [{ kind: "library", path: item.path }],
+    });
+
+    say([{
+      id: "wish-1", path: item.path, name: "Heat", titleType: "movie", titleId: "tt0113277",
+      state: "loading", received: 1,
+    }]);
+    expect(cards()[0]!.textContent).toContain("Downloading");
+    say([{
+      id: "wish-1", path: item.path, name: "Heat", titleType: "movie", titleId: "tt0113277",
+      state: "waiting", received: 0,
+    }]);
+    expect(cards()[0]!.textContent).toContain("Waits for the server");
+    await click(menus()[0]!);
+    const cancel = [...host.querySelectorAll<HTMLButtonElement>(".browse-actions button")]
+      .find((button) => button.textContent?.trim() === "Cancel")!;
+    await click(cancel);
+    expect(postMessage).toHaveBeenLastCalledWith({ type: "drop", ids: ["wish-1"], unfinished: true });
+
+    say([]);
+    expect(cards()[0]!.textContent).toContain("Not saved in this device");
+  });
+
+  it("offers another ask after a failed wish and opens a film saved meanwhile", async () => {
+    const { postMessage, say } = listenForPocket();
+    const item = film();
+    const { onPlay } = await render({ items: [item] }, true);
+    const waiting = {
+      id: "wish-1", path: item.path, name: "Heat", titleType: "movie", titleId: "tt0113277",
+      state: "failed" as const, received: 0,
+    };
+    say([{ ...waiting, reason: "err.noMatchingSource" }]);
+    expect(cards()[0]!.textContent).toContain("No matching source");
+
+    await click(menus()[0]!);
+    await click([...host.querySelectorAll<HTMLButtonElement>(".browse-actions button")]
+      .find((button) => button.textContent?.trim() === "Download when the server is back")!);
+    expect(postMessage).toHaveBeenLastCalledWith({
+      type: "keep",
+      titles: [{ kind: "library", path: item.path }],
+    });
+
+    say([{ ...waiting, state: "ready" }]);
+    expect(cards()[0]!.closest(".favorite-card")!.classList.contains("pocket-unsaved")).toBe(false);
+    expect(menus()).toHaveLength(0);
+    expect(cards()[0]!.textContent).not.toContain("Not saved in this device");
+    await click(cards()[0]!);
+    expect(onPlay).toHaveBeenCalledWith({
+      ...item,
+      here: { path: item.path, folder: false },
+    });
+  });
+
+  it("shows the same waiting wish on a catalogue film and a list item", async () => {
+    const { say } = listenForPocket();
+    const star = catalog();
+    say([{
+      id: "wish-1", path: "", name: "Starred", titleType: "movie", titleId: star.id,
+      state: "waiting", received: 0,
+    }]);
+    await render({ items: [star] }, true);
+    expect(cards()[0]!.textContent).toContain("Waits for the server");
   });
 
   it("shows when the copy was taken and never mistakes a missing copy for an empty one", async () => {

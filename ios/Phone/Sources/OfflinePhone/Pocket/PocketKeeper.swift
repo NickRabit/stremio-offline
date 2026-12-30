@@ -18,6 +18,12 @@ public enum PocketNews: Sendable {
     case failed(offline: Bool, resuming: Bool)
 }
 
+/// One comparison with the server, and whether every question of it was answered.
+@MainActor private final class Comparison {
+    @TaskLocal static var current: Comparison?
+    var isWhole = true
+}
+
 /// Puts films into this device: finds out what goes with them, has the file carried over and checks it before saying it is ready.
 @MainActor @Observable public final class PocketKeeper {
     public private(set) var titles: [PocketTitle]
@@ -34,8 +40,10 @@ public enum PocketNews: Sendable {
     public private(set) var mobileAllowed: Bool
     /// Whether the display should stay on while a film comes.
     public private(set) var staysLit: Bool
+    /// When everything was last compared with the server.
+    public private(set) var synced: JSON
     /// When something came last, or was handed over.
-    @ObservationIgnored private var cameAt = Date.distantPast
+    @ObservationIgnored private(set) var cameAt = Date.distantPast
     /// Whether the device has nothing better than mobile data now.
     public private(set) var onMobile = false
     @ObservationIgnored public let store: PocketStore
@@ -57,7 +65,7 @@ public enum PocketNews: Sendable {
     @ObservationIgnored private var tendAgain = false
     /// The session the server said is this account's. None at the start, since nobody has said it yet.
     @ObservationIgnored private var turn = Int.min
-    @ObservationIgnored private var retired = false
+    private(set) var retired = false
     /// Hears when there is something the app should not be put to sleep in the middle of.
     @ObservationIgnored public var working: ((Bool) -> Void)?
     @ObservationIgnored private var measured: (room: Int, at: Date)?
@@ -102,6 +110,7 @@ public enum PocketNews: Sendable {
         (self.client, self.store, self.carrier, self.look, self.room, self.now) = (client, store, carrier, look, room, now)
         mobileAllowed = store.read("mobile").isTrue
         staysLit = store.read("lit").isTrue
+        synced = store.read("synced")["at"]
         titles = store.titles
         rules = store.read("rules").items.compactMap(PocketRule.init)
         lists = store.read("lists").items.compactMap(PocketList.init)
@@ -174,7 +183,8 @@ public enum PocketNews: Sendable {
     public var network: JSON {
         // In steps, or it would change with every piece that comes.
         let step = 100_000_000, free = max(0, roomSeen() - Self.spare) / step * step
-        return ["mobileAllowed": .bool(mobileAllowed), "onMobile": .bool(onMobile), "free": .number(Double(free)), "staysLit": .bool(staysLit)]
+        return ["mobileAllowed": .bool(mobileAllowed), "onMobile": .bool(onMobile), "free": .number(Double(free)),
+                "staysLit": .bool(staysLit), "synced": synced]
     }
 
     public func allowMobile(_ allowed: Bool) {
@@ -192,7 +202,7 @@ public enum PocketNews: Sendable {
 
     /// Only while something really comes, or a server that went away would keep the display on all night.
     public var lightsDisplay: Bool {
-        staysLit && titles.contains { $0.state == .loading } && now().timeIntervalSince(cameAt) < Self.litFor
+        staysLit && !retired && titles.contains { $0.state == .loading } && now().timeIntervalSince(cameAt) < Self.litFor
     }
 
     public func moved(onMobile now: Bool) {
@@ -412,7 +422,9 @@ public enum PocketNews: Sendable {
     /// Takes titles out because the person said so: an episode of a show kept here does not come back, and with the last
     /// unseen one the rule brought gone the show is not wanted here any more.
     public func drop(_ asked: [String], unfinished: Bool = false) {
-        let gone = asked.compactMap(store.title).filter { !unfinished || !$0.isReady }
+        // A folder may have become its files while the page still showed the folder.
+        let gone = store.titles.filter { asked.contains($0.id) || unfinished && $0["folder"].text.map(asked.contains) == true }
+            .filter { !unfinished || !$0.isReady }
         let unseen = { (title: PocketTitle) in title["seenAt"].isNull && !self.store.read("progress")[title.progressKey]["finished"].isTrue }
         let wanted = gone.filter(unseen)
         leaveTrip(gone)
@@ -711,8 +723,17 @@ public enum PocketNews: Sendable {
                 title["wish"] = request
                 (title["rule"], title["failures"]) = (mark, failures)
                 let here = (identity(title).flatMap { same[$0] } ?? []) + (known[title.path] ?? [])
+                // Asked for without the server: a rule that brings the film keeps it.
+                let later = request["later"].isTrue
                 if here.contains(where: { $0.state != .failed }) {
-                    owned(here)
+                    if !later { owned(here) }
+                    continue
+                }
+                if later, here.contains(where: { $0.rule != nil }) {
+                    let again = here.map(retry)
+                    known[title.path] = again
+                    if let identity = identity(title) { same[identity] = again }
+                    fresh.append(contentsOf: again)
                     continue
                 }
                 replaced.append(contentsOf: here.map(\.id))
@@ -810,13 +831,21 @@ public enum PocketNews: Sendable {
         let met = Task { () -> Bool in
             work += 1
             defer { (meeting, work) = (nil, work - 1) }
-            do { try await readServer() } catch { return (error as? ApiError)?.isAway != true }
-            await sendEvents()
-            for title in titles where title.isReady { await readPlace(of: title) }
-            await readMarks(of: titles.filter(\.isReady))
+            let comparison = Comparison()
+            do {
+                try await Comparison.$current.withValue(comparison) {
+                    try await readServer()
+                    await sendEvents()
+                    for title in titles where title.isReady { await readPlace(of: title) }
+                    await readMarks(of: titles.filter(\.isReady))
+                }
+            } catch { return (error as? ApiError)?.isAway != true }
             await resume()
             await mend()
             startTending()
+            guard comparison.isWhole, store.read("events").items.isEmpty else { return true }
+            synced = .string(PocketServer.stamp(now()))
+            store.write("synced", ["at": synced])
             return true
         }
         meeting = met
@@ -965,7 +994,7 @@ public enum PocketNews: Sendable {
             if await handResumed(asked) != nil { continue }
             guard store.title(asked.id) != nil else { continue }
             do {
-                guard let title = try await prepared(asked), store.title(title.id) != nil else { continue }
+                guard let title = try await prepared(asked), alive(title.id) else { continue }
                 guard fitsTrip(title) else {
                     fail(title.id, "err.tripFull")
                     continue
@@ -977,7 +1006,7 @@ public enum PocketNews: Sendable {
                     continue
                 }
                 let placed = try await localized(title)
-                guard store.title(asked.id) != nil else { continue }
+                guard alive(asked.id) else { continue }
                 let place = try store.prepare(asked.id)
                 for (name, bytes) in placed.files {
                     try bytes.write(to: place.appending(path: name), options: .atomic)
@@ -994,6 +1023,8 @@ public enum PocketNews: Sendable {
                     continue
                 }
                 hand(placed.title.id, request, resume: false)
+            } catch where !alive(asked.id) {
+                continue
             } catch let error as ApiError where error.isAway {
                 await waiting(asked.id)
                 away = true
@@ -1137,11 +1168,18 @@ public enum PocketNews: Sendable {
                     saveTrip()
                 }
                 if let other = store.titles.first(where: { $0.id != title.id && $0.path == path && $0.state != .failed }) {
-                    if store.title(title.id)?.rule == nil { store.put(other.byHand) }
+                    if store.title(title.id)?.rule == nil, !title["wish"]["later"].isTrue { store.put(other.byHand) }
                     store.remove(title.id)
                     titles = store.titles
                     return nil
                 }
+                // One that failed would come beside this one when it is tried again.
+                let failed = store.titles.filter { $0.id != title.id && $0.path == path }
+                if title["wish"]["later"].isTrue, store.title(title.id)?.rule == nil, let ruled = failed.first(where: { $0.rule != nil }) {
+                    title["rule"] = ruled["rule"]
+                    store.put(title)
+                }
+                for other in failed { store.remove(other.id) }
                 title["path"] = .string(path)
                 title["wish"] = ["kind": "library", "path": .string(path)]
                 put(title)
@@ -1463,6 +1501,7 @@ public enum PocketNews: Sendable {
                 }
                 var title = PocketTitle(path: path, addedAt: placeholder.addedAt)
                 title["wish"] = ["kind": "library", "path": .string(path)]
+                title["folder"] = .string(placeholder.id)
                 if let row = rows[path] { title["trail"] = [row] }
                 fresh.append(title)
             }
@@ -2030,14 +2069,20 @@ public enum PocketNews: Sendable {
     }
 
     private func ask(_ path: String, _ body: JSON? = nil, timeout: TimeInterval = 20) async throws -> JSON {
-        try await client.json(path, body, timeout: timeout, turn: try await session())
+        do { return try await client.json(path, body, timeout: timeout, turn: try await session()) }
+        catch {
+            // Not found and not allowed are answers too.
+            if ![403, 404].contains((error as? ApiError)?.status) { Comparison.current?.isWhole = false }
+            throw error
+        }
     }
 
     private func bytes(_ path: String, timeout: TimeInterval = 20) async throws -> Data {
         try await client.data(path, timeout: timeout, turn: try await session())
     }
 
-    private func alive(_ id: String) -> Bool { store.title(id) != nil }
+    /// Still waits for its turn. A transfer the system finished meanwhile may have brought it.
+    private func alive(_ id: String) -> Bool { store.title(id)?.state == .waiting }
 
     /// Work on a title takes a while, and whose it is may have changed meanwhile.
     private func put(_ title: PocketTitle) {

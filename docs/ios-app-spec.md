@@ -186,7 +186,8 @@ looks the same as online, with only the saved titles in it**, not a separate lis
   passes it over like a film the device cannot play. A playlist and a source that does not tell its size are not judged.
   The title fails with *no matching source* after five unsuitable sources, or when none is left or the time runs out.
 - A switch in the *General* settings, off by default, keeps the display on while a film comes and the app is open. It
-  lets go two minutes after the last piece came. The Lock button always wins, and the transfer goes on anyway.
+  lets go two minutes after the last piece came. The Lock button always wins, and the transfer goes on anyway. The app
+  sleeps until something changes or those two minutes are over, instead of looking every few seconds.
 - The size of a film on its way is what the transfer says. Until then it is the guess of the server, and one that turns out too small is not shown.
 - What was watched is written down with its time and sent through `POST /api/progress/offline` when the server answers.
   The device sends its clock too, and a clock that is off by a minute or more is corrected by the difference.
@@ -518,6 +519,14 @@ favourite, a list, a status. When the server answers, they are sent together.
   already in the device. A child account may have its Favourites copied when the server allows
   them, but never Lists. A lost session keeps the copies, a missing right to Lists removes
   that copy, and removing the account's device data or replacing the account removes both.
+- A single film that is not in the device can be asked for on these two pages while the server is away. The wish is an
+  ordinary title of the queue, stored before anything is sent, so it survives the end of the app and belongs to its
+  server and account. A catalogue film carries no rules: `POST /api/device-source` without `profile` takes the
+  account's own default for saving to a device at the moment its turn comes, so a wish never carries rules that have
+  changed since. A show, an episode of a media server and a folder without a film are not offered. A copy that a rule
+  brought stays the rule's.
+- `synced` is the time of the last comparison with the server in which every question was answered and nothing watched
+  was left to send. Downloads show it.
 - *Offline* is a quiet line, not an error. It tells *no network* from *the server does not answer*.
 - Two addresses, at home and away, each signed in to once. The app tries both, and makes sure it
   talks to its own server before it sends anything secret: not to the sign-in page of a hotel, and

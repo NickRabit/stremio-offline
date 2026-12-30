@@ -42,7 +42,7 @@ import type { StreamItem } from "../types.js";
 import type { UserRecord } from "../users.js";
 import { asyncRoute, routeDisconnectSignal, viewerOf, type RouteContext } from "./context.js";
 import { toHttpError } from "./media-servers.js";
-import { invalidSourceProfileReference, sourceAdmissionError } from "./source-profile-selection.js";
+import { defaultDeviceSourceProfileReference, invalidSourceProfileReference, sourceAdmissionError } from "./source-profile-selection.js";
 
 type DevicePlayback = Pick<PlaybackManager, "inspect" | "layout" | "deviceInput">;
 
@@ -768,7 +768,12 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
     const mediaKind = type === "series" ? "episode" : "movie";
     let snapshot: SourceAdmissionSnapshotV1;
     try {
-      snapshot = materializeDeviceSource(user, req.body.profile, mediaKind);
+      const requested = req.body.profile;
+      const reference = requested === undefined || requested === null
+        ? defaultDeviceSourceProfileReference({ store }, user, mediaKind)
+        : requested;
+      if (reference === undefined) throw sourceAdmissionError("operationUnsupported");
+      snapshot = materializeDeviceSource(user, reference, mediaKind);
     } catch (error) {
       if (error instanceof SourceAdmissionValidationError) throw invalidSourceProfileReference();
       if (error instanceof SourceAdmissionRejected) throw sourceAdmissionError(error.code);
