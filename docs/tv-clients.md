@@ -23,6 +23,7 @@ a difference from it needs a reason, and the reason is here.
 | People and everything they made | Yes | Yes | Yes | Yes |
 | Play random from a library or a folder | Yes | Yes | Yes | Yes |
 | Continue watching, Favourites, Lists | Yes | Yes | Yes | Yes |
+| A way to the catalogue from an empty Continue watching, Favourites or list | No [16] | Not yet | Yes | Not yet |
 | Continue watching on the home screen of the television | – | Yes | Not yet [4] | No [5] |
 
 ## A title
@@ -137,6 +138,7 @@ says. It gets a column of its own once its pages are native. Until then these ar
 15. The televisions do not ask themselves. The server keeps what was said on the web or in the
     phone and marks the sound with `said`; Android TV and Apple TV then start that file without
     subtitles. Kodi hands the subtitles it found to its own player whatever the sound is.
+16. The menu of the web is always in sight, with the catalogue one click away.
 
 ## Keeping it true
 

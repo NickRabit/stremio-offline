@@ -92,7 +92,9 @@ struct ProfilesPage: View {
         }
     }
 
-    private func face(_ one: Profile, _ size: Double) -> some View { Face(name: one.name, avatar: one.avatar, client: client, size: size) }
+    private func face(_ one: Profile, _ size: Double) -> some View {
+        Face(name: one.name, avatar: one.avatar, client: client, size: size, scope: PictureScope(client.address, Account(one.raw)))
+    }
 
     private func round(_ act: @escaping () -> Void, @ViewBuilder inside: () -> some View) -> some View {
         Button(action: act, label: inside).drawn { label, focused in
@@ -185,20 +187,21 @@ struct AvatarPage: View {
     @Environment(\.dismiss) private var dismiss
     private let client: Client
     private let texts: Texts
+    private let scope: PictureScope
     @State private var model: AvatarModel
     @State private var saving: Task<Void, Never>?
     private enum Spot: Hashable { case initial, one(String) }
     @FocusState private var focus: Spot?
 
     init(_ session: Session) {
-        (client, texts) = (session.client, session.texts)
+        (client, texts, scope) = (session.client, session.texts, session.pictures)
         _model = State(initialValue: AvatarModel(session.client, session.account, session.texts) { session.take(avatar: $0) })
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14.dp) {
             HStack(spacing: 18.dp) {
-                Face(name: model.name, avatar: model.avatar, client: client, size: 72)
+                Face(name: model.name, avatar: model.avatar, client: client, size: 72, scope: scope)
                 Text(texts("avatar_pick")).type(28, .heavy)
             }
             FocusButton(texts("avatar_use_initial")) { choose(nil) }.focused($focus, equals: .initial)
@@ -207,7 +210,7 @@ struct AvatarPage: View {
                 ScrollView(.vertical) {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14.dp), count: 8), spacing: 14.dp) {
                         ForEach(model.all, id: \.self) { one in
-                            Button { choose(one) } label: { Face(name: model.name, avatar: ["kind": "preset", "id": .string(one)], client: client, size: 96) }
+                            Button { choose(one) } label: { Face(name: model.name, avatar: ["kind": "preset", "id": .string(one)], client: client, size: 96, scope: scope) }
                                 .drawn { label, focused in
                                     label.overlay { if focused || one == model.chosen { Circle().strokeBorder(focused ? Tone.accent2.color : Tone.accent.color.opacity(0.6), lineWidth: 4) } }.scaleEffect(focused ? 1.08 : 1)
                                 }
