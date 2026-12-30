@@ -665,6 +665,7 @@
 "downloads_pocket_empty": "Co uložíte volbou „%1$s“, se tu stáhne. Hotové tituly najdete v Knihovně a přehrajete je i bez serveru.",
 "downloads_pocket_episodes": "%1$s z %2$s připraveno",
 "downloads_pocket_free": "Volné místo pro filmy: %1$s",
+"downloads_pocket_kept": "Počet titulů ponechaných v zařízení, protože se nepodařilo potvrdit zhlédnutí: %1$s.",
 "downloads_pocket_list_of": "Filmy a další díly každého seriálu: %1$s",
 "downloads_pocket_list_off_confirm": "Přestat držet „%1$s“? Co už v zařízení je, zůstane.",
 "downloads_pocket_lists": "Seznamy, které se drží samy",

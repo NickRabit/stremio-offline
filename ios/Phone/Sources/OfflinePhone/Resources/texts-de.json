@@ -631,6 +631,7 @@
 "downloads_pocket_empty": "Was du mit „%1$s“ speicherst, wird hier geladen. Fertige Titel findest du in der Bibliothek und kannst sie auch ohne den Server abspielen.",
 "downloads_pocket_episodes": "%1$s von %2$s bereit",
 "downloads_pocket_free": "Frei für Filme: %1$s",
+"downloads_pocket_kept": "Auf diesem Gerät behalten, weil der Wiedergabestatus nicht bestätigt werden konnte: %1$s.",
 "downloads_pocket_list_of": "Filme und nächste Folgen jeder Serie: %1$s",
 "downloads_pocket_list_off_confirm": "„%1$s“ nicht mehr bereithalten? Was schon hier ist, bleibt.",
 "downloads_pocket_lists": "Listen, die von selbst bereitliegen",

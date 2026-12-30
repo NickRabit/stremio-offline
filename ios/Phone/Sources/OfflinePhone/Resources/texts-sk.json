@@ -665,6 +665,7 @@
 "downloads_pocket_empty": "Čo uložíte voľbou „%1$s“, sa tu stiahne. Hotové tituly nájdete v Knižnici a prehráte ich aj bez servera.",
 "downloads_pocket_episodes": "%1$s z %2$s pripravené",
 "downloads_pocket_free": "Voľné miesto pre filmy: %1$s",
+"downloads_pocket_kept": "Počet titulov ponechaných v zariadení, pretože sa nepodarilo potvrdiť pozretie: %1$s.",
 "downloads_pocket_list_of": "Filmy a ďalšie diely každého seriálu: %1$s",
 "downloads_pocket_list_off_confirm": "Prestať držať „%1$s“? Čo už v zariadení je, zostane.",
 "downloads_pocket_lists": "Zoznamy, ktoré sa držia samy",

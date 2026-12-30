@@ -631,6 +631,7 @@
 "downloads_pocket_empty": "O que você salvar com “%1$s” é baixado aqui. Os títulos prontos ficam na Biblioteca e podem ser reproduzidos mesmo sem o servidor.",
 "downloads_pocket_episodes": "%1$s de %2$s prontos",
 "downloads_pocket_free": "Espaço livre para filmes: %1$s",
+"downloads_pocket_kept": "Títulos mantidos neste dispositivo porque não foi possível confirmar se foram assistidos: %1$s.",
 "downloads_pocket_list_of": "Filmes e próximos episódios de cada série: %1$s",
 "downloads_pocket_list_off_confirm": "Parar de manter “%1$s”? O que já está aqui fica.",
 "downloads_pocket_lists": "Listas mantidas sozinhas",
