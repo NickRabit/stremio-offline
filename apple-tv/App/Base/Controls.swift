@@ -76,10 +76,21 @@ struct Spinner: View {
 struct Shimmer: View {
     var corner = 4.0
     @State private var bright = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        RoundedRectangle(cornerRadius: corner.dp).fill(Tone.panel2.color).opacity(bright ? 0.75 : 0.35)
-            .onAppear { withAnimation(.easeInOut(duration: 0.9).repeatForever()) { bright = true } }
+        RoundedRectangle(cornerRadius: corner.dp).fill(Tone.panel2.color).opacity(reduceMotion ? 0.55 : bright ? 0.75 : 0.35)
+            .onAppear { if !reduceMotion { breathe() } }
+            .onChange(of: reduceMotion) { _, now in
+                if now {
+                    withAnimation(nil) { bright = false }
+                } else {
+                    breathe()
+                }
+            }
     }
+
+    private func breathe() { withAnimation(.easeInOut(duration: 0.9).repeatForever()) { bright = true } }
 }
 
 struct ProgressLine: View {

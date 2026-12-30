@@ -447,7 +447,7 @@ private struct ExtraGridPage: View {
     @FocusState private var focus: GridSpot?
 
     var body: some View {
-        GridPage(title: model.title, grid: model.grid, shape: model.wide ? .wide : .poster, focus: $focus) { card in
+        GridPage(title: model.title, grid: model.grid, shape: model.wide ? .wide : .poster, pageKeys: false, focus: $focus) { card in
             if let way = card.way { opened = Opening(way: way, card: card) }
         } buttons: {
             FocusButton(session.texts("tv_back")) { dismiss() }.focused($focus, equals: .button("back"))
