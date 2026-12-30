@@ -1,5 +1,5 @@
 import { addonIdentity } from "./addon-identity.js";
-import { allowedAddons, metadata, type MetaProvider } from "./addons.js";
+import { allowedAddons, metadata, type MetaOutcome, type MetaProvider } from "./addons.js";
 import type { Viewer } from "./libraries.js";
 import type { MetaCache } from "./meta-cache.js";
 import type { AddonRecord, MetaItem } from "./types.js";
@@ -24,6 +24,10 @@ export interface CachedMetaDeps {
 
 export type CachedMeta = (type: string, id: string, language?: string, viewer?: Viewer, opts?: CachedMetaOptions) => Promise<MetaItem | null>;
 
+/** The least an answer is kept, however short a time its addon gives it: one screen asks for a
+ *  title several times and must not send each of them on to the addon. */
+const SHORTEST_TTL_MS = 60_000;
+
 /** A lookup with no request in hand -- the artwork queue, a backfill, a job that has just
  *  finished -- reads the language of the one account. A caller that knows which person is
  *  asking passes that person's language. */
@@ -39,7 +43,7 @@ export function createCachedMeta(deps: CachedMetaDeps): CachedMeta {
     language: string,
     opts: { interactive?: boolean; artwork?: boolean; signal?: AbortSignal; viewerKnown: boolean },
   ) => {
-    const outcome = { failed: false };
+    const outcome: MetaOutcome = { failed: false };
     const since = cache.generation;
     const found = await metadata(
       sources, type, id, language,
@@ -57,7 +61,9 @@ export function createCachedMeta(deps: CachedMetaDeps): CachedMeta {
       // Only the detail reading is kept: Home's enrichment would rewrite hundreds of rows on the NAS.
       const full = opts.artwork ? await deps.stale.keep(key, value, outcome.failed) : value;
       // A partial answer is asked again once the internet is back.
-      cache.set(key, full, outcome.failed, since);
+      // An addon may say that its answer holds only for a while.
+      const ttlMs = outcome.maxAgeSeconds === undefined ? undefined : Math.max(SHORTEST_TTL_MS, outcome.maxAgeSeconds * 1000);
+      cache.set(key, full, outcome.failed, since, ttlMs);
       return full;
     }
     if (opts.artwork && !opts.signal?.aborted && (outcome.failed || deps.offline())) {

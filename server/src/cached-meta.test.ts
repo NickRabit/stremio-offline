@@ -126,3 +126,68 @@ test("a caller without a signal keeps the shared request going after the signall
   assert.equal((await background)?.name, "One");
   assert.equal(calls.length, 1);
 });
+
+/** A series addon that sends its newest episodes first and says how long the answer holds. */
+const growingSeries = (t: TestContext, cacheMaxAge: unknown) => {
+  const originalFlag = process.env.ALLOW_PRIVATE_ADDONS;
+  process.env.ALLOW_PRIVATE_ADDONS = "1";
+  let asks = 0;
+  setFetchTransport(async () => {
+    asks += 1;
+    const videos = Array.from({ length: asks === 1 ? 2 : 5 }, (_, index) => ({ id: `s1:${index}`, title: `Part ${index}`, season: 1, episode: index + 1 }));
+    return new Response(
+      JSON.stringify({ meta: { id: "s1", type: "series", name: "Long", description: "A series.", videos }, ...(asks === 1 ? { cacheMaxAge } : {}) }),
+      { headers: { "content-type": "application/json" } },
+    );
+  });
+  t.after(() => {
+    setFetchTransport();
+    if (originalFlag === undefined) delete process.env.ALLOW_PRIVATE_ADDONS;
+    else process.env.ALLOW_PRIVATE_ADDONS = originalFlag;
+  });
+  const clock = { now: 0 };
+  const cachedMeta = createCachedMeta({
+    cache: createMetaCache<MetaItem>({ ttlMs: 6 * 60 * 60_000, failureTtlMs: 60_000, limit: 10, now: () => clock.now }),
+    addons: () => [metaAddon()],
+    defaultLanguage: () => "en",
+    provider: () => undefined,
+    prune: async (meta) => meta,
+    stale: { keep: async (_key, value) => value, get: async () => null },
+    offline: () => false,
+  });
+  return { clock, asks: () => asks, count: async () => (await cachedMeta("series", "s1", "en", viewer, { artwork: true }))?.videos?.length };
+};
+
+test("an addon still reading a long series is asked again once its answer has run out", async (t) => {
+  const series = growingSeries(t, 60);
+  assert.equal(await series.count(), 2);
+  series.clock.now = 59_000;
+  assert.equal(await series.count(), 2);
+  series.clock.now = 61_000;
+  assert.equal(await series.count(), 5);
+  // The whole list says nothing about its time and is kept for the usual one.
+  series.clock.now += 5 * 60 * 60_000;
+  assert.equal(await series.count(), 5);
+  assert.equal(series.asks(), 2);
+});
+
+test("an answer said to hold for no time is still kept for a minute", async (t) => {
+  const series = growingSeries(t, 0);
+  await series.count();
+  series.clock.now = 59_000;
+  await series.count();
+  assert.equal(series.asks(), 1);
+});
+
+test("a time longer than the usual one, or one that is not a number, changes nothing", async (t) => {
+  for (const cacheMaxAge of [7 * 24 * 60 * 60, "60", null, -1]) {
+    const series = growingSeries(t, cacheMaxAge);
+    await series.count();
+    series.clock.now = 5 * 60 * 60_000;
+    await series.count();
+    assert.equal(series.asks(), 1, String(cacheMaxAge));
+    series.clock.now = 6 * 60 * 60_000 + 1;
+    await series.count();
+    assert.equal(series.asks(), 2, String(cacheMaxAge));
+  }
+});

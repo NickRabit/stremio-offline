@@ -429,6 +429,15 @@ const throwIfCancelled = (signal?: AbortSignal) => {
   if (signal?.aborted) throw new OutboundError("cancelled");
 };
 
+/** What a metadata lookup says beside the title itself. */
+export interface MetaOutcome {
+  failed: boolean;
+  notFoundIsAbsent?: boolean;
+  /** The shortest time an addon gave its answer (`cacheMaxAge`). One still reading a long
+   *  series sends the episodes it has and a minute, and the rest follows. */
+  maxAgeSeconds?: number;
+}
+
 /** One metadata answer, kept public for focused consumers such as trailers that must not
  * use the aggregate's provider order. */
 export async function addonMetadata(
@@ -437,11 +446,14 @@ export async function addonMetadata(
   id: string,
   interactive = false,
   signal?: AbortSignal,
+  outcome?: MetaOutcome,
 ): Promise<MetaItem | null> {
   if (!addon.enabled || addon.role === "source" || !supports(addon, "meta", type, id)) return null;
-  const response = await jsonFetch<{ meta?: unknown } | null>(resourceUrl(addon, "meta", type, id), TIMEOUT_MS, interactive, signal);
+  const response = await jsonFetch<{ meta?: unknown; cacheMaxAge?: unknown } | null>(resourceUrl(addon, "meta", type, id), TIMEOUT_MS, interactive, signal);
   const answered = addonMeta(response?.meta);
   if (!answered) return null;
+  const maxAge = response?.cacheMaxAge;
+  if (outcome && typeof maxAge === "number" && maxAge >= 0) outcome.maxAgeSeconds = Math.min(maxAge, outcome.maxAgeSeconds ?? Infinity);
   // The internal field is the server's alone: an addon that sends it itself could credit its list
   // to another addon.
   let meta: MetaItem = answered;
@@ -474,7 +486,7 @@ export async function metadata(
   /** Set when a provider or an addon failed rather than answered: a `null` then means
    *  "unknown", not "this title has no metadata", and must not be remembered as one. An addon's
    *  404 may be either; `notFoundIsAbsent` is for a caller that would ask about it for ever. */
-  outcome?: { failed: boolean; notFoundIsAbsent?: boolean },
+  outcome?: MetaOutcome,
 ) {
   throwIfCancelled(signal);
   let best: MetaItem | null = null;
@@ -495,7 +507,7 @@ export async function metadata(
   for (const addon of ordered) {
     throwIfCancelled(signal);
     try {
-      const meta = await addonMetadata(addon, type, id, interactive, signal);
+      const meta = await addonMetadata(addon, type, id, interactive, signal, outcome);
       throwIfCancelled(signal);
       if (!meta) continue;
       best = best ? fillMissingMeta(best, meta) : meta;
