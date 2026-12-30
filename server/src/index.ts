@@ -54,7 +54,7 @@ import { watchedItemKey, watchedItemsOf } from "./watch-history.js";
 import { furthestWatched, watchedUpTo, type ProgressSeries } from "./progress-series.js";
 import { advanceTorrent } from "./debrid.js";
 import { DebridReadyStore } from "./debrid-ready.js";
-import { tmdbCollectionName, tmdbExternalIdResult, tmdbFindTvdb, tmdbGallery, tmdbIdOf, tmdbMeta, tmdbMovieCollection, tmdbMovieReleases, tmdbSearchPauseMs, tmdbSeasonAirDates, tmdbSeriesFacts, type TmdbConfig } from "./tmdb.js";
+import { tmdbCollectionName, tmdbExternalIdResult, tmdbFindTvdb, tmdbGallery, tmdbIdOf, tmdbMeta, tmdbMovieCollection, tmdbMovieReleases, tmdbSearchPauseMs, tmdbSeasonAirDates, tmdbSeasonStills, tmdbSeriesFacts, type TmdbConfig } from "./tmdb.js";
 import { tmdbIds } from "./tmdb-ids.js";
 import type { StoredTitleStatus } from "./title-status.js";
 import { FilmSeriesBackfill } from "./film-series-backfill.js";
@@ -109,6 +109,7 @@ import {
   hashDeviceSecret, matchCredential, parseDeviceCookie,
 } from "./device-accounts.js";
 import { MissingPictures } from "./missing-pictures.js";
+import { createEpisodeStills } from "./episode-stills.js";
 import { sessionRenewal } from "./session-renewal.js";
 import { deviceKeyOf, DeviceRegistry, readDeviceNameHeader } from "./devices.js";
 import { AddonUseRegistry } from "./addon-use.js";
@@ -2125,6 +2126,13 @@ const cachedMeta = createCachedMeta({
   prune: (meta, signal) => deadArtwork.prune(meta, signal),
   stale: staleMeta,
   offline: () => connectivity.state === "offline",
+});
+images.substitute = createEpisodeStills({
+  season: (id, season) => {
+    const config = tmdbConfigOf(prefsOf().uiLanguage);
+    return config && tmdbSeasonStills(id, season, config);
+  },
+  videos: async (id) => (await cachedMeta("series", id))?.videos,
 });
 // Walking the tree is expensive, so it is held in memory for a while. The queue invalidates it once a download finishes.
 // Units and entries are derived from the one walk, so a cold listing reads the disk once.

@@ -789,6 +789,31 @@ test("canonical prefers an IMDb id carried by a remote member", async () => {
   manager.close();
 });
 
+test("a title joined by its name alone has no page of its own, so its versions are offered", async () => {
+  for (const [ids, year, single] of [
+    [{ imdb: "tt0000030" }, undefined, false],
+    [{ tmdb: "81794" }, undefined, false],
+    [{ imdb: "tt0000030" }, 2005, true],
+  ] as const) {
+    const sources = [new FakeSource("known", "catalog"), new FakeSource("other", "catalog")];
+    const { manager } = build(() => sources);
+    const auth = authority();
+    const starting = manager.start(auth, request("vymena"));
+    sources[0]!.respond(page([{ ...catalogRecord("listed", "Výměna", { ...ids }), year: 2005 }]));
+    sources[1]!.respond(page([{
+      ...catalogRecord("show.23", "Výměna", {}),
+      ...(year === undefined ? {} : { year }),
+      opaque: "addon:other:movie:show.23",
+    }]));
+    const started = await starting;
+    assert.equal(started.snapshot.clusters.length, 1);
+    const answer = manager.members(auth, started.id, started.snapshot.clusters[0]!.primaryMemberKey, 0);
+    assert.equal(answer.members.length, 2);
+    assert.equal(answer.canonical !== undefined, single);
+    manager.close();
+  }
+});
+
 test("top clusters expand local copies once and merge them by id", async () => {
   const local = new FakeSource("local", "local");
   const catalog = new FakeSource("catalog", "catalog");
