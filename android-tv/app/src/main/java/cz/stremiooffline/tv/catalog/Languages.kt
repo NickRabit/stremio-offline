@@ -104,7 +104,7 @@ object Languages {
     understood: String?,
     second: String?,
   ): AddonSubtitleDto? {
-    if (understood != null && spoken == understood) return null
+    if (understood != null && normalizeLanguage(spoken) == normalizeLanguage(understood)) return null
     for (language in subtitleLanguageOrder(preferred, second)) {
       items.firstOrNull { normalizeLanguage(it.lang) == language }?.let { return it }
     }
