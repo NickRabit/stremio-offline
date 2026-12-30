@@ -2,7 +2,7 @@
 // The publishing step itself runs here, with a stand-in `docker`.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -96,8 +96,14 @@ test("the scanner cannot write packages, and only the attesting jobs can sign", 
   const signing = (jobs) => Object.keys(jobs).filter((name) => jobs[name].permissions?.["id-token"]);
   assert.deepEqual(signing(release), ["attest", "attest-macos"]);
   assert.deepEqual(signing(image), []);
-  assert.deepEqual(signing(workflow("desktop-release.yml").jobs), ["publish"]);
   for (const job of ["attest", "attest-macos"]) assert.equal(release[job].permissions.contents, "read");
+});
+
+test("no workflow asks for Apple's certificate, which stays on one Mac", () => {
+  const folder = join(ROOT, ".github/workflows");
+  for (const name of readdirSync(folder)) {
+    assert.doesNotMatch(readFileSync(join(folder, name), "utf8"), /secrets\.MACOS_|CSC_LINK|CSC_KEY_PASSWORD/, name);
+  }
 });
 
 test("the TV certificate is decided on before anything is built, and checked on the APK", () => {

@@ -208,9 +208,9 @@ jobs:
           compression-level: 0
           retention-days: 7
 
-  # The macOS app goes onto the same release, unsigned: there is no Developer ID
-  # yet, so the bundle is ad-hoc signed as in "Desktop package" and the asset
-  # names say so. The release does not wait for it. When GitHub has no Mac, the job ends
+  # The macOS app goes onto the same release, unsigned: the certificate is not on GitHub
+  # (scripts/release-mac.sh), so the bundle is ad-hoc signed as in "Desktop package" and the
+  # asset names say so. The release does not wait for it. When GitHub has no Mac, the job ends
   # without a step and retry-lost-runners.yml starts it again.
   desktop:
     needs: version

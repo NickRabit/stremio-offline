@@ -255,14 +255,13 @@ Flipping the fuses rewrites the Electron Framework binary, which invalidates the
 linker's ad-hoc signature it shipped with, and Apple Silicon refuses to run a
 binary whose signature no longer matches. The config therefore also sets
 `resetAdHocDarwinSignature`, so the bundle is re-signed ad-hoc as the last step
-of the flip. The unsigned pull-request package stops there; the manual release
-workflow applies Developer ID signing and notarization afterwards — see
-[Signed release (manual)](#signed-release-manual).
+of the flip. The unsigned pull-request package stops there; a signed release
+goes on with a Developer ID and notarisation — see
+[Signed release](#signed-release-on-one-mac).
 
 `enableCookieEncryption` stays off for now. On macOS Electron encrypts the
-cookie store with an OS key that is tied to the app's signing identity. The
-manual release workflow has not yet produced a signed build that has been
-tested across upgrades. Turning the fuse on before confirming that behavior
+cookie store with an OS key that is tied to the app's signing identity. No signed
+build has been tested across upgrades yet. Turning the fuse on before confirming that behavior
 could make the persistent profile's cookies unreadable and log the user out,
 and it is a one-way transition for an existing store. Revisit it after a signed
 release has been tested across an upgrade.
@@ -410,62 +409,52 @@ Docker container and shows it in the browser at
   AppImage launcher fallback on hosts that restrict user namespaces; see
   [Linux installation](../docs/install-linux.md#download).
 
-## Signed release (manual)
+## Signed release (on one Mac)
 
-`.github/workflows/desktop-release.yml` (**Desktop release**) is the only path
-that produces a signed, notarized build, and only a maintainer runs it. It is
-kept out of the pull-request check so packaging on a pull request stays unsigned
-and needs no Apple credentials. It is dispatched by hand and refuses to run
-anywhere but `main`:
+`scripts/release-mac.sh` builds, signs and notarises the macOS app of a release. It runs on the
+maintainer's Mac, because GitHub often has no Mac free and the certificate should not leave that
+one. If it leaked, Apple would revoke it and the apps signed with it could stop opening.
 
-1. Cut the normal tagged release first with
-   `git tag vX.Y.Z && git push origin vX.Y.Z`, which the **Release** workflow
-   turns into a GitHub Release.
-2. In **Actions → Desktop release → Run workflow**, pick the `main` branch and
-   enter the tag, for example `v0.4.75`.
+After the tag is out and the **Release** workflow has made the release:
 
-Before it packages anything the job checks that the tag matches
-`vMAJOR.MINOR.PATCH`, exists, points to a commit reachable from `origin/main`,
-agrees with the version in `desktop/package.json`, and already has a GitHub
-Release to attach to. It then signs with the Developer ID certificate and
-notarizes with an App Store Connect API key, and it fails before packaging if
-any required secret is missing. A second job, which has none of the Apple
-secrets, attests the files and attaches them with `SHA256SUMS-macos-signed`.
+```bash
+scripts/release-mac.sh vX.Y.Z
+```
 
-### Required repository secrets
+- It takes the tag as GitHub has it, refuses one that is not on `main`, and builds it in a temporary
+  folder with `npm ci`.
+- electron-builder signs the app with the Developer ID certificate from the keychain, has Apple
+  notarise it and staples the ticket.
+- Then it opens the finished files like a download: signature, ticket, Gatekeeper, the fuses and the
+  packaged smoke test.
 
-Set these under **Settings → Secrets and variables → Actions → Repository
-secrets**. They are read only by the macOS packaging job, are never printed, and
-the decoded API key file is deleted even if packaging fails.
+The result is in `desktop/release/signed/vX.Y.Z`. Try it, and then put those very files on the release:
 
-| Secret | Value |
-| --- | --- |
-| `MACOS_CERTIFICATE_P12_BASE64` | A **Developer ID Application** `.p12` (certificate and private key), base64-encoded. |
-| `MACOS_CERTIFICATE_PASSWORD` | The password chosen when exporting that `.p12`. |
-| `APPLE_API_KEY_P8_BASE64` | An App Store Connect team API key `.p8`, base64-encoded. |
-| `APPLE_API_KEY_ID` | The key ID of that API key. |
-| `APPLE_API_ISSUER` | The App Store Connect issuer ID. |
+```bash
+scripts/release-mac.sh vX.Y.Z attach
+```
 
-Only Developer ID signing and App Store Connect API-key authentication are
-used; Apple ID app-specific-password authentication is deliberately not
-supported. To produce the values:
+This checks them once more and attaches `Stremio-Offline-<version>-arm64.dmg`, the `.zip`,
+`SHA256SUMS-macos-signed` and FFmpeg's sources, with a paragraph in the release notes. A file the
+release already carries is never replaced.
 
-- In the Apple Developer portal create a **Developer ID Application**
-  certificate, install it into the login keychain, then in **Keychain Access**
-  export the certificate *and* its private key as a `.p12` and base64-encode the
-  file, for example `base64 -i DeveloperID.p12 -o certificate.p12.base64`.
-- In **App Store Connect → Users and Access → Integrations → App Store Connect
-  API**, create a team key with **App Manager** access, download the `.p8` once
-  and base64-encode it, for example
-  `base64 -i AuthKey_XXXXXXXXXX.p8 -o apikey.p8.base64`. Note the key ID and the
-  issuer ID shown on that page.
+`DRY_RUN=1 scripts/release-mac.sh vX.Y.Z` needs no certificate and sends nothing to Apple. It shows that
+the app builds and starts under the hardened runtime. `desktop/entitlements.mac.plist` allows that
+runtime compiled JavaScript and nothing else.
 
-After packaging the job runs `codesign --verify --deep --strict --verbose=2`,
-Gatekeeper assessment with `spctl --assess --type execute`, and `xcrun stapler
-validate` against the built `.app`, plus the same `npm run verify:fuses -w
-desktop` fuse read-back as the pull-request check. Only the DMG and ZIP are
-uploaded, to the existing release, and the upload fails rather than replacing an
-asset that already has that name.
+### Once on that Mac
+
+1. The **Developer ID Application** certificate with its private key in the login keychain.
+   `security find-identity -v -p codesigning` lists it.
+2. A key for Apple's notary: in App Store Connect, **Users and Access → Integrations → Team Keys**, make
+   one with the **Developer** role. TestFlight's key is not used, because its Admin role allows far more.
+   Store it in the keychain, with the issuer ID shown on the same page:
+
+   ```bash
+   xcrun notarytool store-credentials stremio-offline-notary --key ~/Downloads/AuthKey_XXXXXXXXXX.p8 --key-id XXXXXXXXXX --issuer <issuer ID>
+   ```
+
+   The `.p8` file can then be deleted.
 
 ## Limits
 
@@ -475,9 +464,8 @@ The released apps are unsigned builds of the packaging above:
   bundle is only re-signed ad-hoc, so Gatekeeper refuses the first launch until
   the user approves it (**System Settings → Privacy & Security → Open Anyway**,
   or right-click → **Open**); Windows SmartScreen warns once. Do not describe a
-  build as Gatekeeper-ready. The manual **Desktop release** workflow can sign
-  and notarize a tagged build, but the project has no Apple Developer account,
-  so it has never run — see [Signed release (manual)](#signed-release-manual).
+  build as Gatekeeper-ready. No release has been signed yet; see
+  [Signed release](#signed-release-on-one-mac).
 - **Updates are a notice, not an installer.** The app checks GitHub's release
   feed at launch and once a day and says when a newer version is out; the user
   downloads and installs it over the old one.

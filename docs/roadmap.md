@@ -992,8 +992,8 @@ Left: the desktop builds, and a job that runs the add-on's tests on GitHub.
 ### Desktop
 
 The clients and release packages exist for macOS arm64, Windows x64, and Linux
-x64. Builds are unsigned unless the separately credentialled signing workflow
-is run; macOS first launch and Windows SmartScreen therefore need user action.
+x64. Builds are unsigned unless the Mac app is signed with
+`scripts/release-mac.sh`; macOS first launch and Windows SmartScreen therefore need user action.
 There is no Intel Mac build. Update checks announce a release and open its page;
 they do not install updates. Keep clean-install and upgrade evidence current on
 real systems using [the Windows checklist](testing-windows.md) and the Mac and

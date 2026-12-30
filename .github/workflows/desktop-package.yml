@@ -4,9 +4,8 @@ name: Desktop package
 # workflow of its own, "Desktop package macOS". This is a
 # packaging check, not a release: the artifacts have no Developer ID identity
 # and no code-signing certificate, are not notarized and are only uploaded to
-# the workflow run. It stays credentials-free on purpose; the signed, notarized
-# release path is the manual "Desktop release" workflow
-# (.github/workflows/desktop-release.yml). See desktop/README.md.
+# the workflow run. It stays credentials-free on purpose; the signed macOS app is
+# made on a Mac of ours by scripts/release-mac.sh. See desktop/README.md.
 on:
   # A push to main that changes an FFmpeg script rebuilds it there, so main's cache is what every
   # new pull request starts from instead of a build of its own.
@@ -24,7 +23,6 @@ on:
       - "package.json"
       - "package-lock.json"
       - ".github/workflows/desktop-package.yml"
-      - ".github/workflows/desktop-release.yml"
   workflow_dispatch:
 
 permissions:

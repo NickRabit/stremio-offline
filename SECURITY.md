@@ -126,9 +126,9 @@ docker buildx imagetools inspect ghcr.io/nickrabit/stremio-offline:X.Y.Z --forma
 docker buildx imagetools inspect ghcr.io/nickrabit/stremio-offline:X.Y.Z --format '{{json .Provenance}}'
 ```
 
-If a signed macOS build was added to a release later, its checksums are in
-`SHA256SUMS-macos-signed`, and the command names `desktop-release.yml` and
-`--source-ref refs/heads/main` instead.
+If a signed macOS app was added to a release later, its checksums are in
+`SHA256SUMS-macos-signed`. It is built and signed on the maintainer's Mac, so it has
+no attestation. Apple's signature takes its place, and macOS checks it by itself.
 
 An attestation says which workflow, commit and digest belong together. It does
 not say the code is free of mistakes, and it is not a code signature: the
