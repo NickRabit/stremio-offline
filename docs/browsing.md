@@ -63,6 +63,11 @@ Selecting a title opens either a side panel with its sources, or the full
 detail. The switch above the results changes it, and so does **Settings →
 Appearance and browsing → Selecting a catalogue title**.
 
+Some episodes have no picture in the catalogue. With a TMDB key the server looks
+for one there and shows it only when it is sure that it belongs to the same
+episode. This needs secure mode, which is on by default; without it the browser
+loads the pictures by itself.
+
 ![The catalogue with a film's side panel](images/v0.8/catalog.jpg)
 
 ## Search
@@ -72,6 +77,10 @@ catalogues, in your libraries and in connected Jellyfin, Emby and Plex servers.
 Narrow it to catalogues or libraries, and to films or series. Which addons take
 part is set for each addon; see
 [Search scopes](downloads.md#search-scopes-and-addon-settings).
+
+The same title from several places is one result. Titles are joined by their ids,
+or by name and year. One that an addon lists without a year joins the only result
+of the same name; selecting that result asks which version to open.
 
 With a TMDB key, an adult who searches for a name also sees a **People** row with
 actors, directors and writers, as long as the search includes catalogues.

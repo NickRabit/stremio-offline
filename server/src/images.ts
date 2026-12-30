@@ -46,6 +46,8 @@ const TILE_WIDTH = 640;
 const DETAIL_WIDTH = 1920;
 /** Pictures up to this width are kept for a tile as they came. */
 const TILE_SLACK_WIDTH = 800;
+/** How long a picture its host does not have may wait for another address of it. */
+const SUBSTITUTE_WAIT_MS = 5_000;
 const FFMPEG_TIMEOUT_MS = 15_000;
 /** Re-encodes allowed at once. A catalogue page asks for dozens of pictures together, and on a
  *  four-core NAS throughput stops growing at about the core count: the rest only took the cores
@@ -201,6 +203,10 @@ const indexDays = (value: string | undefined) => {
   return (!value?.trim() || !Number.isFinite(parsed) || parsed < 0 ? 90 : parsed) * 24 * 60 * 60 * 1000;
 };
 
+class SubstituteLateError extends Error {
+  constructor() { super("The host does not have it and another address was not found in time"); }
+}
+
 export class ImageProxy {
   private index = new TrackedMap<string, Entry>();
   private inflight = new Map<string, Inflight>();
@@ -218,6 +224,10 @@ export class ImageProxy {
   private storedBytes = 0;
   private oldestStoredAt = Infinity;
   linkCap = LINK_CAP;
+  /** Another address for a picture its host says does not exist. It is kept under the same id,
+   *  so whoever holds the link needs to know nothing of it. */
+  substitute?: (url: string) => Promise<string | undefined>;
+  substituteWaitMs = SUBSTITUTE_WAIT_MS;
 
   constructor(
     private dir = path.join(process.env.DATA_DIR ?? "/data", "images"),
@@ -977,6 +987,25 @@ export class ImageProxy {
     return { data, storedExt: data === fetched ? result.ext : "jpg" };
   }
 
+  /** `substitute`, but no longer than the visitor stays or a page can wait. */
+  private async otherAddress(url: string, signal: AbortSignal): Promise<string | undefined> {
+    const lookup = this.substitute?.(url);
+    if (!lookup) return undefined;
+    let stop = () => {};
+    const limit = new Promise<never>((_, reject) => {
+      const onAbort = () => reject(signal.reason);
+      const timer = setTimeout(() => reject(new SubstituteLateError()), this.substituteWaitMs);
+      stop = () => { clearTimeout(timer); signal.removeEventListener("abort", onAbort); };
+      signal.addEventListener("abort", onAbort, { once: true });
+      if (signal.aborted) onAbort();
+    });
+    try {
+      return await Promise.race([lookup, limit]);
+    } finally {
+      stop();
+    }
+  }
+
   private async download(id: string, entry: Entry, signal: AbortSignal): Promise<Entry | undefined> {
     const rejected = (reason: string) => {
       // A visitor who left is no failure. Anything else is a hidden picture on someone's screen,
@@ -992,8 +1021,8 @@ export class ImageProxy {
       // The slot is held until the picture is on disk: a slow NAS write would otherwise let
       // finished downloads pile their buffers (a whole original when nothing was re-encoded)
       // up in memory past the gate's bound.
-      const written = await downloadGate.run(async () => {
-        const prepared = await this.fetchAndShrink(entry, signal);
+      const store = (from: Entry) => downloadGate.run(async () => {
+        const prepared = await this.fetchAndShrink(from, signal);
         if ("reason" in prepared) return prepared;
         signal.throwIfAborted();
         const target = this.path(id, prepared.storedExt);
@@ -1001,6 +1030,22 @@ export class ImageProxy {
         await writeFile(temp, prepared.data, { mode: 0o600, signal });
         return { target, temp, storedExt: prepared.storedExt, bytes: prepared.data.length };
       }, signal);
+      let written = await store(entry);
+      if ("reason" in written && written.gone) {
+        try {
+          // Looked for outside the slot: it may wait for another service.
+          const url = await this.otherAddress(entry.url, signal);
+          const other = url ? await store({ ...entry, url }) : undefined;
+          if (other && !("reason" in other)) written = other;
+        } catch (error) {
+          signal.throwIfAborted();
+          if (temp) await rm(temp, { force: true });
+          temp = undefined;
+          // Still looking: the next view finds the answer ready, so this one is not remembered.
+          if (error instanceof SubstituteLateError) return rejected(error.message);
+          log("DEBUG", "Another address of the image did not help", { id, reason: String(error).slice(0, 120) });
+        }
+      }
       if ("reason" in written) {
         if (written.gone) this.rememberGone(id);
         return rejected(written.reason);
