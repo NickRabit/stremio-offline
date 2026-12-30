@@ -1,0 +1,25 @@
+.pocket-copy {
+  margin: 0 0 14px;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.pocket-unsaved .browse-art {
+  opacity: 0.36;
+  filter: grayscale(1);
+}
+
+.pocket-unsaved .browse-art:hover {
+  transform: none;
+}
+
+.pocket-unsaved .browse-open {
+  cursor: not-allowed;
+}
+
+.pocket-unsaved .browse-open:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+  border-radius: 10px;
+}

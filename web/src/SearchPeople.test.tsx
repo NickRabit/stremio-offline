@@ -20,6 +20,7 @@ const snapshot = (over: Partial<SearchSnapshot> = {}): SearchSnapshot => ({
 
 const controller = (over: Partial<SearchEverywhereController> = {}): SearchEverywhereController => ({
   draft: "brad",
+  draftId: 1,
   setDraft: vi.fn(),
   compositionStart: vi.fn(),
   compositionEnd: vi.fn(),

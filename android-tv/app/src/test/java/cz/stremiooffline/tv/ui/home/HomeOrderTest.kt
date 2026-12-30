@@ -294,4 +294,26 @@ class HomeOrderTest {
     assertEquals("Dune", because.rowTitle)
     assertEquals(listOf("movie:tt1"), because.items.map { it.key })
   }
+
+  @Test
+  fun `a catalogue row reached before the built-in rows land is asked once`() = runTest(dispatcher) {
+    val gate = CompletableDeferred<Unit>()
+    val order = listOf(HomeOrderEntry("resume"), HomeOrderEntry("catalog:c1"), HomeOrderEntry("catalog:c2"))
+    val api = FakeTvApi().apply {
+      homeHandler = { rows -> HomeResponseDto(order = order, rows = rows.associateWith { row(resumeFile(it)) }) }
+      homeGates[listOf("resume")] = gate
+    }
+    val viewModel = HomeViewModel(api)
+    viewModel.start()
+    advanceUntilIdle()
+    viewModel.reveal("catalog:c1")
+    advanceUntilIdle()
+
+    gate.complete(Unit)
+    advanceUntilIdle()
+
+    assertEquals(1, api.homeRequests.count { "catalog:c1" in it })
+    assertEquals(1, api.homeRequests.count { "catalog:c2" in it })
+    assertTrue(viewModel.state.rows.all { it.content is RowContent.Cards })
+  }
 }

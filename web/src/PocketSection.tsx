@@ -4,6 +4,7 @@ import { bytes } from "./download-format";
 import { withoutServer } from "./device-library";
 import { serverText, t } from "./i18n";
 import { tellApp } from "./embedded";
+import { pocketMatchedText } from "./PocketPages";
 import { allowMobileData, cancelPocketTitles, isComing, pocketListName, pocketName, removeWatchedFromPocket, retryInPocket, stopListInPocket, stopNextInPocket, type PocketTitle, usePocketLists, usePocketNetwork, usePocketShows, usePocketTrip } from "./pocket";
 import { TripCard } from "./TripCard";
 import type { SourceProfile } from "./types";
@@ -89,6 +90,7 @@ export function PocketSection({ titles, onOpen, profiles = null, preferredProfil
   const trip = usePocketTrip();
   if (!titles.length && !shows.length && !lists.length && (trip === undefined || !trip && withoutServer())) return null;
   const held = network?.onMobile === true && !network.mobileAllowed;
+  const matched = pocketMatchedText(network?.synced);
   // While something is coming the server is there, and the rest only waits for its turn.
   const waits = held ? "downloads.pocket.waitingWifi" as const : titles.some(moving) ? "downloads.status.queued" as const : WORDS.waiting;
   const shownAs = (state: PocketTitle["state"], comes: boolean) => state === "waiting" || state === "loading" && !comes
@@ -196,7 +198,11 @@ export function PocketSection({ titles, onOpen, profiles = null, preferredProfil
     {watched.length > 0 && <button type="button" className="dl-pocket-seen" onClick={() => void removeWatchedFromPocket(watched, {
       text: t("downloads.pocket.seenConfirm", { count: watched.length, size: freed }), action: t("downloads.pocket.seenAction"),
     })}><Trash2 aria-hidden="true"/><span>{t("downloads.pocket.seen", { count: watched.length, size: freed })}</span></button>}
-    {network?.free !== undefined && <p className="dl-pocket-free">{t("downloads.pocket.free", { size: bytes(network.free) })}</p>}
+    {(network?.free !== undefined || matched) && <p className="dl-pocket-free">
+      {network?.free !== undefined && t("downloads.pocket.free", { size: bytes(network.free) })}
+      {network?.free !== undefined && matched && " · "}
+      {matched}
+    </p>}
     {network && <label className="dl-pocket-mobile">
       <span><strong>{t("downloads.pocket.mobile")}</strong><small>{t("downloads.pocket.mobileHint")}</small></span>
       <span className="switch"><input type="checkbox" checked={network.mobileAllowed} onChange={(event) => allowMobileData(event.target.checked)}/><span/></span>
