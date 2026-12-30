@@ -171,7 +171,7 @@ is one. Home videos keep their folders.
   finish its last save, for up to 5 seconds. If the page is busy, the app waits and asks again.
 - The title, folder or list you had open stays open, if it is saved in the device.
 
-Changing the pages by itself is new in 0.9.41.
+Changing the pages by itself is new in 0.9.50.
 
 Offline you see the same pages with only the saved titles in them. Stars, ratings and settings
 need the server, so they are not there. The app remembers where you stopped and tells the
@@ -181,7 +181,7 @@ server as soon as it can reach it.
 and Lists show the last complete copy from the server, or say that the page will be filled in
 next time the app connects. A title saved in the device opens from there. Anything else stays
 visible on Favourites and Lists, dimmed and marked **Not saved in this device**. These pages do
-not offer changes without the server. New in 0.9.42.
+not offer changes without the server. New in 0.9.51.
 
 A title you match on the server only after you saved it stays dimmed in a list. Remove it from the
 device and save it again, and the list opens it.
