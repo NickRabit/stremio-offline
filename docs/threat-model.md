@@ -321,7 +321,8 @@ What remains: one person holds the repository, the registries and the signing ke
 and `main` has no required checks. Whoever takes over that GitHub account can
 publish a release with valid attestations. The Kodi add-on comes from the user's
 own server, over plain HTTP where the server has no HTTPS, and is not signed. The
-desktop packages are not signed.
+Windows and Linux packages are not signed, and neither is a Mac file with `-unsigned` in
+its name. The certificate for the signed one is only on the maintainer's Mac.
 
 ## Out of scope
 

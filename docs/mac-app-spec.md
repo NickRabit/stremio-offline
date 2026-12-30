@@ -234,8 +234,7 @@ owner's Mac with one command**, as the owner decided the same day:
 - There is no runner of our own, because the repository is public.
 - Notarising needs an API key of its own, not the one for TestFlight.
 
-The workflow `desktop-release.yml` was written for signing on GitHub and has never run. It does not fit this decision
-as it stands.
+The command is `scripts/release-mac.sh`. The workflow for signing on GitHub never ran and is gone.
 
 **This does not have to wait for the native app.** Signing today's Electron app removes the detour through *System
 Settings* on first launch now, and tries the certificate, the key and the command before the new app needs them.
