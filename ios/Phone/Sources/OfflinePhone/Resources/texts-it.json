@@ -2405,6 +2405,7 @@
 "pocket_as_of": "Stato al %1$s",
 "pocket_back_to_server": "Torna al server",
 "pocket_cached_episodes": "Vedi solo gli episodi noti che non sono sul dispositivo o in coda. Alla riconnessione verrà scaricato solo l’episodio scelto.",
+"pocket_edit_busy": "Sincronizzazione in corso. Riprova tra poco.",
 "pocket_episodes_here#one": "%1$s episodio qui",
 "pocket_episodes_here#other": "%1$s episodi qui",
 "pocket_later": "Scarica quando torna il server",

@@ -4,7 +4,6 @@ final class LatestWork<Value> {
     private let perform: @MainActor (Value) async -> Void
     private var waiting: Value?
     private var worker: Task<Void, Never>?
-    private(set) var started = 0
 
     init(_ perform: @escaping @MainActor (Value) async -> Void) {
         self.perform = perform
@@ -25,7 +24,6 @@ final class LatestWork<Value> {
     private func drain() async {
         while let value = waiting {
             waiting = nil
-            started += 1
             await perform(value)
         }
         worker = nil

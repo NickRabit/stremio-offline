@@ -62,8 +62,9 @@ struct PocketMembership {
                         "selected": .bool(rows(key)["items"].items.contains { matches($0, body) })]
             }
             guard let changes = body["changes"].list else {
-                return .json(["options": .array(options), "conflict": store.read("membership-conflict").isTrue])
+                return .json(["options": .array(options), "conflict": .bool(store.read("membership-conflict").isTrue)])
             }
+            guard !store.membershipBusy else { return .refused(409, "pocket.editBusy", "Sync in progress. Try again shortly.") }
             var queue = pending
             for change in changes {
                 guard let key = change["id"].text, let wanted = change["wanted"].bool,

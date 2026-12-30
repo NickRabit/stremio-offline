@@ -913,6 +913,10 @@ test("offline remote progress is idempotent and refuses a position an online wri
     assert.equal((await harness.personal.applyOfflineProgress(harness.admin, [event("one", 120, first)]))[0]!.outcome, "older");
     assert.equal((await harness.personal.applyOfflineProgress(harness.admin, [event("older", 30, new Date(first.getTime() - 1_000))]))[0]!.outcome, "older");
     assert.equal(recordOf(harness, "m1")?.position, 120);
+    const reference = event("read", 120, first);
+    assert.equal(harness.personal.offlinePlaces(harness.admin, [reference])[0]?.position, 120);
+    assert.deepEqual(harness.personal.offlinePlaces(harness.bob, [reference]), [null]);
+    assert.deepEqual(harness.personal.offlinePlaces(harness.admin, [{ ...reference, itemId: "other" }]), [null]);
 
     await harness.personal.patch(harness.admin, harness.libraryId, "m1", { position: 300, duration: 600, final: true });
     const changed = new Date(recordOf(harness, "m1")!.updatedAt as string);
@@ -936,7 +940,15 @@ test("offline remote progress binds the live library and account and coalesces r
       position: 30 + index, duration: 600, at: new Date(start + index * 1_000),
     }));
     const details = countDetails(harness);
-    const answers = await harness.personal.applyOfflineProgress(harness.admin, events);
+    const detail = harness.manager.itemDetail.bind(harness.manager);
+    harness.manager.itemDetail = async (...args) => {
+      if (args[2] === "down") throw new MediaServerError("unavailable", "Server offline");
+      return detail(...args);
+    };
+    const answers = await harness.personal.applyOfflineProgress(harness.admin, [
+      { ...events[0]!, id: "retry", itemId: "down" }, ...events,
+    ]);
+    assert.deepEqual(answers[0], { id: "retry", outcome: "retry" });
     assert.equal(answers.at(-1)?.outcome, "applied");
     assert.equal(recordOf(harness, "m1")?.position, 69);
     assert.equal(details(), 1, "all positions for one item share the binding proof");

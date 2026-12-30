@@ -1652,6 +1652,7 @@ export const sk: Catalog = {
   "pocket.asOf": "Stav k {when}",
   "pocket.notCopied": "Táto stránka sa zo servera skopíruje, keď bude aplikácia nabudúce pripojená.",
   "pocket.notSaved": "Nie je uložené v tomto zariadení",
+  "pocket.editBusy": "Prebieha synchronizácia. Skúste to o chvíľu.",
   "pocket.organize": "Obľúbené a zoznamy",
   "pocket.syncEdits": "Zmeny sa odošlú po pripojení. Ak sa zoznam zmenil inde, zostane verzia zo servera.",
   "pocket.serverWon": "Niektoré zmeny sa neuložili. Zoznam sa zmenil alebo už nie je dostupný.",

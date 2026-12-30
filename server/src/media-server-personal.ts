@@ -750,6 +750,29 @@ export class MediaServerPersonal {
       };
   }
 
+  /** A known download already carries the server-issued identity. Recheck access locally
+   *  without opening a connection to the provider for each copy on every reconnect. */
+  offlinePlaces(authority: MediaServerAuthority, references: readonly unknown[]) {
+    const user = this.currentActor(authority);
+    const records = this.mapOf(user.id);
+    return references.map((reference) => {
+      const { libraryId, itemId, progressKey } = (reference ?? {}) as Record<string, unknown>;
+      if (typeof libraryId !== "string" || typeof itemId !== "string" || typeof progressKey !== "string"
+        || !REMOTE_PROGRESS_KEY.test(progressKey)) return null;
+      const record = projectableRecord(progressKey, records[progressKey]);
+      if (!record || record.itemId !== itemId) return null;
+      try {
+        const { library, connection } = this.capture(libraryId, user);
+        if (!recordAttachedTo(record, library) || progressKey !== remoteProgressKey(progressIdentity(connection, library, itemId))) return null;
+        return { key: progressKey, position: record.position, duration: record.duration, updatedAt: record.updatedAt,
+          watched: record.watched, mediaSourceId: record.mediaSourceId };
+      } catch (error) {
+        if (error instanceof MediaServerError && error.code === "not-found") return null;
+        throw error;
+      }
+    });
+  }
+
   /** Keeps resume positions made offline in the account's own media-server state. Playback reports
    *  are deliberately not replayed upstream: Plex and Jellyfin tie those writes to a live player
    *  session, which an offline event no longer has. No mark is queued for later either, so one
@@ -760,9 +783,9 @@ export class MediaServerPersonal {
   async applyOfflineProgress(
     authority: MediaServerAuthority,
     events: readonly OfflineRemoteProgress[],
-  ): Promise<Array<{ id: string; outcome: "applied" | "older" | "invalid" }>> {
+  ): Promise<Array<{ id: string; outcome: "applied" | "older" | "invalid" | "retry" }>> {
     const user = this.currentActor(authority);
-    const results: Array<{ id: string; outcome: "applied" | "older" | "invalid" }> =
+    const results: Array<{ id: string; outcome: "applied" | "older" | "invalid" | "retry" }> =
       events.map(({ id }) => ({ id, outcome: "invalid" as const }));
     const asks = new Map<string, { libraryId: string; itemId: string; indexes: number[] }>();
     events.forEach((event, index) => {
@@ -803,8 +826,9 @@ export class MediaServerPersonal {
           prepared.set(index, { event, resolved, ...(written.title ? { title: written.title } : {}) });
         }
       } catch (error) {
-        if (error instanceof MediaServerError && (error.code === "not-found" || error.code === "invalid-input")) {
-          for (const index of ask.indexes) results[index] = { id: events[index]!.id, outcome: "invalid" };
+        if (error instanceof MediaServerError) {
+          const outcome = ["not-found", "invalid-input", "forbidden", "identity-changed"].includes(error.code) ? "invalid" : "retry";
+          for (const index of ask.indexes) results[index] = { id: events[index]!.id, outcome };
           return;
         }
         throw error;
@@ -825,8 +849,8 @@ export class MediaServerPersonal {
           continue;
         }
         const previous = projectableRecord(resolved.key, map[resolved.key]);
-        if (previous && resolved.remoteGuid !== undefined && previous.remoteGuid !== undefined
-          && previous.remoteGuid !== resolved.remoteGuid) {
+        if (previous && (!recordAttachedTo(previous, resolved.library) ||
+          (resolved.remoteGuid !== undefined && previous.remoteGuid !== undefined && previous.remoteGuid !== resolved.remoteGuid))) {
           results[index] = { id: event.id, outcome: "older" };
           continue;
         }

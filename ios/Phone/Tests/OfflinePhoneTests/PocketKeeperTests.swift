@@ -1548,7 +1548,7 @@ final class PocketKeeperTests: XCTestCase {
         let pending = store.read("events").items
         XCTAssertEqual(pending.compactMap { $0["kind"].text }, ["progress", "remote-progress"])
         XCTAssertEqual(store.read("events").items.map { $0["body"]["position"].double }, [60, 60])
-        XCTAssertEqual(pending[1]["body"]["remote"]["progressKey"].text, remote)
+        XCTAssertEqual(pending[1]["body"], ["key": .string(remote), "libraryId": "rlib_a", "itemId": "remote-movie", "position": 60, "duration": 100])
 
         server.on("POST /api/progress/offline", { request in
             let body = try! JSON(data: request.httpBody!)
@@ -1583,6 +1583,16 @@ final class PocketKeeperTests: XCTestCase {
 
         XCTAssertTrue(store.read("events").items.isEmpty)
         XCTAssertEqual(store.read("progress")["movie:tt1"]["served"], true)
+    }
+
+    func testAnUnavailableLibraryOnlyKeepsItsOwnEventForLater() async {
+        let server = FakeServer(), store = store()
+        store.write("events", [["id": "generic", "kind": "progress"], ["id": "remote", "kind": "remote-progress"]])
+        server.on("POST /api/progress/offline", ["results": [
+            ["id": "generic", "outcome": "applied"], ["id": "remote", "outcome": "retry"],
+        ]])
+        await keeper(store, server, Carrier()).report()
+        XCTAssertEqual(store.read("events").items.map { $0["id"].words }, ["remote"])
     }
 
     func testForgettingAPlaceClearsTheRemoteResumeAtTheNewerTime() {
@@ -1633,6 +1643,21 @@ final class PocketKeeperTests: XCTestCase {
         XCTAssertEqual(store.read("progress")["movie:tt1"]["position"], 70)
         XCTAssertEqual(store.titles.first?["offlineRemote"]["progressKey"].text, remote)
         XCTAssertEqual(store.titles.first?["offlineRemote"]["libraryId"], "rlib_a")
+
+        server.on("POST /api/progress/batch") { request in
+            let body = try! JSON(data: request.httpBody!)
+            if !body["remote"].items.isEmpty {
+                XCTAssertEqual(body["remote"].items.first?["progressKey"].text, remote)
+                let finished: JSON = ["key": .string(remote), "position": 0, "duration": 0, "watched": true,
+                                      "updatedAt": "2026-03-01T00:00:00.000Z"]
+                return Reply(body: JSON.object(["items": [], "remote": .array([finished])]).data)
+            }
+            let old: JSON = ["position": 50, "duration": 100, "updatedAt": "2026-01-01T00:00:00.000Z"]
+            return Reply(body: JSON.object(["items": .array(body["keys"].items.map { ["key": $0, "progress": old] })]).data)
+        }
+        await keeper(store, server, Carrier()).refreshPlace("movie:tt1")
+        XCTAssertTrue(store.read("progress")["movie:tt1"].isNull)
+        XCTAssertEqual(server.lines.filter { $0.contains("/remote-libraries/") }.count, 1)
     }
 
     private func version(_ path: String, in store: PocketStore) -> PocketTitle {

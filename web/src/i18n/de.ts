@@ -1650,6 +1650,7 @@ export const de: Catalog = {
   "pocket.asOf": "Stand: {when}",
   "pocket.notCopied": "Diese Seite wird vom Server kopiert, sobald die App das nächste Mal verbunden ist.",
   "pocket.notSaved": "Nicht auf diesem Gerät gespeichert",
+  "pocket.editBusy": "Synchronisierung läuft. Bitte gleich erneut versuchen.",
   "pocket.organize": "Favoriten und Listen",
   "pocket.syncEdits": "Änderungen werden beim Verbinden gesendet. Bei Konflikten bleibt die Serverversion erhalten.",
   "pocket.serverWon": "Einige Änderungen wurden übersprungen. Eine Liste wurde geändert oder ist nicht mehr verfügbar.",

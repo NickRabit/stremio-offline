@@ -1721,6 +1721,7 @@ export const cs: Catalog = {
   "pocket.asOf": "Stav k {when}",
   "pocket.notCopied": "Tahle stránka se ze serveru zkopíruje, až bude aplikace příště připojená.",
   "pocket.notSaved": "Není uloženo v tomto zařízení",
+  "pocket.editBusy": "Probíhá synchronizace. Zkuste to za chvíli.",
   "pocket.organize": "Oblíbené a seznamy",
   "pocket.syncEdits": "Změny se odešlou po připojení. Pokud se seznam mezitím změnil jinde, zůstane verze ze serveru.",
   "pocket.serverWon": "Některé změny se neuložily. Seznam se mezitím změnil nebo už není dostupný.",

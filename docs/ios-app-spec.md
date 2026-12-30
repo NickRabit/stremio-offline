@@ -513,10 +513,18 @@ favourite, a list, a status. When the server answers, they are sent together.
   Favourites and lists show what the pages draw, and each title that is here says which file
   or show folder to open, and takes the device's own picture when the copy has none. A title that
   is not here keeps its place and shows the usual placeholder.
-- A list opens only when its items were copied. Otherwise the place falls back to Lists. Lists
-  are read-only in the pocket. The side bar puts Continue watching, Favourites and Lists after
+- A list opens only when its items were copied. Otherwise the place falls back to Lists. The side bar puts Continue watching, Favourites and Lists after
   Library, and More contains them. A child account keeps the server's child pages and gains
   only Downloads; it does not get Lists.
+- A complete copy with a membership revision lets an adult change catalogue stars and
+  membership in their own local lists. The device saves the desired state of up to 100 titles
+  per collection. Undo removes a pending change. The server checks the revision under the
+  write lock. A conflict keeps the whole server collection. The phone keeps local changes
+  visible until it reads a fresh copy. A matching result after a lost reply needs no warning.
+- A download bound to a media server carries the library, item and stable progress key.
+  The phone checks up to 100 bound positions per request. A transient provider failure
+  leaves the affected write queued. Newer account positions and completions win.
+  Offline events do not start a provider playback session.
 - The device copies Favourites and Lists after the same account has been confirmed at sign-in,
   at start, or on a return to the server. It does this behind the page and at most once every
   15 minutes. It reads complete pages, keeps at most 2,000 favourites and 1,000 items of each

@@ -435,10 +435,10 @@ public final class PocketServer: @unchecked Sendable {
                 body = body.with("path", .null).with("poster", title["wish"]["poster"]).with("title", title["wish"]["title"].isNull ? said["title"] : title["wish"]["title"])
             }
             let remote = remoteProgress(of: title)
-            if let remote { body = body.with("remote", remote) }
             notified = later("progress", key: title.serverKey, at: at, body: body)
             if let remote, let remoteKey = remote["progressKey"].text {
-                let place = body.with("key", .string(remoteKey))
+                let place: JSON = ["key": .string(remoteKey), "libraryId": remote["libraryId"], "itemId": remote["itemId"],
+                                   "position": body["position"], "duration": body["duration"]]
                 notified = later("remote-progress", key: remoteKey, at: at, body: place) && notified
             }
         } else {
@@ -699,13 +699,14 @@ public final class PocketServer: @unchecked Sendable {
               let clean = PocketSnapshots.listSummary(summary, store: store),
               let saved = PocketMembership(store: store).rows(id).fields, let at = saved["at"]?.text, let rows = saved["items"]?.list else { return .missing }
         let lookup = PocketPlayable(store.ready)
-        let all = rows.compactMap { PocketSnapshots.listItem($0, store: store) }.map { item -> JSON in
-            withEpisodeChoices(lookup.dressed(item, lookup.item(item)))
-        }
+        let all = rows.compactMap { PocketSnapshots.listItem($0, store: store) }
         let offset = max(0, query["offset"].flatMap(Int.init) ?? 0)
         let limit = pageLimit(query, most: 200)
+        let page = all.dropFirst(offset).prefix(limit).map { item in
+            withEpisodeChoices(lookup.dressed(item, lookup.item(item)))
+        }
         return .json(["list": clean.with("editable", false).with("count", .number(Double(all.count))),
-                      "items": .array(Array(all.dropFirst(offset).prefix(limit))), "total": .number(Double(all.count)),
+                      "items": .array(page), "total": .number(Double(all.count)),
                       "syncedAt": .string(at)])
     }
 

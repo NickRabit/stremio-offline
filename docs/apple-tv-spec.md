@@ -165,6 +165,9 @@ What the app tells the server with each play:
 
 ### Position
 
+During rapid seeking, the AVPlayer engine keeps only the latest waiting position.
+Changing the film cancels pending seeks and discards results for the previous item.
+
 Saved every 10 seconds, on pause, after a seek and at the end, under the same keys as the other
 clients. A play that has not reached its start yet reports nothing, so a stored position is never
 overwritten by the beginning of the file. The server session is kept alive every 30 seconds, also

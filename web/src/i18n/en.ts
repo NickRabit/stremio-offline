@@ -1722,6 +1722,7 @@ export const en = {
   "pocket.asOf": "As of {when}",
   "pocket.notCopied": "This page is copied from the server the next time the app is connected.",
   "pocket.notSaved": "Not saved in this device",
+  "pocket.editBusy": "Sync in progress. Try again shortly.",
   "pocket.organize": "Favourites and lists",
   "pocket.syncEdits": "Changes sync when you reconnect. If a list changed elsewhere, the server copy wins.",
   "pocket.serverWon": "Some changes were skipped because a list changed or became unavailable.",

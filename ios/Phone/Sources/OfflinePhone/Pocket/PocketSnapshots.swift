@@ -91,6 +91,8 @@ final class PocketSnapshots: @unchecked Sendable {
     }
 
     private func update(_ client: Client, turn: Int, ticket: Int, wiped: Int) async -> Result {
+        guard store.beginMembershipSync() else { return .stopped }
+        defer { store.finishMembershipSync() }
         let sent = child ? [:] : PocketMembership(store: store).pending
         var resolved: [String: Bool] = [:]
         for (key, batch) in sent.sorted(by: { $0.key < $1.key }) {
@@ -134,8 +136,16 @@ final class PocketSnapshots: @unchecked Sendable {
                 let name = key == PocketMembership.stars ? "copy-favorites" : "copy-lists"
                 guard let copy = changes.first(where: { $0.0 == name })?.1 else { continue }
                 let fresh = key == PocketMembership.stars ? copy : copy["items"][key]
-                if fresh["revision"] == sent[key]?["revision"], applied { continue }
-                if !applied { store.write("membership-conflict", true) }
+                // A failed list read retains the old rows without their revision. Keep the local overlay.
+                if !fresh.isNull && fresh["revision"].isNull { continue }
+                let present = Set(fresh["items"].items.compactMap { row -> String? in
+                    guard row["kind"].isNull || row["kind"].text == "catalog" else { return nil }
+                    return Self.itemKey(row)
+                })
+                let converged = sent[key]?["edits"].items.allSatisfy {
+                    present.contains(Self.itemKey($0)) == $0["wanted"].isTrue
+                } == true
+                if !applied && !converged { store.write("membership-conflict", true) }
                 queue[key] = nil
             }
             if !resolved.isEmpty && !store.write(PocketMembership.queue, .object(queue)) { return .stopped }
@@ -188,7 +198,8 @@ final class PocketSnapshots: @unchecked Sendable {
             }
             let clean = items.prefix(2_000).compactMap { Self.favorite($0, store: store) }
             let copy: JSON = ["at": .string(PocketServer.stamp(now())), "items": .array(clean)]
-            return .ready(revision?.text != nil && clean.count == count ? copy.with("revision", revision!) : copy)
+            if let revision, revision.text?.count == 64, clean.count == count { return .ready(copy.with("revision", revision)) }
+            return .ready(copy)
         }
     }
 

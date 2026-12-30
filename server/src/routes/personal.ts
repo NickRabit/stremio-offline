@@ -974,7 +974,12 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       throw new AppError("The request is invalid.", "err.invalidRequest", 400);
     }
     const unique = [...new Set(keys)];
+    const remote: unknown = req.body?.remote;
+    if (remote !== undefined && (!Array.isArray(remote) || remote.length > PROGRESS_BATCH_LIMIT)) {
+      throw new AppError("The request is invalid.", "err.invalidRequest", 400);
+    }
     res.json({
+      ...(Array.isArray(remote) ? { remote: remotePersonal.offlinePlaces(authorityOf(req), remote) } : {}),
       items: await mapBounded(unique, 4, async (key) => ({ key, progress: await progressByKey(req, key) })),
     });
   }));
@@ -1613,7 +1618,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     const theirs = typeof raw!.now === "string" ? Date.parse(raw!.now) : Number.NaN;
     // Less than a minute may be the way here, and an event sent twice has to keep its time.
     const ahead = Math.abs(theirs - now) >= 60_000 ? theirs - now : 0;
-    const results: Array<{ id: string; outcome: "applied" | "older" | "invalid" }> = [];
+    const results: Array<{ id: string; outcome: "applied" | "older" | "invalid" | "retry" }> = [];
     const candidates: Array<{
       index: number;
       event: Record<string, unknown>;

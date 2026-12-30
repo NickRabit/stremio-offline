@@ -194,7 +194,7 @@ is one. Home videos keep their folders.
 Changing the pages by itself is new in 0.9.50.
 
 **Continue watching** shows films and episodes you can play on this device. Changing
-stars, lists, ratings or settings needs the server. The app remembers where you stopped.
+ratings or settings needs the server. The app remembers where you stopped.
 When it reconnects, it sends your changes and checks for newer positions from other
 devices. With the app from 0.9.65 and a server from 0.9.67, all accounts can check several
 positions in one request. From 0.9.70 on both the app and server, the phone checks
@@ -207,8 +207,20 @@ the phone keeps the previous mark and the time of the last complete sync.
 **Favourites**, **Continue watching** and **Lists** still open without the server. Favourites
 and Lists show the last complete copy from the server, or say that the page will be filled in
 next time the app connects. A title saved in the device opens from there. Anything else stays
-visible on Favourites and Lists, dimmed and marked **Not saved in this device**. These pages do
-not offer changes without the server. New in 0.9.51.
+visible on Favourites and Lists, dimmed and marked **Not saved in this device**.
+
+With app and server 0.9.79 or later, connect once to refresh these pages. Then open a
+catalogue film or series menu in **Favourites** or **Lists** and choose **Favourites and lists**.
+You can change its star or add it to or remove it from your own local lists. The phone keeps
+up to 100 pending title changes per list. Child accounts and lists linked to another service
+stay read-only offline.
+
+If someone changes the same list before you reconnect, the server's copy wins for that
+whole list. The next time you open the menu, the phone tells you if it dropped changes.
+Favourites count as a separate list.
+
+For downloads linked to Plex or Jellyfin, the phone also syncs your place with your
+Stremio Offline account. This does not update the position in the Plex or Jellyfin app.
 
 For a dimmed film, open the menu on its poster and choose **Download when the server is back**. The
 film then waits in **Downloads** and comes by itself once the server answers and the app is open.

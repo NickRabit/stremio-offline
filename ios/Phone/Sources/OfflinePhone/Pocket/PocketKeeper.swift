@@ -2100,7 +2100,7 @@ public enum PocketNews: Sendable {
             at += batch.count
             do {
                 let answer = try await ask("/api/progress/offline", ["events": .array(batch), "now": .string(PocketServer.stamp(now()))])
-                let answered = Set(answer["results"].items.compactMap { $0["id"].text })
+                let answered = Set(answer["results"].items.filter { $0["outcome"].words != "retry" }.compactMap { $0["id"].text })
                 store.change("events") { rows in
                     .array(rows.items.filter { !answered.contains($0["id"].words) })
                 }
@@ -2182,12 +2182,13 @@ public enum PocketNews: Sendable {
             found[key] = try? await ask("/api/progress/" + Self.encoded(key), timeout: timeout)
         }
         let remote = await readRemotePlaces(of: asked, timeout: timeout)
+        let requested = Dictionary(asked.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for one in remote {
             for id in one.titles {
-                guard let title = asked.first(where: { $0.id == id }), let row = one.row,
+                guard let title = requested[id], let row = one.row,
                       let current = store.title(id), current.progressKey == title.progressKey, current.path == title.path else { continue }
                 let key = title.progressKey
-                if (found[key]?["updatedAt"].words ?? "") < row["updatedAt"].words { found[key] = row }
+                if (found[key]?["updatedAt"].words ?? "") <= row["updatedAt"].words { found[key] = row }
             }
         }
         guard !retired, !Task.isCancelled, sessionTurn == client.cookiesTurn else { return }
@@ -2212,7 +2213,11 @@ public enum PocketNews: Sendable {
                 if let row {
                     if let told, row["updatedAt"].words < told { continue }
                     if row["updatedAt"].words >= before["updatedAt"].words || before["served"].isTrue && told == nil {
-                        known[key] = row.with("key", .string(key)).with("served", true)
+                        if row["remoteClear"].isTrue {
+                            if row["updatedAt"].words >= before["updatedAt"].words { known[key] = nil }
+                        } else {
+                            known[key] = row.with("key", .string(key)).with("served", true)
+                        }
                     }
                 } else if before["served"].isTrue, told == nil, aliases.allSatisfy({ found[$0] != nil }) {
                     known[key] = nil
@@ -2222,7 +2227,7 @@ public enum PocketNews: Sendable {
         }
         for one in remote {
             for id in one.titles {
-                guard let title = asked.first(where: { $0.id == id }), let current = store.title(id),
+                guard let title = requested[id], let current = store.title(id),
                       current.progressKey == title.progressKey, current.path == title.path,
                       current["offlineRemote"] != one.binding else { continue }
                 var bound = current
@@ -2252,21 +2257,45 @@ public enum PocketNews: Sendable {
         }
         var found: [(titles: [String], row: JSON?, binding: JSON)] = []
         let sessionTurn = client.cookiesTurn
+        let bound = order.compactMap { groups[$0] }.filter { $0.reference["progressKey"].text != nil }
+        func add(_ group: (reference: JSON, titles: [String]), _ answer: JSON) {
+            guard let key = stableRemoteKey(answer["key"].text),
+                  group.reference["progressKey"].text.map({ $0 == key }) ?? true else { return }
+            let binding = group.reference.with("progressKey", .string(key))
+            var row: JSON?
+            if let position = answer["position"].double, let duration = answer["duration"].double,
+               position >= 0, duration >= 0, let stamp = answer["updatedAt"].text, PocketServer.date(stamp) != nil,
+               group.reference["mediaSourceId"].isNull || answer["mediaSourceId"].isNull ||
+               group.reference["mediaSourceId"] == answer["mediaSourceId"] {
+                if position >= 5, duration > 0, position / duration < PocketServer.done, !answer["watched"].isTrue {
+                    row = ["position": .number(position), "duration": .number(duration), "updatedAt": .string(stamp)]
+                } else {
+                    row = ["remoteClear": true, "updatedAt": .string(stamp)]
+                }
+            }
+            found.append((group.titles, row, binding))
+        }
+        for start in stride(from: 0, to: bound.count, by: 100) {
+            guard !retired, !Task.isCancelled, sessionTurn == client.cookiesTurn, !legacyProgress else { return found }
+            let chunk = bound[start..<min(start + 100, bound.count)]
+            do {
+                let reply = try await client.json("/api/progress/batch", ["keys": [], "remote": .array(chunk.map(\.reference))],
+                                                  timeout: timeout, turn: try await session())
+                guard let answers = reply["remote"].list, answers.count == chunk.count else { return found }
+                for (group, answer) in zip(chunk, answers) { add(group, answer) }
+            } catch {
+                Comparison.current?.isWhole = false
+                return found
+            }
+        }
+        // Older downloads need one authenticated lookup to learn their stable identity.
         for id in order {
             guard !retired, !Task.isCancelled, sessionTurn == client.cookiesTurn, let group = groups[id] else { break }
+            guard group.reference["progressKey"].isNull else { continue }
             let library = group.reference["libraryId"].words, item = group.reference["itemId"].words
             do {
                 let answer = try await ask("/api/remote-libraries" + Self.parts(library, "items", item, "state"), timeout: timeout)
-                guard let key = stableRemoteKey(answer["key"].text) else { continue }
-                var binding: [String: JSON] = ["libraryId": .string(library), "itemId": .string(item), "progressKey": .string(key)]
-                if let source = group.reference["mediaSourceId"].text, !source.isEmpty { binding["mediaSourceId"] = .string(source) }
-                var row: JSON?
-                if let position = answer["position"].double, let duration = answer["duration"].double,
-                   position >= 5, duration > 0, position / duration < PocketServer.done,
-                   answer["watched"].isTrue != true, answer["updatedAt"].text != nil {
-                    row = ["position": .number(position), "duration": .number(duration), "updatedAt": answer["updatedAt"]]
-                }
-                found.append((group.titles, row, .object(binding)))
+                add(group, answer)
             } catch let error as ApiError where [400, 403, 404, 405].contains(error.status) {
                 continue
             } catch {

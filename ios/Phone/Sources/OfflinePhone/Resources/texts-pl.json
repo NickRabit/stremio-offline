@@ -2547,6 +2547,7 @@
 "pocket_as_of": "Stan na %1$s",
 "pocket_back_to_server": "Wróć do serwera",
 "pocket_cached_episodes": "Widać tylko znane odcinki, których nie ma na urządzeniu ani w kolejce. Po połączeniu zostanie pobrany tylko wybrany odcinek.",
+"pocket_edit_busy": "Trwa synchronizacja. Spróbuj ponownie za chwilę.",
 "pocket_episodes_here#few": "%1$s odcinki tutaj",
 "pocket_episodes_here#many": "%1$s odcinków tutaj",
 "pocket_episodes_here#one": "%1$s odcinek tutaj",
