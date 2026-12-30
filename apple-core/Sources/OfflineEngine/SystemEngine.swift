@@ -118,8 +118,9 @@ public final class SystemEngine: Engine {
         }
         if prepares != nil, let (format, rate) = await Self.picture(item, while: { mine == self.turn }), mine == turn { await prepares?(format, rate) }
         if mine != turn { return }
-        // A list that still grows would start at its newest end, so the place is always said.
-        await player.seek(to: Self.time(at), toleranceBefore: .zero, toleranceAfter: Self.time(0.5))
+        // A list that still grows would start at its newest end, so the place is always said. Even there the player believes it stands at 0,
+        // and a move to exactly 0 does nothing.
+        await player.seek(to: Self.time(asset.url.pathExtension == "m3u8" ? max(at, 0.01) : at), toleranceBefore: .zero, toleranceAfter: Self.time(0.5))
         guard mine == turn else { return }
         opened = true
         // Somebody moved on before the film was there.
