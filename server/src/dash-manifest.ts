@@ -16,6 +16,7 @@ const MAX_ADDRESS = 4_096;
 const MAX_NAME = 1_024;
 
 const WIDEVINE = "urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed";
+const FAIRPLAY = "urn:uuid:94ce86fb-07ff-4f43-adb8-93d2fa968ca2";
 const COMMON_ENCRYPTION = "urn:mpeg:dash:mp4protection:2011";
 
 const LEVELS = new Set(["Period", "AdaptationSet", "Representation"]);
@@ -164,17 +165,17 @@ function templateOf(reference: string): { parts: Part[]; tags: string[] } {
 }
 
 /**
- * Leaves out clear forms of a picture that also comes encrypted, and says whether any is encrypted.
+ * Leaves out clear forms of a picture that also comes encrypted, and names the periods with an encrypted one.
  * An introduction, a period of its own, may be clear, and so may sound and subtitles.
  */
-function keepProtected(mpd: Element): boolean {
+function keepProtected(mpd: Element): Set<Element> {
   const marked = (element: Element) => childrenOf(element, "ContentProtection").length > 0;
   const picture = (group: Element, variant: Element) => {
     const of = (name: string) => variant.attrs.get(name) ?? group.attrs.get(name) ?? "";
     if (/^\s*(?:stpp|wvtt|mp4a|[ae]c-[34]|opus)/i.test(of("codecs"))) return false;
     return /^video\b/i.test(of("contentType") || of("mimeType")) || (!of("contentType") && /^\s*(?:avc|hvc|hev|dva|dvh|av01|vp0?[89])/i.test(of("codecs")));
   };
-  let any = false;
+  const found = new Set<Element>();
   for (const period of childrenOf(mpd, "Period")) {
     const groups = childrenOf(period, "AdaptationSet");
     const clear = new Set<Element | string>();
@@ -184,14 +185,62 @@ function keepProtected(mpd: Element): boolean {
       if (marked(group) || marked(variant)) encrypted = true; else clear.add(variant);
     }
     if (!encrypted) continue;
-    any = true;
+    found.add(period);
     for (const group of groups) {
       const before = childrenOf(group, "Representation").length;
       group.children = group.children.filter((child) => !clear.has(child));
       if (before && !childrenOf(group, "Representation").length) period.children = period.children.filter((child) => child !== group);
     }
   }
-  return any;
+  return found;
+}
+
+/**
+ * Leaves out subtitles of an introduction that the film after it does not have. A trailer the
+ * service puts there may come in twenty languages, and a player lists them all for the film.
+ */
+function dropForeignSubtitles(mpd: Element, film: ReadonlySet<Element>): void {
+  const periods = childrenOf(mpd, "Period");
+  const first = periods.findIndex((period) => film.has(period));
+  const subtitles = (period: Element) => childrenOf(period, "AdaptationSet").filter((group) => {
+    const variant = childrenOf(group, "Representation")[0];
+    const of = (name: string) => variant?.attrs.get(name) ?? group.attrs.get(name) ?? "";
+    return /^text\b/i.test(group.attrs.get("contentType") ?? "") || /^(?:text\/|application\/ttml)/i.test(of("mimeType")) || /^\s*(?:stpp|wvtt)/i.test(of("codecs"));
+  });
+  const nameOf = (group: Element) => JSON.stringify([
+    group.attrs.get("lang")?.toLowerCase() ?? "",
+    ...childrenOf(group, "Role").map((role) => role.attrs.get("value") ?? "").sort(),
+  ]);
+  const offered = new Set(periods.slice(Math.max(0, first)).flatMap(subtitles).map(nameOf));
+  for (const period of periods.slice(0, Math.max(0, first))) {
+    const foreign = new Set<Element | string>(subtitles(period).filter((group) => !offered.has(nameOf(group))));
+    period.children = period.children.filter((child) => !foreign.has(child));
+  }
+}
+
+function useFairPlay(mpd: Element): void {
+  const visit = (element: Element) => {
+    const protections = childrenOf(element, "ContentProtection");
+    if (!protections.length) return;
+    const common = protections.find((entry) => entry.attrs.get("schemeIdUri")?.toLowerCase() === COMMON_ENCRYPTION);
+    if (!common || common.attrs.get("value")?.toLowerCase() !== "cbcs") {
+      throw new ManifestRefused("The description is not protected by FairPlay.");
+    }
+    element.children = element.children.filter((child) => (
+      typeof child === "string" || child.local !== "ContentProtection" || child === common
+    ));
+    element.children.push({
+      name: "ContentProtection",
+      local: "ContentProtection",
+      attrs: new Map([["schemeIdUri", FAIRPLAY], ["value", "cbcs"]]),
+      children: [],
+    });
+  };
+  const walk = (element: Element) => {
+    visit(element);
+    for (const child of childrenOf(element)) walk(child);
+  };
+  walk(mpd);
 }
 
 export interface RewrittenManifest {
@@ -200,10 +249,12 @@ export interface RewrittenManifest {
   addressOf(entry: string, rest: readonly string[]): string | undefined;
 }
 
-export function rewriteDashManifest(xml: string, address: string, prefix: string): RewrittenManifest {
+export function rewriteDashManifest(xml: string, address: string, prefix: string, drm?: "widevine" | "fairplay"): RewrittenManifest {
   const mpd = clean(parse(xml))!;
   if (mpd.attrs.get("type") === "dynamic") throw new ManifestRefused("A live broadcast is not supported.");
-  const encrypted = keepProtected(mpd);
+  const film = keepProtected(mpd);
+  dropForeignSubtitles(mpd, film);
+  if (drm === "fairplay") useFairPlay(mpd);
   const entries: Entry[] = [];
   const add = (entry: Entry): string => `${prefix}/${entries.push(entry) - 1}`;
   const fixed = (reference: string, base: string) => {
@@ -248,7 +299,7 @@ export function rewriteDashManifest(xml: string, address: string, prefix: string
   };
   walk(mpd, address);
   if (!variants) throw new ManifestRefused("The description holds nothing to play.");
-  if (!encrypted) throw new ManifestRefused("The description names no protection.");
+  if (!film.size) throw new ManifestRefused("The description names no protection.");
 
   const segments = (element: Element, base: string, reach: Reach, shared: boolean) => {
     for (const [name, value] of element.attrs) {

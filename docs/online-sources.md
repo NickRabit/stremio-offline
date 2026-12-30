@@ -40,7 +40,7 @@ the television apps leave the source out.
 | Browser | Protection | Format |
 | --- | --- | --- |
 | Chrome, Edge, Firefox | Widevine | DASH |
-| Safari | FairPlay | HLS |
+| Safari | FairPlay | HLS or DASH |
 
 Browsers hand their protection only to a page opened over HTTPS or on `localhost`.
 Opened over plain `http://nas:8080`, the app shows a note in place of the source.
@@ -93,8 +93,15 @@ licence request. A segment, playlist or certificate on another host than
 Both are optional, and so is `expiresAt`: once it has passed, the server asks the
 addon again before the next licence.
 
+When the service puts something else before the film, such as a trailer, `leadIn` says how
+many seconds it takes (600 at most). The player then counts the position, the length and an
+addon's subtitles from the film itself, so a remembered position holds even when the next
+trailer is longer. Only the web player reads it; the TV apps count from the start of what
+the service sends.
+
 The picture has to be encrypted: a description or a variant list that marks no picture
 as protected is refused. A clear introduction, clear sound and clear subtitles are fine.
+Subtitles of a clear introduction are offered only in the languages the film has too.
 
 Widevine comes as DASH. For FairPlay the answer has `"drm": "fairplay"`,
 `"protocol": "hls"`, a master playlist in `manifestUrl` and the service's certificate
@@ -108,7 +115,18 @@ in `license.certificateUrl`, which is required:
 }
 ```
 
-The licence exchange carries raw bytes both ways. Playlists have to be of a finished
+The licence exchange carries raw bytes both ways. A service that wants them in JSON is
+named by `"exchange": "json"` in `license`, for FairPlay over DASH only: the server then sends
+`{"assetId": "<key id, 32 hex digits>", "spc": "<base64>"}` and expects
+`{"ckc": "<base64>"}`. The player tells it the key id in `?key=` of the licence address.
+
+FairPlay may also come as `"protocol": "dash"`, when the description is encrypted with
+`cbcs` and the source lists `{"drm": "fairplay", "protocol": "dash"}` among its
+`variants`. Safari plays it through the same engine as other browsers. The Apple TV app
+plays HLS only and does not offer such a source: in what the server passes on, `drm` names
+only the protections that come in their usual format.
+
+Playlists have to be of a finished
 film, and their keys FairPlay ones (`skd://`). The name of such a key reaches the
 browser unchanged, because the key exchange needs it. An addon must not offer a film
 whose key name carries a token.

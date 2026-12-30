@@ -358,7 +358,7 @@ export interface Stream {
   shuffle?: true;
   subtitles?: Subtitle[]; audioLanguages?: string[]; subtitleLanguages?: string[]; audioLanguagesGuessed?: boolean; addonKey?: string; addonName?: string;
   behaviorHints?: { notWebReady?: boolean; filename?: string; videoSize?: number; bingeGroup?: string };
-  online?: { version: 1; kind: "online-clear" | "online-drm"; provider: string; assetId: string; sourceId: string; drm?: OnlineDrm[] };
+  online?: { version: 1; kind: "online-clear" | "online-drm"; provider: string; assetId: string; sourceId: string; drm?: OnlineDrm[]; variants?: OnlineVariant[] };
   /** Plays only while the service is online; `kind` is "online" where this browser can play it. */
   onlineOnly?: true;
   /** The same source's handle in every session, minted by the server: a position stored with it
@@ -867,8 +867,10 @@ export interface PlaybackFacts {
 export interface SegmentRange { start: number; end: number }
 export interface IntroSegments { intro?: SegmentRange; recap?: SegmentRange; outro?: SegmentRange }
 export type OnlineDrm = "widevine" | "fairplay";
+export type OnlineProtocol = "dash" | "hls";
+export interface OnlineVariant { drm: OnlineDrm; protocol: OnlineProtocol }
 /** Where the browser's own protection finds an online film, all of it on this server. */
-export interface OnlineAccess { drm: OnlineDrm; protocol: "dash" | "hls"; manifestUrl: string; licenseUrl: string; certificateUrl?: string }
+export interface OnlineAccess { drm: OnlineDrm; protocol: OnlineProtocol; manifestUrl: string; licenseUrl: string; certificateUrl?: string; /** Seconds of something else before the film itself. */ leadIn?: number }
 export interface PlaybackSession {
   /** An encrypted film played by the browser's own protection. The server only passes it on:
    *  nothing about it can be converted, and its tracks are known once it is loaded. */
@@ -881,7 +883,8 @@ export interface PlaybackSession {
   quality: number | null; limit?: number; sidecarUrl?: string; subtitleIds?: Record<string, string>;
   chapters?: PlaybackChapter[]; playing?: PlaybackFacts;
   copy?: { video: boolean; audio: boolean };
-  /** Film time of the stream's first frame, when a copied picture starts on the keyframe before `offset`. */
+  /** Film time of the stream's first frame, when a copied picture starts on the keyframe before `offset`.
+   *  Below zero when an online service plays something else before the film. */
   streamStart?: number;
   /** `url` addresses a playlist, so the element cannot simply be handed it. */
   playlist?: boolean;

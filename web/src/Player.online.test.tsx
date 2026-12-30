@@ -100,7 +100,7 @@ afterEach(() => {
 describe("an online film in the player", () => {
   it("starts under the protection of this browser and ends with the player", async () => {
     await render();
-    expect(starts).toEqual([{ sourceId: "o1", drm: "fairplay" }]);
+    expect(starts).toEqual([{ sourceId: "o1", drm: "fairplay", protocol: "hls" }]);
     expect(engine().access).toMatchObject({ drm: "fairplay", manifestUrl: "/api/online/s1/manifest.m3u8", certificateUrl: "/api/online/s1/certificate" });
     expect(host.querySelector("video")!.controls).toBe(false);
     expect(host.textContent).toContain(en["player.mode.online"]);
@@ -109,6 +109,20 @@ describe("an online film in the player", () => {
     expect(requests).toContain("DELETE /api/online/s1");
     expect(requests.some((request) => request.includes("/api/playback"))).toBe(false);
     expect(state.live).toBe(0);
+  });
+
+  it("starts the exact FairPlay DASH variant an addon offered", async () => {
+    startAnswer = () => json({
+      id: "s1", drm: "fairplay", protocol: "dash", manifestUrl: "/api/online/s1/dash/film/manifest.mpd",
+      licenseUrl: "/api/online/s1/license", certificateUrl: "/api/online/s1/certificate",
+    }, 201);
+    const stream: Stream = {
+      ...online,
+      online: { ...online.online!, variants: [{ drm: "fairplay", protocol: "dash" }] },
+    };
+    await render({ stream });
+    expect(starts).toEqual([{ sourceId: "o1", drm: "fairplay", protocol: "dash" }]);
+    expect(engine().access).toMatchObject({ drm: "fairplay", protocol: "dash", certificateUrl: "/api/online/s1/certificate" });
   });
 
   it("offers no quality, no saving and no download", async () => {
@@ -225,6 +239,40 @@ describe("an online film in the player", () => {
     await settle();
     expect(starts).toHaveLength(2);
     expect(engine().options.startAt).toBe(600);
+  });
+
+  it("counts from the film itself, however long the service plays something else before it", async () => {
+    let leadIn = 44.96, made = 0;
+    startAnswer = () => json({ id: `s${++made}`, drm: "fairplay", protocol: "dash", manifestUrl: "/m.mpd", licenseUrl: "/l", certificateUrl: "/c", leadIn }, 201);
+    const addon = { subtitleId: "a1", lang: "de", url: "https://example.com/a.srt" } as unknown as Subtitle;
+    state.tracks = { audio: [track(0, "en")], audioTrack: 0, subtitles: [] };
+    await render({ startAtSeconds: 600, subtitles: [addon], subtitleLanguage: "de" });
+    expect(engine().options.startAt).toBeCloseTo(644.96, 2);
+    const video = host.querySelector("video")!;
+    Object.defineProperty(video, "duration", { configurable: true, value: 1044.96 });
+    Object.defineProperty(video, "paused", { configurable: true, value: false });
+    await act(async () => {
+      video.dispatchEvent(new Event("loadedmetadata")); video.dispatchEvent(new Event("durationchange", { bubbles: true }));
+      video.dispatchEvent(new Event("playing", { bubbles: true }));
+    });
+    expect(video.currentTime).toBeCloseTo(644.96, 2);
+    expect(host.querySelector(".timeline-bar")!.getAttribute("aria-valuemax")).toBe("1000");
+    expect(host.querySelector("track")?.getAttribute("src")).toContain("offset=-44.960");
+    await act(async () => { video.currentTime = 744.96; video.dispatchEvent(new Event("timeupdate", { bubbles: true })); });
+    expect(host.querySelector(".timeline-bar")!.getAttribute("aria-valuenow")).toBe("700");
+    // The next playback comes with another trailer; the place in the film stays.
+    leadIn = 29.96;
+    await act(async () => engine().options.onFailure({ kind: "network", code: 1002 }));
+    await settle();
+    expect(starts).toHaveLength(2);
+    expect(engine().options.startAt).toBeCloseTo(729.96, 2);
+  });
+
+  it("plays what comes before the film when it starts from the beginning", async () => {
+    startAnswer = () => json({ id: "s1", drm: "fairplay", protocol: "dash", manifestUrl: "/m.mpd", licenseUrl: "/l", certificateUrl: "/c", leadIn: 44.96 }, 201);
+    await render();
+    expect(engine().options.startAt).toBe(0);
+    expect(host.querySelector("video")!.currentTime).toBe(0);
   });
 
   it("keeps the tracks picked by hand when a new playback lists them in another order", async () => {

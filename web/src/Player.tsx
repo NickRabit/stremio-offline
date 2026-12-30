@@ -1404,8 +1404,10 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   /** Film time the element stands at. On its way to a place inside the stream it counts as there already. */
   const filmTime = (video: HTMLVideoElement) => {
     if (video.currentTime >= startInsideRef.current - 0.25) startInsideRef.current = 0;
-    return offsetRef.current + Math.max(video.currentTime, startInsideRef.current);
+    return Math.max(0, offsetRef.current + Math.max(video.currentTime, startInsideRef.current));
   };
+  /** Where a place in the film lies on an element that plays it directly. */
+  const directTime = (film: number) => film - offsetRef.current;
   const moveInside = (video: HTMLVideoElement, relative: number) => { startInsideRef.current = 0; video.currentTime = relative; };
   const showTime = (value: number) => { timeRef.current = value; setTime(value); };
   const nudgeSubtitlesRef = useRef((_by: number) => {});
@@ -1553,7 +1555,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     }
     sessionRef.current = next.id; modeRef.current = next.mode;
     const start = next.streamStart ?? next.offset;
-    offsetRef.current = start; startInsideRef.current = Math.max(0, next.offset - start);
+    offsetRef.current = start; startInsideRef.current = next.mode === "direct" ? 0 : Math.max(0, next.offset - start);
     audioPreferenceRef.current = next.audioTracks[next.audioTrack]?.language ?? audioPreferenceRef.current;
     const chosenSubtitleLanguage = next.subtitleTrack !== null ? next.subtitleTracks[next.subtitleTrack]?.language : undefined;
     const chosenIsSecond = Boolean(secondSubtitleCode) && languageCode(chosenSubtitleLanguage) === secondSubtitleCode;
@@ -1566,7 +1568,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     if (next.duration) { probeDurationRef.current = next.duration; setDuration(next.duration); }
     if (next.subtitleIds) setSubtitleIds(next.subtitleIds);
     attach(next.url, next.mode, autoplay && !seatRef.current.party, Boolean(next.playlist), next.mode === "direct" ? undefined : startInsideRef.current,
-      next.online && { access: next.online, startAt: directStart ?? 0 });
+      // From the very beginning, what the service plays before the film is played too.
+      next.online && { access: next.online, startAt: directStart ? directTime(directStart) : 0 });
     seatRef.current.opened();
   };
 
@@ -1660,9 +1663,9 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
           if (disposed || attached !== attachSeqRef.current) return;
           directStartRef.current = 0;
           // The same for a session that did not know how long the film is.
-          const at = from < (video.duration || Infinity) ? from : 0;
+          const at = directTime(from) < (video.duration || Infinity) ? from : 0;
           if (!at) { intendedStartRef.current = 0; setResumedFrom(0); }
-          video.currentTime = at; showTime(at);
+          video.currentTime = at && directTime(at); showTime(at);
         };
         if (video.readyState >= 1) move(); else video.addEventListener("loadedmetadata", move, { once: true });
       }
@@ -1776,7 +1779,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     if (bounded < previous) updateReplay(null);
     // A forced restart may be an escalation away from direct play, so it must reach the server.
     if (modeRef.current === "direct" && !forceRestart && !seekInFlightRef.current && !recoveryInFlightRef.current) {
-      video.currentTime = bounded;
+      video.currentTime = directTime(bounded);
       void moveSidecar(bounded);
       return;
     }
@@ -1927,7 +1930,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
           const moveDirect = () => {
             if (attached !== sourceEpochRef.current) return;
             directStartRef.current = 0;
-            const current = videoRef.current; if (current) current.currentTime = recoveredDirectAt!; showTime(recoveredDirectAt!);
+            const current = videoRef.current; if (current) current.currentTime = directTime(recoveredDirectAt!); showTime(recoveredDirectAt!);
           };
           if (videoRef.current && videoRef.current.readyState >= 1) moveDirect();
           else videoRef.current?.addEventListener("loadedmetadata", moveDirect, { once: true });
@@ -2315,7 +2318,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       // Only the stream this attached; a later one has its own timeline.
       if (attached !== sourceEpochRef.current) return;
       directStartRef.current = 0;
-      const current = videoRef.current; if (current) current.currentTime = at; showTime(at);
+      const current = videoRef.current; if (current) current.currentTime = directTime(at); showTime(at);
     };
     if (videoRef.current && videoRef.current.readyState >= 1) moveDirect();
     else videoRef.current?.addEventListener("loadedmetadata", moveDirect, { once: true });
@@ -3515,7 +3518,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
           const absolute = filmTime(event.currentTarget);
           const tick = { position: absolute, at: Date.now() };
           if (modeRef.current === "direct" && event.currentTarget.ended
-            && endedByJump(lastTickRef.current, { ...tick, duration: event.currentTarget.duration, rate: event.currentTarget.playbackRate })) {
+            && endedByJump(lastTickRef.current, { ...tick, duration: event.currentTarget.duration + offsetRef.current, rate: event.currentTarget.playbackRate })) {
             cutShortAtRef.current = lastTickRef.current.position;
             return;
           }
@@ -3534,7 +3537,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
           }
           const previousPosition = previousPositionRef.current;
           const currentSegment = activeSegment(segments, absolute);
-          if (skipSegmentsAuto && !pausedRef.current && currentSegment
+          if (skipSegmentsAuto && !pausedRef.current && currentSegment && event.currentTarget.currentTime >= directTime(0)
             && (currentSegment.kind === "intro" || currentSegment.kind === "recap")
             && !autoSkippedRef.current.has(currentSegment.kind)
             && previousPosition < currentSegment.range.start + 1) {
@@ -3551,7 +3554,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
           reportRef.current = { position: absolute, duration: duration || probeDurationRef.current };
           if (scrub === null && !seekingRef.current) showTime(absolute);
         }}
-        onDurationChange={(event) => { const value = event.currentTarget.duration; if (Number.isFinite(value) && modeRef.current === "direct") setDuration(value); }}
+        onDurationChange={(event) => { const value = event.currentTarget.duration; if (Number.isFinite(value) && modeRef.current === "direct") setDuration(value + offsetRef.current); }}
         onWaiting={noteStall} onPlaying={() => {
           playedRef.current = true; stalledCopyRef.current = false;
           // An online piece that always fails would otherwise ask for a new playback and licence for ever.
