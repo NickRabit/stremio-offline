@@ -15,11 +15,14 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import cz.stremiooffline.tv.data.FavoriteFilter
+import cz.stremiooffline.tv.data.FavoritesPage
 import cz.stremiooffline.tv.data.ListOwner
 import cz.stremiooffline.tv.data.ListSource
 import cz.stremiooffline.tv.data.ListSummary
 import cz.stremiooffline.tv.ui.FakeTvApi
 import cz.stremiooffline.tv.ui.components.TagOpenCatalogue
+import cz.stremiooffline.tv.ui.favorites.favoritesFilterTag
 import cz.stremiooffline.tv.ui.lists.TagListsPin
 import org.junit.After
 import org.junit.Before
@@ -101,6 +104,26 @@ class EmptyPagesTest {
     openList(list(ListSource(kind = "mdblist", url = "https://mdblist.com/lists/ada/weekend")))
     compose.onNodeWithTag(TagOpenCatalogue).assertDoesNotExist()
     compose.onNodeWithTag(TagListsPin).assertIsFocused()
+  }
+
+  @Test
+  fun `an empty list of somebody else offers nothing to fill it with`() {
+    openList(list().copy(own = false, owner = ListOwner("bob", "Bob")))
+    compose.onNodeWithTag(TagOpenCatalogue).assertDoesNotExist()
+    compose.onNodeWithTag(TagListsPin).assertIsFocused()
+  }
+
+  @Test
+  fun `a refresh that takes the button away hands the remote to the filter`() {
+    val api = FakeTvApi()
+    walk(Section.Favorites, api)
+    compose.onNodeWithTag(TagOpenCatalogue).performKeyInput { pressKey(Key.DirectionCenter) }
+    compose.waitForIdle()
+    api.favoritesValue = FavoritesPage(emptyList(), 0, false, partial = true)
+    scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagOpenCatalogue).assertDoesNotExist()
+    compose.onNodeWithTag(favoritesFilterTag(FavoriteFilter.All)).assertIsFocused()
   }
 
   @Test

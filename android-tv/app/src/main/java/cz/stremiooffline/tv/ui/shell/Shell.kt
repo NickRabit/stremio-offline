@@ -676,7 +676,7 @@ fun Shell(
   }
 
   // Where the button of an empty page led to the catalogue from; Back goes there again.
-  var catalogueFrom by remember { mutableStateOf<Section?>(null) }
+  var catalogueFrom by rememberSaveable { mutableStateOf<Section?>(null) }
   LaunchedEffect(current) { if (current != Section.Catalog && current != Section.Search) catalogueFrom = null }
 
   // A detail or the player covers the section it was opened from; the hidden section's own Back
@@ -1375,7 +1375,11 @@ private fun Rail(
       .fillMaxHeight()
       .width(CollapsedRail)
       .onPreviewKeyEvent { event ->
-        if (event.type == KeyEventType.KeyDown && (event.key == Key.DirectionUp || event.key == Key.DirectionDown)) onKept(true)
+        if (event.type == KeyEventType.KeyDown) when (event.key) {
+          Key.DirectionUp, Key.DirectionDown -> onKept(true)
+          // Wanted in the page, which may have nothing to focus yet.
+          Key.DirectionRight -> onKept(false)
+        }
         false
       }
       .background(Brush.horizontalGradient(listOf(Tokens.Bg, Tokens.Bg, Color.Transparent)))

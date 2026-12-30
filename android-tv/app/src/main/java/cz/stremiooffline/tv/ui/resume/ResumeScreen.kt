@@ -86,7 +86,8 @@ fun ResumeRoute(
   val state = viewModel.state
   val gridFocus = remember { FocusRequester() }
   val catalogueFocus = remember { FocusRequester() }
-  val offersCatalogue = LocalOpenCatalogue.current != null && state.filter == ResumeFilter.All && !state.partial
+  val offersCatalogue = LocalOpenCatalogue.current != null && state.items.isEmpty() && !state.error &&
+    state.filter == ResumeFilter.All && !state.partial
   val filterFocus = remember { ResumeFilter.entries.associateWith { FocusRequester() } }
   val cardFocus = remember { mutableMapOf<String, FocusRequester>() }
   // Read while composing: a closing detail first hands focus to the first card, which would then
@@ -94,11 +95,11 @@ fun ResumeRoute(
   val selectedKey = viewModel.selectedKey
 
   // The remembered card takes focus once the rows land; an empty filter leaves the remote on its chip.
-  LaunchedEffect(state.loading, state.filter, state.items.size, restoreToken, refreshToken) {
+  LaunchedEffect(state.loading, state.filter, state.items.size, offersCatalogue, restoreToken, refreshToken) {
     if (state.loading) return@LaunchedEffect
     val keys = state.items.map { it.key }
     if (keys.isEmpty()) {
-      val wanted = if (offersCatalogue && !state.error) catalogueFocus else filterFocus.getValue(state.filter)
+      val wanted = if (offersCatalogue) catalogueFocus else filterFocus.getValue(state.filter)
       runCatching { wanted.requestFocus() }
       return@LaunchedEffect
     }

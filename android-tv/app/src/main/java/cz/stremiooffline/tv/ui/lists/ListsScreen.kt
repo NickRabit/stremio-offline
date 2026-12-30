@@ -76,8 +76,9 @@ fun ListsRoute(
   val state = viewModel.state
   val pinFocus = remember { FocusRequester() }
   val catalogueFocus = remember { FocusRequester() }
-  // A linked list is filled where it comes from.
-  val offersCatalogue = LocalOpenCatalogue.current != null && state.items.isEmpty() && state.opened?.source == null
+  // A linked list is filled where it comes from, and a shared one by its owner.
+  val offersCatalogue = LocalOpenCatalogue.current != null && state.items.isEmpty() &&
+    state.opened?.let { it.own && it.source == null } == true
   val gridFocus = remember { FocusRequester() }
   val firstPosterFocus = remember { FocusRequester() }
   val openedItemFocus = remember { FocusRequester() }

@@ -194,6 +194,22 @@ class HomeStartTest {
   }
 
   @Test
+  fun `Right pressed before there is a row still leads to the first card`() {
+    val api = FakeTvApi()
+    val answer = CompletableDeferred<Unit>()
+    api.homeGates[emptyList()] = answer
+    api.homeHandler = { asked -> if (asked.isEmpty()) HomeResponseDto(order = listOf(HomeOrderEntry("resume"))) else resumeRow("k1") }
+    openHome(api)
+    compose.onNodeWithTag(railTag(Section.Home)).requestFocus()
+    compose.onNodeWithTag(railTag(Section.Home)).performKeyInput { pressKey(Key.DirectionDown) }
+    compose.onNodeWithTag(railTag(Section.Catalog)).performKeyInput { pressKey(Key.DirectionRight) }
+
+    answer.complete(Unit)
+    compose.waitForIdle()
+    compose.onNodeWithTag(homeCardTag("k1")).assertIsFocused()
+  }
+
+  @Test
   fun `picking Home on the rail hands the remote to its first card`() {
     val api = FakeTvApi()
     api.homeHandler = { asked -> if (asked.isEmpty()) HomeResponseDto(order = listOf(HomeOrderEntry("resume"))) else resumeRow("k1") }
