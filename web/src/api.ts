@@ -444,7 +444,7 @@ export const api = {
   seasonRatings: (id: string, season: number, signal?: AbortSignal) =>
     request<SeasonRatings>(`/api/meta/series/${encodeURIComponent(id)}/seasons/${season}/ratings`, { signal }),
   filmSeries: (type: string, id: string, language?: string, signal?: AbortSignal) => request<FilmSeriesResponse>(`/api/meta/${encodeURIComponent(type)}/${encodeURIComponent(id)}/film-series${language ? `?${q({ language })}` : ""}`, { signal }),
-  lists: () => request<{ lists: ListSummary[]; available: boolean; mdblist: boolean; tmdb: boolean }>("/api/lists"),
+  lists: () => request<{ lists: ListSummary[]; available: boolean; mdblist: boolean; tmdb: boolean; syncedAt?: string }>("/api/lists"),
   createList: (body: {
     name?: string;
     description?: string;
@@ -453,7 +453,7 @@ export const api = {
   }) =>
     request<ListSummary & { fetched?: { skipped: number; truncated: boolean } }>("/api/lists", { method: "POST", body: JSON.stringify(body) }),
   list: (id: string, offset = 0, limit = 60) =>
-    request<{ list: ListSummary; items: ListItemView[]; total: number }>(`/api/lists/${encodeURIComponent(id)}?${q({ offset, limit })}`),
+    request<{ list: ListSummary; items: ListItemView[]; total: number; syncedAt?: string }>(`/api/lists/${encodeURIComponent(id)}?${q({ offset, limit })}`),
   updateList: (id: string, patch: { name?: string; description?: string | null; sort?: ListSort; shares?: string[]; source?: null }) =>
     request<ListSummary>(`/api/lists/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) }),
   /** What the phone app will be told when it keeps this list. Refused for an account that may not save to a device. */
@@ -746,7 +746,7 @@ export const api = {
   /** The one Favourites list: library stars, catalogue stars and media-server stars merged.
    *  `partial` says a media server could not be read, so the local stars are all there is. */
   favoritesList: (options: { filter?: FavoriteFilter; skip?: number; limit?: number } = {}) =>
-    request<{ items: FavoriteItem[]; total: number; pending: boolean; partial?: boolean }>(`/api/favorites?${q({
+    request<{ items: FavoriteItem[]; total: number; pending: boolean; partial?: boolean; syncedAt?: string }>(`/api/favorites?${q({
       filter: options.filter && options.filter !== "all" ? options.filter : undefined,
       skip: options.skip || undefined,
       limit: options.limit ?? 60,

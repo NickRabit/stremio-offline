@@ -46,6 +46,24 @@ final class PagesAndAddressTests: XCTestCase {
         XCTAssertEqual(Navigation(account: ordinary, preferences: Preferences(["startView": "library"]), restricted: true).start, .library)
     }
 
+    func testPocketNavigationAddsOnlyWhatThePocketCanDraw() {
+        let ordinary = Account(["username": "ada"])
+        let pocket = Navigation(account: ordinary, preferences: Preferences(), restricted: false, pocket: true)
+        XCTAssertEqual(pocket.bar, [.home, .library, .downloads])
+        XCTAssertEqual(pocket.more, [.resume, .favorites, .lists])
+        XCTAssertEqual(pocket.side, [.home, .library, .resume, .favorites, .lists, .downloads])
+
+        let child = Account(["username": "kid", "child": true, "catalogue": true])
+        let little = Navigation(account: child, preferences: Preferences(), restricted: false, pocket: true)
+        XCTAssertEqual(little.bar, [.home, .catalog, .library, .downloads])
+        XCTAssertEqual(little.side, little.bar)
+        XCTAssertTrue(little.more.isEmpty)
+
+        let noCatalogue = Account(["username": "kid", "child": true])
+        let plain = Navigation(account: noCatalogue, preferences: Preferences(), restricted: false, pocket: true)
+        XCTAssertEqual(plain.bar, [.home, .library, .downloads])
+    }
+
     func testEveryPageHasATextAndAnIcon() {
         for page in Page.allCases {
             XCTAssertTrue(texts.has(page.title), page.title)

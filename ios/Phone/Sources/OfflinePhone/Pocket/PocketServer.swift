@@ -94,6 +94,10 @@ public final class PocketServer: @unchecked Sendable {
         case ("GET", "addons"), ("GET", "catalogs"), ("GET", "watchlist"), ("GET", "source-profiles"): return .json([])
         case ("GET", "languages"), ("GET", "views"): return .json(store.read(parts[0]))
         case ("GET", "home") where rest.isEmpty: return .json(home(request))
+        case ("GET", "resume") where rest.isEmpty: return .json(resumeIndex(request.query))
+        case ("GET", "favorites") where rest.isEmpty: return .json(favoriteIndex(request.query))
+        case ("GET", "lists") where rest.isEmpty: return .json(listIndex())
+        case ("GET", "lists") where rest.count == 1: return listPage(rest[0], request.query)
         case ("GET", "local-streams") where rest.count == 2: return .json(.array(copies(rest[0], rest[1])))
         case ("GET", "meta") where rest.count == 5 && rest[2] == "seasons" && rest[4] == "ratings": return facts(rest)
         case ("GET", "meta") where rest.count == 2 || (rest.count == 3 && rest[2] == "extras"): return about(rest)
@@ -593,6 +597,87 @@ public final class PocketServer: @unchecked Sendable {
                 .with("progress", shownPlace(.null)).with("updatedAt", .string(title.addedAt)).with("forgetKeys", [])))
         }
         return found.map(\.card)
+    }
+
+    private func resumeIndex(_ query: [String: String]) -> JSON {
+        let asked = query["filter"] ?? ""
+        let filter = ["movies", "series"].contains(asked) ? asked : "all"
+        let cards = resume(store.ready).filter { card in
+            guard filter != "all" else { return true }
+            let type = card["identity"]["type"].text ?? (card["season"].isNull ? "movie" : "series")
+            return type == (filter == "movies" ? "movie" : "series")
+        }
+        let skip = max(0, query["skip"].flatMap(Int.init) ?? 0)
+        let limit = pageLimit(query, most: 120)
+        return ["items": .array(Array(cards.dropFirst(skip).prefix(limit))), "total": .number(Double(cards.count)), "pending": false]
+    }
+
+    private func favoriteIndex(_ query: [String: String]) -> JSON {
+        let copy = store.read("copy-favorites")
+        guard let at = copy["at"].text, copy["items"].list != nil else {
+            return ["items": [], "total": 0, "pending": false]
+        }
+        let asked = query["filter"] ?? "all"
+        let filter = ["all", "movies", "series", "library", "catalog", "remote"].contains(asked) ? asked : "all"
+        let lookup = PocketPlayable(store.ready)
+        let clean = copy["items"].items.compactMap { PocketSnapshots.favorite($0, store: store) }
+        let kept = clean.filter { item in
+            switch filter {
+            case "movies":
+                if item["kind"].string == "library" { return item["title"]["type"].string == "movie" }
+                if item["kind"].string == "remote" { return item["itemType"].string == "movie" }
+                return item["type"].string == "movie"
+            case "series":
+                if item["kind"].string == "library" { return item["title"]["type"].string == "series" }
+                if item["kind"].string == "remote" { return ["series", "episode"].contains(item["itemType"].string ?? "") }
+                return item["type"].string == "series"
+            case "library", "catalog", "remote":
+                return item["kind"].string == filter || (filter == "catalog" && item["kind"].string == "library" && !item["catalogId"].isNull)
+            default:
+                return true
+            }
+        }
+        let skip = max(0, query["skip"].flatMap(Int.init) ?? 0)
+        let limit = pageLimit(query, most: 120)
+        let items = kept.dropFirst(skip).prefix(limit).map { item -> JSON in
+            lookup.dressed(item, lookup.favorite(item))
+        }
+        return ["items": .array(Array(items)), "total": .number(Double(kept.count)), "pending": false, "syncedAt": .string(at)]
+    }
+
+    private func listIndex() -> JSON {
+        let copy = store.read("copy-lists")
+        guard let at = copy["at"].text, copy["lists"].list != nil else {
+            return ["lists": [], "available": false, "mdblist": false, "tmdb": false]
+        }
+        let lookup = PocketPlayable(store.ready)
+        let lists = copy["lists"].items.compactMap { item -> JSON? in
+            guard let clean = PocketSnapshots.listSummary(item, store: store), let id = clean["id"].text else { return nil }
+            let posters = copy["items"][id]["items"].items.lazy.compactMap { lookup.dressed($0, lookup.item($0))["poster"].text }.prefix(4)
+            return clean.with("editable", false).with("posters", .array(posters.map(JSON.string)))
+        }
+        return ["lists": .array(lists), "available": true, "mdblist": false, "tmdb": false, "syncedAt": .string(at)]
+    }
+
+    private func listPage(_ id: String, _ query: [String: String]) -> PocketAnswer {
+        let copy = store.read("copy-lists")
+        guard let summary = copy["lists"].items.first(where: { $0["id"].string == id }),
+              let clean = PocketSnapshots.listSummary(summary, store: store),
+              let saved = copy["items"][id].fields, let at = saved["at"]?.text, let rows = saved["items"]?.list else { return .missing }
+        let lookup = PocketPlayable(store.ready)
+        let all = rows.compactMap { PocketSnapshots.listItem($0, store: store) }.map { item -> JSON in
+            lookup.dressed(item, lookup.item(item))
+        }
+        let offset = max(0, query["offset"].flatMap(Int.init) ?? 0)
+        let limit = pageLimit(query, most: 200)
+        return .json(["list": clean.with("editable", false),
+                      "items": .array(Array(all.dropFirst(offset).prefix(limit))), "total": .number(Double(all.count)),
+                      "syncedAt": .string(at)])
+    }
+
+    private func pageLimit(_ query: [String: String], most: Int) -> Int {
+        let asked = query["limit"].flatMap(Int.init) ?? 0
+        return min(most, max(1, asked == 0 ? 60 : asked))
     }
 
     private func shownPlace(_ row: JSON) -> JSON {

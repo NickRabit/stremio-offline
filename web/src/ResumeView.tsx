@@ -1,5 +1,6 @@
 import { History } from "lucide-react";
 import { Empty, LoadMore, ShapeToggle } from "./app-chrome";
+import { useChildMode } from "./child-mode";
 import { FilterTabs } from "./FilterTabs";
 import { HomeCard, type HomeCardActions } from "./HomeCard";
 import { t } from "./i18n";
@@ -38,6 +39,7 @@ export function ResumeView({ filter, onFilter, items, busy, shape, onToggleShape
   failed?: boolean;
   onRetry?: () => void;
 }) {
+  const pocket = useChildMode().pocket === true;
   const empty = EMPTY[filter];
   return <div className="section-view">
     <div className="heading"><small>{t("home.eyebrow")}</small><h2>{t("resume.title")}</h2></div>
@@ -45,7 +47,7 @@ export function ResumeView({ filter, onFilter, items, busy, shape, onToggleShape
       <FilterTabs label={t("resume.title")} value={filter} onChange={onFilter}
         tabs={FILTERS.map((entry) => ({ value: entry.value, label: t(entry.label) }))}/>
       <ShapeToggle shape={shape} onToggle={onToggleShape}/>
-      {keep}
+      {!pocket && keep}
     </div>
     {busy && !items.length
       ? <div className="loading">{t("common.loading")}</div>
@@ -55,7 +57,7 @@ export function ResumeView({ filter, onFilter, items, busy, shape, onToggleShape
         ? <Empty icon={<History/>} title={t(empty.title)} text={t(empty.text)}/>
         : <>
           <div className={`browse-grid section-grid favorites-grid tile-shape-${shape}`}>
-            {items.map((card) => <HomeCard key={card.key} card={card} shape={shape} actions={actions} resumePlays={resumePlays}/>)}
+            {items.map((card) => <HomeCard key={card.key} card={card} shape={shape} actions={actions} resumePlays={resumePlays} pocket={pocket}/>)}
           </div>
           {hasMore && <LoadMore count={items.length} busy={busy} loading={loadingMore} onLoad={onLoadMore}/>}
         </>}

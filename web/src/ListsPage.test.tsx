@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { ChildModeProvider } from "./child-mode";
 import { ListsPage, TRAKT_POLL_MS } from "./ListsPage";
 import { readPlace, showPlace } from "./page-places";
 import { api } from "./api";
-import { setLocale } from "./i18n";
+import { localeTag, setLocale } from "./i18n";
 import { KeepListButton } from "./KeepListDialog";
 import { listenToPocket } from "./pocket";
 import type { ListItemView, ListSummary, SourceProfile } from "./types";
@@ -15,8 +16,8 @@ const list = (over: Partial<ListSummary> = {}): ListSummary => ({
   shares: [], ...over,
 });
 
-const item = (type: "movie" | "series", id: string, name: string): ListItemView => ({
-  type, id, name, addedAt: "2026-01-01T00:00:00.000Z", available: ["local"],
+const item = (type: "movie" | "series", id: string, name: string, over: Partial<ListItemView> = {}): ListItemView => ({
+  type, id, name, addedAt: "2026-01-01T00:00:00.000Z", available: ["local"], ...over,
 });
 
 let root: Root;
@@ -49,8 +50,17 @@ afterEach(() => {
 });
 
 const flush = async () => act(async () => { await new Promise((done) => setTimeout(done, 0)); });
-const render = async (onPinned = () => undefined, covered = false, sourceProfiles?: SourceProfile[]) => {
-  await act(async () => { root.render(<ListsPage covered={covered} sourceProfiles={sourceProfiles} shape="poster" onToggleShape={() => undefined} onOpenTitle={() => undefined} onPinned={onPinned}/>); });
+const render = async (
+  onPinned = () => undefined,
+  covered = false,
+  sourceProfiles?: SourceProfile[],
+  pocket = false,
+  onOpenTitle = () => undefined,
+) => {
+  const page = <ListsPage covered={covered} sourceProfiles={sourceProfiles} shape="poster" onToggleShape={() => undefined} onOpenTitle={onOpenTitle} onPinned={onPinned}/>;
+  await act(async () => {
+    root.render(pocket ? <ChildModeProvider child catalogue pocket>{page}</ChildModeProvider> : page);
+  });
   await flush();
 };
 const tile = (name: string) => [...host.querySelectorAll<HTMLButtonElement>(".list-tile .browse-open")]
@@ -61,6 +71,14 @@ const open = async (name: string) => {
 };
 const titleTile = (name: string) => [...host.querySelectorAll<HTMLElement>(".list-title-tile")]
   .find((element) => element.querySelector("strong")?.textContent === name)!;
+const press = async (button: HTMLButtonElement, key: string) => {
+  button.focus();
+  await act(async () => {
+    button.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    button.click();
+    button.dispatchEvent(new KeyboardEvent("keyup", { key, bubbles: true, cancelable: true }));
+  });
+};
 const menuAction = async (name: string, action: string) => {
   const article = titleTile(name);
   await act(async () => { article.querySelector<HTMLButtonElement>(".browse-menu")!.click(); });
@@ -645,6 +663,130 @@ describe("ListsPage", () => {
     expect(api.deleteList).toHaveBeenCalledWith("lst_own");
     expect(host.querySelector(".lists-view:not(.list-detail-view)")).not.toBeNull();
     expect(host.querySelector(".list-detail-view")).toBeNull();
+  });
+
+  it("is read only in the pocket, on the overview and inside a list", async () => {
+    const own = list({ count: 1, source: { kind: "trakt", syncedAt: "2026-12-29T17:40:00.000Z" } as ListSummary["source"] });
+    vi.spyOn(api, "lists").mockResolvedValue({
+      available: true, mdblist: true, tmdb: true, syncedAt: "2026-12-29T17:40:00.000Z", lists: [own],
+    });
+    vi.spyOn(api, "list").mockResolvedValue({
+      list: own, items: [item("movie", "tt1", "Heat", { here: { path: "Films/Heat.mkv", folder: false } })],
+      total: 1, syncedAt: "2026-12-29T17:40:00.000Z",
+    });
+    await render(undefined, false, undefined, true);
+
+    expect(host.textContent).not.toContain("New list");
+    expect(host.textContent).not.toContain("Add from outside");
+    expect(host.querySelector(".browse-menu")).toBeNull();
+    await open("Weekend");
+
+    expect(host.querySelector(".list-linked-status")).not.toBeNull();
+    expect(host.querySelector(".list-linked-status a")).toBeNull();
+    expect(host.querySelector(".list-sort")).toBeNull();
+    expect(host.querySelector(".list-detail-actions button")).toBeNull();
+    expect(host.querySelector(".browse-menu")).toBeNull();
+    expect(host.textContent).not.toContain("Keep in this device");
+    expect(host.textContent).not.toContain("Pin to Home");
+    expect(host.textContent).not.toContain("Share");
+    expect(host.textContent).not.toContain("Edit");
+    expect(host.textContent).not.toContain("Delete list");
+  });
+
+  it("opens only saved list items, keeps their server order and names the local episodes", async () => {
+    const own = list({ count: 3 });
+    const unsaved = item("movie", "tt1", "Missing");
+    const saved = item("movie", "tt2", "Heat", { here: { path: "Films/Heat.mkv", folder: false } });
+    const show = item("series", "tt3", "Show", { here: { path: "Shows/Show", folder: true, episodes: 4 } });
+    vi.spyOn(api, "lists").mockResolvedValue({ available: true, mdblist: false, tmdb: false, lists: [own] });
+    vi.spyOn(api, "list").mockResolvedValue({ list: own, items: [unsaved, saved, show], total: 3 });
+    const onOpenTitle = vi.fn();
+    await render(undefined, false, undefined, true, onOpenTitle);
+    await open("Weekend");
+    const buttons = [...host.querySelectorAll<HTMLButtonElement>(".list-title-tile .browse-open")];
+
+    expect(buttons.map((button) => button.querySelector("strong")?.textContent)).toEqual(["Missing", "Heat", "Show"]);
+    expect(buttons[0]!.hasAttribute("disabled")).toBe(false);
+    expect(buttons[0]!.getAttribute("aria-disabled")).toBe("true");
+    expect(buttons[0]!.closest(".list-title-tile")?.classList.contains("pocket-unsaved")).toBe(true);
+    expect(buttons[0]!.textContent).toContain("Not saved in this device");
+    buttons[0]!.focus();
+    expect(document.activeElement).toBe(buttons[0]);
+    await act(async () => { buttons[0]!.click(); });
+    await press(buttons[0]!, " ");
+    expect(onOpenTitle).not.toHaveBeenCalled();
+
+    await press(buttons[1]!, "Enter");
+    expect(document.activeElement).toBe(buttons[1]);
+    expect(onOpenTitle).toHaveBeenCalledWith(saved);
+    expect(buttons[2]!.textContent).toContain("4 episodes here");
+    await act(async () => { buttons[2]!.click(); });
+    expect(onOpenTitle).toHaveBeenLastCalledWith(show);
+  });
+
+  it("shows the copy time, and does not call a missing copy empty", async () => {
+    const syncedAt = "2026-12-29T17:40:00.000Z";
+    const when = new Intl.DateTimeFormat(localeTag(), {
+      day: "numeric", month: "long", hour: "2-digit", minute: "2-digit",
+    }).format(new Date(syncedAt));
+    vi.spyOn(api, "lists").mockResolvedValue({
+      available: true, mdblist: false, tmdb: false, syncedAt, lists: [list({ count: 0 })],
+    });
+    await render(undefined, false, undefined, true);
+    expect(host.textContent).toContain(`As of ${when}`);
+
+    act(() => root.unmount());
+    root = createRoot(host);
+    vi.mocked(api.lists).mockResolvedValue({
+      available: false, mdblist: false, tmdb: false, lists: [],
+    });
+    await render(undefined, false, undefined, true);
+    expect(host.textContent).toContain("This page is copied from the server the next time the app is connected.");
+    expect(host.textContent).not.toContain("Lists cannot be stored on this server right now.");
+
+    act(() => root.unmount());
+    root = createRoot(host);
+    vi.mocked(api.lists).mockResolvedValue({
+      available: true, mdblist: false, tmdb: false, syncedAt, lists: [],
+    });
+    await render(undefined, false, undefined, true);
+    expect(host.textContent).toContain("No lists yet");
+    expect(host.textContent).not.toContain("This page is copied from the server the next time the app is connected.");
+  });
+
+  it("uses the open list's copy time and keeps its ordinary empty state", async () => {
+    const own = list({ count: 0 });
+    vi.spyOn(api, "lists").mockResolvedValue({ available: true, mdblist: false, tmdb: false, lists: [own] });
+    const syncedAt = "2026-12-29T17:40:00.000Z";
+    const when = new Intl.DateTimeFormat(localeTag(), {
+      day: "numeric", month: "long", hour: "2-digit", minute: "2-digit",
+    }).format(new Date(syncedAt));
+    vi.spyOn(api, "list").mockResolvedValue({ list: own, items: [], total: 0, syncedAt });
+    await render(undefined, false, undefined, true);
+    await open("Weekend");
+
+    expect(host.textContent).toContain(`As of ${when}`);
+    expect(host.textContent).toContain("This list is empty.");
+    expect(host.textContent).not.toContain("This page is copied from the server the next time the app is connected.");
+  });
+
+  it("renders the ordinary lists page as before outside the pocket", async () => {
+    const own = list({ count: 1 });
+    const saved = item("movie", "tt1", "Heat", { here: { path: "Films/Heat.mkv", folder: false } });
+    vi.spyOn(api, "lists").mockResolvedValue({
+      available: true, mdblist: true, tmdb: true, syncedAt: "2026-12-29T17:40:00.000Z", lists: [own],
+    });
+    vi.spyOn(api, "list").mockResolvedValue({ list: own, items: [saved], total: 1, syncedAt: "2026-12-29T17:40:00.000Z" });
+    await render();
+
+    expect(host.querySelector(".pocket-copy")).toBeNull();
+    expect(host.textContent).toContain("New list");
+    await open("Weekend");
+    expect(host.querySelector(".list-sort")).not.toBeNull();
+    expect(host.querySelector(".list-detail-actions")?.textContent).toContain("Pin to Home");
+    expect(host.querySelector(".browse-menu")).not.toBeNull();
+    expect(host.querySelector(".pocket-unsaved")).toBeNull();
+    expect(host.textContent).not.toContain("As of");
   });
 
   describe("inside the phone app", () => {

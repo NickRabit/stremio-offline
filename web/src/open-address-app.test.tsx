@@ -416,10 +416,91 @@ describe("opening web addresses", () => {
   it("marks the fallback placed when an offline session cannot open the title", async () => {
     const postMessage = phoneBridge();
     state.account = { ...state.account!, role: "user", pocket: true };
-    await render("/?open=title&type=movie&id=tt-offline&under=lists&list=lst");
+    await render("/?open=title&type=movie&id=tt-offline&under=following");
     await until(() => postMessage.mock.calls.some(([message]) => message.type === "placed"), "fallback placed");
     expect(host.querySelector("[data-testid=title]")).toBeNull();
-    expect(host.querySelector(".lists-view")).toBeNull();
+    expect(host.querySelector("main.view-home")).not.toBeNull();
+  });
+
+  it.each(["resume", "favorites", "lists"] as const)("opens the %s page in the pocket", async (view) => {
+    phoneBridge();
+    state.account = { ...state.account!, role: "user", pocket: true };
+    if (view === "resume") vi.spyOn(api, "resumeList").mockResolvedValue({ items: [], total: 0, pending: false });
+    else if (view === "favorites") vi.spyOn(api, "favoritesList").mockResolvedValue({ items: [], total: 0, pending: false });
+    else vi.spyOn(api, "lists").mockResolvedValue({ lists: [], available: false, mdblist: false, tmdb: false });
+
+    await render(`/?open=${view}`);
+
+    expect(host.querySelector(`main.view-${view}`)).not.toBeNull();
+    expect(location.search).toBe("");
+  });
+
+  it.each(["resume", "favorites", "lists"] as const)("refuses the %s page for a child in the pocket, also by deep link", async (view) => {
+    phoneBridge();
+    state.account = { ...state.account!, role: "user", child: true, pocket: true };
+    await render(`/?open=${view}`);
+    expect(host.querySelector("main.view-home")).not.toBeNull();
+    expect(host.querySelector(`main.view-${view}`)).toBeNull();
+    expect(state.requests.some((request) => request.path.startsWith(
+      view === "resume" ? "/api/resume" : view === "favorites" ? "/api/favorites" : "/api/lists",
+    ))).toBe(false);
+  });
+
+  it("opens a saved favourite film at its file detail in the pocket", async () => {
+    phoneBridge();
+    state.account = { ...state.account!, role: "user", pocket: true };
+    vi.spyOn(api, "favoritesList").mockResolvedValue({
+      items: [{
+        kind: "library", path: "Films/Heat.mkv", label: "Heat", itemKind: "file",
+        here: { path: "Films/Heat.mkv", folder: false },
+      }],
+      total: 1, pending: false, syncedAt: "2026-12-29T17:40:00.000Z",
+    });
+    await render("/?open=favorites");
+    await until(() => host.querySelector('[data-kind="favorite-library"]') !== null, "saved favourite");
+    expect(host.textContent).toContain("As of");
+    const card = host.querySelector<HTMLButtonElement>('[data-kind="favorite-library"]')!;
+    card.focus();
+    expect(document.activeElement).toBe(card);
+    await act(async () => { card.click(); });
+    await until(() => host.querySelector("[data-testid=local-detail]")?.getAttribute("data-path") === "Films/Heat.mkv",
+      "favourite file detail");
+    expect(host.querySelector("main.view-library")).not.toBeNull();
+  });
+
+  it("opens a saved series list item at its show page in the pocket", async () => {
+    phoneBridge();
+    state.account = { ...state.account!, role: "user", pocket: true };
+    const summary = {
+      id: "lst", name: "Weekend", sort: "manual" as const, own: true, owner: { id: "me", name: "Ada" },
+      editable: true, pinned: false, count: 1, posters: [], updatedAt: "2026-01-01T00:00:00.000Z", shares: [],
+    };
+    state.browseRows = [
+      { kind: "folder", path: "/Shows/Show", name: "Show", fileCount: 1, size: 1, match: "matched", titleType: "series" },
+      {
+        kind: "file", path: "/Shows/Show/S01E01.mkv", label: "Pilot", season: 1, episode: 1,
+        size: 1, modified: "2026-01-01", match: "matched",
+      },
+    ];
+    vi.spyOn(api, "lists").mockResolvedValue({ available: true, mdblist: false, tmdb: false, lists: [summary] });
+    vi.spyOn(api, "list").mockResolvedValue({
+      list: summary,
+      items: [{
+        type: "series", id: "show", name: "Show", addedAt: "2026-01-01T00:00:00.000Z",
+        available: ["local"], here: { path: "/Shows/Show", folder: true, episodes: 1 },
+      }],
+      total: 1,
+    });
+    await render("/?open=lists&list=lst");
+    await until(() => host.querySelector(".lists-items-grid .browse-open") !== null, "saved list item");
+    const card = host.querySelector<HTMLButtonElement>(".lists-items-grid .browse-open")!;
+    card.focus();
+    expect(document.activeElement).toBe(card);
+    await act(async () => { card.click(); });
+    await until(() => host.querySelector("[data-testid=local-detail]")?.getAttribute("data-path")
+      === "/Shows/Show/S01E01.mkv", "show page");
+    expect(host.querySelector("main.view-library")).not.toBeNull();
+    expect(host.textContent).toContain("Show");
   });
 
   it("waits for a late restricted status before deciding that home cannot be opened", async () => {

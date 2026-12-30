@@ -39,7 +39,14 @@ public struct Navigation: Equatable, Sendable {
 
     public init(account: Account, preferences: Preferences, restricted: Bool, pocket: Bool = false) {
         if pocket {
-            (bar, more, side, start) = ([.home, .library, .downloads], [], [.home, .library, .downloads], .home)
+            if account.isChild {
+                let pages: [Page] = [.home] + (account.seesCatalogue ? [.catalog] : []) + [.library, .downloads]
+                (bar, more, side, start) = (pages, [], pages, .home)
+            } else {
+                let extra: [Page] = [.resume, .favorites, .lists]
+                (bar, more, side, start) = ([.home, .library, .downloads], extra,
+                                             [.home, .library] + extra + [.downloads], .home)
+            }
             return
         }
         if account.isChild {

@@ -35,4 +35,13 @@ describe("viewAllowed", () => {
     expect(viewAllowed("catalog", { ...context, child: true, childCatalogue: true })).toBe(true);
     expect(viewAllowed("stats", { ...context, child: true })).toBe(false);
   });
+
+  it("lets the pocket open its three pages for an adult account, but never for a child", () => {
+    const pocket = { ...context, child: true, pocket: true, accountChild: false };
+    for (const view of ["resume", "favorites", "lists"] as View[]) {
+      expect(viewAllowed(view, pocket)).toBe(true);
+      expect(viewAllowed(view, { ...pocket, accountChild: true })).toBe(false);
+    }
+    expect(viewAllowed("following", pocket)).toBe(false);
+  });
 });

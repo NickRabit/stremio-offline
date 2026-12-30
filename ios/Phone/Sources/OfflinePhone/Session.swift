@@ -82,6 +82,10 @@ public enum ServerProbe: Equatable, Sendable {
     private var reading = false
     private var pendingRead = false
     private var pendingRestart = false
+    @ObservationIgnored private var copies: PocketSnapshots?
+    @ObservationIgnored private var copying: Task<Void, Never>?
+    /// The device's folder belongs to whoever the session began with.
+    private let copiesOwner: String
     private var readingServer = false
     private var pendingServerRead = false
     private var waitingForServer: [CheckedContinuation<ServerProbe, Never>] = []
@@ -99,10 +103,12 @@ public enum ServerProbe: Equatable, Sendable {
         (self.keeper, self.pocket, self.serverIsBack, met) = (keeper, pocket, serverIsBack, serverIsBack || !pocket)
         self.client = client
         self.account = account
+        copiesOwner = Self.owner(account)
         self.texts = texts
         self.recoveryLeft = recoveryLeft
         server = serverInfo ?? ServerInfo(restricted: restricted)
         preferences = Preferences()
+        if let keeper { copies = PocketSnapshots(keeper.store, account: account) }
         cookiesChanged = {}
         // The device's own pages have no cookies, and the server's page may stay when they do not come.
         guard !pocket else { return }
@@ -113,6 +119,23 @@ public enum ServerProbe: Equatable, Sendable {
     }
 
     func use(_ memory: WebCookieMemory) { webMemory = memory }
+
+    /// Copies what the server draws on Favourites and Lists without holding up the page.
+    func copyFavoritesAndLists(force: Bool = false) {
+        guard !pocket, let copies, Self.owner(account) == copiesOwner else { return }
+        let asked = copies.asked(client)
+        copying = Task { [copies, client] in
+            _ = await copies.refresh(client, force: force, asked: asked)
+        }
+    }
+
+    private static func owner(_ account: Account) -> String { account.raw["id"].text ?? account.name }
+
+    func cancelCopies() {
+        copies?.cancel()
+        copying?.cancel()
+        copying = nil
+    }
 
     func pathChanged(_ isThere: Bool? = nil) {
         pathTurn += 1
@@ -186,7 +209,10 @@ public enum ServerProbe: Equatable, Sendable {
                 let now = Account(try await client.me())
                 if client.cookiesTurn == before { return accept(now, restart: restart) }
             } catch let error as ApiError where error.signedOut {
-                if client.cookiesTurn == before { return ended(.expired) }
+                if client.cookiesTurn == before {
+                    cancelCopies()
+                    return ended(.expired)
+                }
             } catch { return }
         }
     }
@@ -198,21 +224,29 @@ public enum ServerProbe: Equatable, Sendable {
 
     private func accept(_ now: Account, restart: Bool) {
         guard !now.name.isEmpty else { return }
+        let sameOwner = now.raw["id"].text.flatMap { id in account.raw["id"].text.map { $0 == id } }
+            ?? (now.raw["id"].isNull && account.raw["id"].isNull && now.name == account.name)
+        if !sameOwner || now.unfinished != nil { cancelCopies() }
         if now.unfinished == nil {
             inDoubt = false
             confirmed(now)
         }
         if let unfinished = now.unfinished {
             account = now
+            cancelCopies()
             ended(.unfinished(unfinished))
         } else if restart {
             account = now
+            cancelCopies()
             again(false)
         } else if Self.replaced(account, now) || now.isChild != account.isChild || now.seesCatalogue != account.seesCatalogue {
             account = now
+            cancelCopies()
+            if sameOwner, now.isChild { keeper?.store.write("copy-lists", .null) }
             again(false)
-        } else if now != account {
-            account = now
+        } else {
+            if now != account { account = now }
+            if sameOwner { copyFavoritesAndLists() }
         }
     }
 
@@ -483,6 +517,7 @@ public enum ServerProbe: Equatable, Sendable {
         // Said before the session is written down: the app can be closed between the two.
         if fresh.contains(where: { $0.name == Client.sessionCookie }) {
             inDoubt = true
+            cancelCopies()
             doubted()
         }
         _ = client.adopt(webCookies: fresh)

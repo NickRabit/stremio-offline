@@ -114,6 +114,28 @@ final class PagePlaceTests: XCTestCase {
                        PagePlace(view: .library, folder: "Films"))
     }
 
+    func testPocketViewsKeepTheirFilterAndListInBothDirections() {
+        let places = PocketPlaces(store)
+        for view in [Page.resume, .favorites, .lists] {
+            let place = PagePlace(view: view, list: view == .lists ? nil : "lst_1", filter: view == .lists ? nil : "movies")
+            XCTAssertEqual(places.toDevice(place), place)
+            XCTAssertEqual(places.toServer(place), place)
+        }
+    }
+
+    func testAListDetailWithoutACopyFallsBackToLists() {
+        let places = PocketPlaces(store)
+        XCTAssertEqual(places.toDevice(PagePlace(view: .lists, list: "lst_missing")), PagePlace(view: .lists))
+        store.write("copy-lists", [
+            "at": "now",
+            "lists": [["id": "lst_1", "name": "List", "sort": "manual", "own": true, "editable": true,
+                       "owner": ["id": "u", "name": "Ada"], "pinned": false, "count": 0, "posters": [], "updatedAt": "now"]],
+            "items": ["lst_1": ["at": "now", "items": []]],
+        ])
+        XCTAssertEqual(places.toDevice(PagePlace(view: .lists, list: "lst_1")),
+                       PagePlace(view: .lists, list: "lst_1"))
+    }
+
     private func keep(_ path: String, type: String? = nil, id: String? = nil, season: Int? = nil,
                       episode: Int? = nil, wish: JSON = .null) throws -> PocketTitle {
         let added = "2026-01-01T00:00:00.000Z"
