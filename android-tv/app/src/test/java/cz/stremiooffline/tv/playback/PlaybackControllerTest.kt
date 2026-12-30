@@ -2210,8 +2210,7 @@ class PlaybackControllerTest {
       val czech = AddonSubtitleDto(subtitleId = "cs", lang = "cs", addonName = "OpenSubtitles")
       val choices = listOf(null, TrackPreferences("en", null, subtitleOff = false), TrackPreferences("en", "cs", subtitleOff = false))
       for ((late, choice) in listOf(false, true).flatMap { late -> choices.map { late to it } }) {
-        // What the viewer was reading is found at the start or not at all.
-        val expected = if (if (choice?.subtitle == null) said else late) SubtitleChoice.Off else SubtitleChoice.Addon("cs")
+        val expected = if (choice?.subtitle == null && said) SubtitleChoice.Off else SubtitleChoice.Addon("cs")
         val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
         controller.start(
           "src",
@@ -2629,6 +2628,49 @@ class PlaybackControllerTest {
       runCurrent()
 
       assertEquals(shown, controller.state.value.subtitle)
+    }
+  }
+
+  private val englishOnly = PlaybackDescriptorDto(
+    id = "p2", mode = "direct", url = "direct.mp4", offset = 0.0, duration = 600.0,
+    audioTracks = trackList("""[{"index":0,"language":"en","codec":"aac","channels":2}]"""), audioTrack = 0,
+  )
+  private val czechAddon = AddonSubtitleDto(subtitleId = "sid", lang = "cs", addonName = "Subs")
+
+  @Test
+  fun `a retry fills the subtitle its new file no longer has from an addon`() = runTest {
+    val api = FakeApi()
+    api.descriptor = englishOnly.copy(
+      id = "p1",
+      subtitleTracks = trackList("""[{"index":0,"language":"cs","codec":"subrip"}]"""), subtitleTrack = 0,
+    )
+    val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
+    controller.start("src", "file:a", "A", "a", resume = false, subtitles = listOf(czechAddon), audioPreference = "cs", subtitlePreference = "cs")
+    runCurrent()
+    assertEquals(SubtitleChoice.Embedded(0), controller.state.value.subtitle)
+
+    api.descriptor = englishOnly
+    controller.retry(subtitles = listOf(czechAddon))
+    runCurrent()
+
+    assertEquals(SubtitleChoice.Addon("sid"), controller.state.value.subtitle)
+  }
+
+  @Test
+  fun `an addon that comes after a change of source still fills the carried subtitle, until the viewer turns it off`() = runTest {
+    for (turnedOff in listOf(false, true)) {
+      val api = FakeApi()
+      api.descriptor = englishOnly
+      val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
+      controller.start(
+        "src", "file:a", "A", "a", resume = false, audioPreference = "en", subtitlePreference = "de",
+        trackChoice = TrackPreferences("en", "cs", subtitleOff = false, subtitleForced = false),
+      )
+      runCurrent()
+      if (turnedOff) controller.selectSubtitle(SubtitleChoice.Off)
+      controller.offerSubtitles("file:a", listOf(czechAddon))
+      runCurrent()
+      assertEquals(if (turnedOff) SubtitleChoice.Off else SubtitleChoice.Addon("sid"), controller.state.value.subtitle)
     }
   }
 

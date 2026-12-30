@@ -135,6 +135,29 @@ import XCTest
         XCTAssertEqual(player.subtitle, .addon("a1"))
     }
 
+    func testForcedLinesGiveWayToFullOnesWhenTheSoundChangesItsLanguage() async {
+        let player = await player()
+        names([cs], [cs, forced])
+        XCTAssertEqual(player.subtitle, .embedded(1))
+        await player.retry()
+        names([en], [cs, forced])
+        XCTAssertEqual(player.subtitle, .embedded(0))
+    }
+
+    func testASubtitleOfAnOrdinaryFileIsFilledInByAnAddonOfTheProtectedOne() async {
+        let plain: JSON = ["id": "p0", "mode": "direct", "url": "/api/media/1", "duration": 5400, "audioTracks": [en], "audioTrack": 0, "subtitleTracks": [cs], "subtitleTrack": 0]
+        server.on("POST /api/playback", plain)
+        server.on("POST /api/playback/p0/track", plain)
+        let protected = await player(subtitles: [["subtitleId": "a1", "lang": "cs", "addonName": "Subs"]]).order, one = client(server)
+        let file = PlayOrder(source: Source(stream("s0"))!, start: 0, name: "Film", line: "", poster: nil, key: protected.key, kind: "movie", videoId: "tt1234567", keeper: PlayKeeper(one, .item, server: nil), episode: nil)
+        let player = PlayerModel(one, engine, file, preferences: Preferences(["audioLanguage": "en", "subtitleLanguage": "de"]), english, capabilities: [:])
+        await player.start()
+        await player.choose(.embedded(0))
+        _ = await player.change(to: protected)
+        names([en], [forced])
+        XCTAssertEqual(player.subtitle, .addon("a1"))
+    }
+
     func testAnAddonFillsInOnlyTheLanguageTheFilmHasNoSubtitlesIn() async {
         let player = await player(subtitles: [["subtitleId": "a1", "lang": "cs", "addonName": "Subs"]])
         XCTAssertEqual(player.subtitle, .off, "nothing is picked before the film names its own")

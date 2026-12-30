@@ -522,13 +522,15 @@ class PlaybackController(
       SubtitleChoice.Off -> null
     }
     val heard = audioTracks.getOrNull(snapshot.audioTrackIndex)
+    val carried = current.trackChoice?.takeIf { it.subtitle != null }
     val canUpgrade = autoSubtitle &&
-      heard?.said != true &&
+      (heard?.said != true || carried != null && carried.subtitleForced != true) &&
       current.trackChoice?.subtitleOff != true &&
       !(subtitle == SubtitleChoice.Off && snapshot.sidecarUrl != null)
     val upgrade = if (canUpgrade) {
       val spoken = heard?.language
-      upgradedAddon(
+      if (carried != null) addonFor(current, spoken, merged)?.takeIf { SubtitleChoice.Addon(it.subtitleId) != subtitle }
+      else upgradedAddon(
         subtitle,
         currentLanguage,
         (subtitle as? SubtitleChoice.Embedded)?.let { subtitleTracks.getOrNull(it.index)?.forced } == true,
@@ -1394,7 +1396,7 @@ class PlaybackController(
     val known = tracksKnown
     // A film that lists a track more goes on with what is playing.
     val heard = pickedAudio ?: audioTracks.getOrNull(_state.value.audioTrackIndex).takeIf { known }
-    val read = pickedSubtitle ?: (subtitle as? SubtitleChoice.Embedded)?.let { subtitleTracks.getOrNull(it.index) }.takeIf { known }
+    val lastRead = pickedSubtitle ?: (subtitle as? SubtitleChoice.Embedded)?.let { subtitleTracks.getOrNull(it.index) }.takeIf { known }
     tracksKnown = true
     audioTracks = audio
     subtitleTracks = subtitles
@@ -1403,7 +1405,7 @@ class PlaybackController(
     val own = pickOnlineTracks(
       audio, active, subtitles,
       preferredAudio = choice?.audio ?: plan.audioPreference,
-      understood = if (choice?.subtitle == null) plan.audioPreference else choice.audio.takeIf { choice.subtitleForced == true },
+      understood = if (choice?.subtitle == null) plan.audioPreference else understoodBy(choice, plan),
       subtitleOff = choice?.subtitleOff == true,
       preferredSubtitle = choice?.subtitle ?: plan.subtitlePreference,
       secondAudio = secondAudio,
@@ -1411,6 +1413,9 @@ class PlaybackController(
       addonLanguages = addons.mapNotNull { it.lang },
     )
     val spoken = heard?.let { sameOnlineTrack(audio, it) } ?: own.audio
+    // Forced lines belong to the sound they were read with.
+    val followed = lastRead?.forced != true || known || normalizeLanguage(audio.getOrNull(spoken)?.language) == normalizeLanguage(choice?.audio)
+    val read = lastRead?.takeIf { followed }
     val embedded = if (read != null) sameOnlineTrack(subtitles, read) else own.subtitle.takeIf { !known && (autoSubtitle || choice?.subtitle != null) }
     subtitle = when {
       subtitle is SubtitleChoice.Addon -> subtitle
@@ -1716,11 +1721,13 @@ class PlaybackController(
     // the start began with.
     val addons = plan?.let { started -> this.plan?.takeIf { it == started.copy(subtitles = it.subtitles) } ?: started }?.subtitles
       ?: _state.value.addonSubtitles
-    val defaultAddon = if (mode != PlaybackMode.Online && !subtitleChange && addon == null && carried == null && descriptor.subtitleTrack == null && descriptor.sidecarUrl == null) {
+    val defaultAddon = if (mode != PlaybackMode.Online && !subtitleChange && addon == null && carried !is SubtitleChoice.Addon && carried != SubtitleChoice.Off && descriptor.subtitleTrack == null && descriptor.sidecarUrl == null) {
       plan?.let { defaultAddon(it, descriptor, addons) }
     } else null
     val shown = defaultAddon?.let { SubtitleChoice.Addon(it.subtitleId) } ?: chosen
     subtitle = shown
+    // The file has not what the viewer was reading, so an addon that comes later may still bring it.
+    if (plan?.trackChoice?.subtitle != null && shown == SubtitleChoice.Off) autoSubtitle = true
     val audioChoice = if (keepAudio) _state.value.audioTrackIndex else descriptor.audioTrack.coerceIn(0, maxOf(0, audioTracks.size - 1))
     val currentSourceId = sourceId
     val previousSidecar = _state.value.sidecarUrl
@@ -1868,9 +1875,12 @@ class PlaybackController(
     // A viewer who was reading this subtitle keeps it whatever the sound is; "the audio is already
     // in a language they know" is the account's own rule, and it governs only an automatic pick.
     // Neither does it hold for one who had only the forced lines: that sound is one they follow.
-    val understood = if (choice == null) plan.audioPreference else choice.audio.takeIf { choice.subtitleForced == true }
+    val understood = if (choice == null) plan.audioPreference else understoodBy(choice, plan)
     return Languages.pickAddonSubtitle(addons, preferred, spoken, understood, plan.secondSubtitlePreference)
   }
+
+  private fun understoodBy(choice: TrackPreferences, plan: StartPlan): String? =
+    if (choice.subtitleForced == true) choice.audio ?: plan.audioPreference else null
 
   private fun modeOf(value: String): PlaybackMode = when (value) {
     "remux" -> PlaybackMode.Remux

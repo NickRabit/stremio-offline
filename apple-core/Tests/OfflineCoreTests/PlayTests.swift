@@ -475,6 +475,24 @@ private actor Waits {
         XCTAssertNil(server.bodies("POST /api/playback").last?.fields?["subtitleForced"])
     }
 
+    func testForcedLinesOverASoundNothingNamesAreNotReplacedByAFullAddon() async {
+        let made = Self.direct.with("audioTracks", [["language": "cs"]]).with("subtitleTracks", .array([])).with("subtitleTrack", .null)
+        let player = await player(made, preferences: ["audioLanguage": "cs", "subtitleLanguage": "cs"],
+                                  subtitles: [["subtitleId": "a1", "lang": "cs", "addonName": "Subs"]],
+                                  tracks: ["subtitleLanguage": "cs", "subtitleForced": true])
+        XCTAssertEqual(player.subtitle, .off)
+    }
+
+    func testAChangeOfSourceSaysTheLanguagesOfItsOwnSubtitles() async {
+        let player = await player(Self.direct.with("subtitleTracks", [["language": "cs"]]).with("subtitleTrack", 0), preferences: ["audioLanguage": "en", "subtitleLanguage": "cs"])
+        server.on("POST /api/playback", Self.direct.with("id", "p2"))
+        let other = PlayOrder(source: Source(OfflineCoreTests.stream("s2", ["subtitles": [["subtitleId": "b1", "lang": "cs"]]]))!, start: 700, name: "Film", line: "", poster: nil, key: player.order.key, kind: "movie", videoId: nil, keeper: PlayKeeper(client(server), .item, server: nil), episode: nil)
+        _ = await player.change(to: other)
+        let asked = server.bodies("POST /api/playback").last
+        XCTAssertEqual(asked?["subtitleIds"], ["b1"])
+        XCTAssertEqual(asked?["addonSubtitleLanguages"], ["cs"])
+    }
+
     func testAFilmWithoutForcedLinesDoesNotGetAFullAddonSubtitleOverSpeechTheViewerFollows() async {
         for (forced, shown) in [(true, PlayerModel.Track.Kind.off), (false, .addon("a1"))] {
             let made = Self.direct.with("audioTracks", [["language": "cs"]]).with("subtitleTracks", .array([])).with("subtitleTrack", .null)
