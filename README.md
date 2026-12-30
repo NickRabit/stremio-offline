@@ -228,8 +228,9 @@ choose whether the server runs on this computer — you then pick where download
 go — or whether the app opens a server already running elsewhere, and switch
 between the two at any time.
 
-The apps are not code-signed, so macOS and Windows ask once before the first
-launch. The steps are in
+The Windows app is not code-signed, so Windows asks once before the first launch.
+The Mac app opens normally when its file is the signed one; a file with `-unsigned`
+in its name has to be allowed once. The steps are in
 **[Installing the macOS app](docs/install-mac.md)** and
 **[Installing the Windows app](docs/install-windows.md)**. Linux setup is in
 **[Installing the Linux app](docs/install-linux.md)**. All three check GitHub for
@@ -342,7 +343,7 @@ access. The TV plays the original file with its own supported codecs.
 | [Post-quantum readiness](docs/post-quantum.md) | Which cryptography is quantum-safe, enabling and checking the hybrid key exchange on your reverse proxy |
 | [Hardware acceleration](docs/hardware-acceleration.md) | QuickSync and VAAPI, NVENC, VideoToolbox, Media Foundation, and how to tell it is really running |
 | [Diagnostics and troubleshooting](docs/troubleshooting.md) | The log, the addon guard, symptom-to-page index |
-| [Installing the macOS app](docs/install-mac.md) | Download, the first launch of an unsigned app, updating and removing it |
+| [Installing the macOS app](docs/install-mac.md) | Download, the first launch, updating and removing it |
 | [Installing the Windows app](docs/install-windows.md) | SmartScreen, the notification area, firewall, updating and removing it |
 | [Installing the Linux app](docs/install-linux.md) | .deb or AppImage, VA-API/NVENC or the system's FFmpeg, firewall, updating and removing it |
 | [Installing the Android TV app](docs/install-android-tv.md) | The APK, automatic in-app updates, the Obtainium alternative, the Downloader app, adb |

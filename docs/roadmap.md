@@ -134,7 +134,7 @@ metadata store, or scheduler for each platform.
 | Implemented | Richer title detail | Cast and crew with photos, similar titles, ratings, the age rating, trailers and what will play, from one server route on the web, desktop and Android TV (0.6.24 to 0.6.28). [Specification](title-detail-spec.md). |
 | Implemented | Personal Home layout | Each account arranges its own Home: which rows show, their order, and extra catalogue feeds from the addons it may use. The instance's Show on Home switches stay the default. |
 | Implemented | Jellyfin and Emby libraries | Native libraries, read-only unless an administrator allows changes, per-library grants, proxy/FFmpeg and local history. [Specification](media-server-libraries-spec.md). |
-| Later | Desktop distribution and external automation | Test clean install/upgrade on real target systems; signing/notarization need credentials. The *arr bridge remains a spec/probe, not a supported integration. |
+| Later | Desktop distribution and external automation | Test clean install/upgrade on real target systems; the Mac app can be signed, Windows needs a certificate. The *arr bridge remains a spec/probe, not a supported integration. |
 
 This is a suggested order, not a commitment to bundle unrelated work. Physical
 iOS browser-chrome checks remain device-dependent. Richer profiles and extra
@@ -535,7 +535,7 @@ Shipped in `main`; implementation details live in the linked guides.
   activity history, grouped errors and redacted logs.
   [Activity history](users.md#activity-history), [Diagnostics](troubleshooting.md).
 - **Security and distribution**: secure-mode artwork proxying, restricted mode,
-  configuration export/import, GHCR images and unsigned desktop releases. API
+  configuration export/import, GHCR images and desktop releases. API
   requests are rate limited per client, and CodeQL runs in CI against a
   triaged baseline.
   [README](../README.md), [Configuration backup](downloads.md#backing-up-the-configuration).
@@ -992,8 +992,8 @@ Left: the desktop builds, and a job that runs the add-on's tests on GitHub.
 ### Desktop
 
 The clients and release packages exist for macOS arm64, Windows x64, and Linux
-x64. Builds are unsigned unless the separately credentialled signing workflow
-is run; macOS first launch and Windows SmartScreen therefore need user action.
+x64. The Mac app is signed and notarised with `scripts/release-mac.sh`. A Mac file with
+`-unsigned` in its name and the Windows app need user action on the first launch.
 There is no Intel Mac build. Update checks announce a release and open its page;
 they do not install updates. Keep clean-install and upgrade evidence current on
 real systems using [the Windows checklist](testing-windows.md) and the Mac and
@@ -1615,8 +1615,8 @@ release as security-hardened or production-ready.
    concrete verification step: choose keyless OIDC or a managed key, verify
    the signature in the release workflow or documented operator policy, and do
    not present provenance attestations as a substitute for that signature.
-   Sign the macOS and Windows desktop packages when maintainable certificates
-   are available; until then, keep the unsigned label and publish checksums
+   The macOS app has its certificate. Sign the Windows packages when a maintainable one
+   is available; until then, keep the unsigned label and publish checksums
    and attestations for the exact bytes users download. Any production release
    that includes an Android TV APK must have both its signing key and the
    expected certificate SHA-256 pinned; an unpinned APK is a release failure,

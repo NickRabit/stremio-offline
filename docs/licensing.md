@@ -90,8 +90,8 @@ The app contains:
   `runtime/server/node_modules` inside `app.asar`.
 - **The web interface**, with its third-party notices (see below).
 
-The release assets are named `…-unsigned.dmg` because they are not signed with
-an Apple Developer ID. That is a Gatekeeper matter, not a licensing one.
+A release asset named `…-unsigned.dmg` is not signed with an Apple Developer ID.
+That is a Gatekeeper matter, not a licensing one.
 
 ### Desktop app (Windows)
 

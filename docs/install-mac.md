@@ -7,8 +7,9 @@ newer). There is no Intel build.
 ## Download
 
 Open the [latest release](https://github.com/NickRabit/stremio-offline/releases/latest)
-and download `Stremio-Offline-<version>-arm64-unsigned.dmg`. Open the disk
-image, then drag **Stremio Offline** into **Applications**.
+and download `Stremio-Offline-<version>-arm64.dmg`. If the release has only the file
+with `-unsigned` in its name, take that one; it is the same app. Open the disk image,
+then drag **Stremio Offline** into **Applications**.
 
 The Mac app is sometimes added a few hours after the rest of a release. If the
 newest release has no `.dmg` yet, wait a little or take the one from the
@@ -16,8 +17,13 @@ newest release has no `.dmg` yet, wait a little or take the one from the
 
 ## The first launch
 
-The app is not signed with an Apple Developer ID, so macOS refuses to open it
-the first time. You allow it once; after that it opens normally.
+The app from `Stremio-Offline-<version>-arm64.dmg` is signed and checked by Apple.
+macOS may ask whether to open an app downloaded from the internet. Choose **Open**.
+
+### A file with `-unsigned` in its name
+
+This one is not signed, so macOS refuses to open it the first time. You allow it
+once; after that it opens normally.
 
 **macOS 15 Sequoia and newer**
 
@@ -80,7 +86,7 @@ or your library is sent.
 
 To update, download the new disk image and drag the app into Applications
 again, replacing the old one. Your libraries, accounts and settings stay. A new
-download needs the same one-time approval as the first launch.
+download with `-unsigned` in its name needs the same one-time approval as the first launch.
 
 ## Removing it
 
