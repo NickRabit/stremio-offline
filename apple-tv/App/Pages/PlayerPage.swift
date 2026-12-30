@@ -97,7 +97,7 @@ struct PlayerPage: View {
                 port?.attach()
                 seat = PartySeat(session.room, player) { [player] in titleOf(player)?.titles(of: player.order) ?? [] }
                 seat?.attach()
-                system = NowPlaying(player, session.client)
+                system = NowPlaying(player, session.client, session.pictures)
             }
             await player.start()
         }

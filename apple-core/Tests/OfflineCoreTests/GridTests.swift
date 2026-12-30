@@ -20,6 +20,21 @@ import XCTest
                                         ["type": "movie", "id": "find", "addonKey": "b", "extra": [["name": "search", "isRequired": true]]], ["type": "tv", "id": "live", "addonKey": "b"]])
     }
 
+    func testAPageKeyMovesFiveRowsInTheSameColumnAndStopsOnLoadedCards() {
+        let cards = (0..<600).map(String.init)
+        XCTAssertEqual(CardGrid.pageTarget(cards, columns: 6, from: "0", direction: .down), "30")
+        XCTAssertEqual(CardGrid.pageTarget(cards, columns: 6, from: "30", direction: .down), "60")
+        XCTAssertEqual(CardGrid.pageTarget(cards, columns: 6, from: "1", direction: .down), "31")
+        XCTAssertEqual(CardGrid.pageTarget(cards, columns: 6, from: "31", direction: .up), "1")
+        XCTAssertEqual(CardGrid.pageTarget(cards, columns: 6, from: "8", direction: .up), "2")
+
+        let short = (0..<32).map(String.init)
+        XCTAssertEqual(CardGrid.pageTarget(short, columns: 6, from: "28", direction: .down), "31", "the last row stops at its last card")
+        XCTAssertEqual(CardGrid.pageTarget(short, columns: 6, from: "31", direction: .down), "31")
+        XCTAssertNil(CardGrid.pageTarget(short, columns: 6, from: "missing", direction: .down))
+        XCTAssertNil(CardGrid.pageTarget(short, columns: 0, from: "0", direction: .down))
+    }
+
     func testACatalogueGrowsNearItsEndAndStopsWhenNothingNewComes() async {
         catalogues()
         server.on("GET /api/catalog?addon=a&type=movie&id=top", films(0..<40))
