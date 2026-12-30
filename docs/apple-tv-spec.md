@@ -265,9 +265,7 @@ page behaves.
 | Changing the source of a title on a media server keeps the place | The Android app starts it over |
 | A series that could not be read shows only that and a button | The Android app shows what the card knew, without episodes there is nothing to do with it |
 | A held series of a media server without a catalogue title can be marked as watched | The Android app offers the marks only for titles of the catalogue and own files |
-| Somebody who goes to the rail while Home is still loading stays there | The Android app moves them to the first row once it comes |
 | Every page that failed reads again once the server answers | The Android app does so on the title, the catalogue and the library |
-| An empty Continue watching, Favourites or list beside the rail offers the catalogue | The Android TV app has not added the button yet |
 
 ## How it is built
 

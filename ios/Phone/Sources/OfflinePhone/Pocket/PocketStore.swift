@@ -11,6 +11,9 @@ public final class PocketStore: @unchecked Sendable {
     private var removed: [PocketTitle] = []
     /// When each title last ended, so that its credits stay one play even after the server has heard of it.
     private var endings: [String: String] = [:]
+    private var wipes = 0
+    /// Grows whenever everything of the account is deleted.
+    var wiped: Int { lock.withLock { wipes } }
     private var lists: [String: JSON] = [:]
     private let root: URL
     private let server: String
@@ -36,26 +39,27 @@ public final class PocketStore: @unchecked Sendable {
         titles.filter(plays)
     }
 
+    public var opens: Bool { titles.contains(where: plays) }
+
     public func plays(_ title: PocketTitle) -> Bool {
         title.isReady && FileManager.default.fileExists(atPath: file(title).path(percentEncoded: false))
     }
 
     public func title(_ id: String) -> PocketTitle? { titles.first { $0.id == id } }
 
-    public func put(_ title: PocketTitle) {
+    @discardableResult public func put(_ title: PocketTitle) -> Bool {
         put([title])
     }
 
-    public func put(_ titles: [PocketTitle]) {
+    /// Whether the disk took every record.
+    @discardableResult public func put(_ titles: [PocketTitle]) -> Bool {
         lock.withLock {
             let titles = Array(Dictionary(titles.map { ($0.id, $0) }, uniquingKeysWith: { $1 }).values)
             let fresh = Set(titles.map(\.id))
             var now = all().filter { !fresh.contains($0.id) }
             now.append(contentsOf: titles)
             known = now.sorted(by: Self.inOrder)
-            for title in titles {
-                write(title.record, to: folder(of: title.id).appending(path: "title.json"))
-            }
+            return titles.reduce(true) { write($1.record, to: folder(of: $1.id).appending(path: "title.json")) && $0 }
         }
     }
 
@@ -71,12 +75,15 @@ public final class PocketStore: @unchecked Sendable {
         }
     }
 
-    /// Notes that a title ended, or that it plays again; answers whether this is still the end it told of after `recent`.
-    func ends(_ key: String, at: String?, after recent: String) -> Bool {
+    /// Several steps nobody else comes between.
+    func together<Answer>(_ steps: () -> Answer) -> Answer { lock.withLock(steps) }
+
+    /// Notes that a title ended, or that it plays again; answers the end noted before.
+    @discardableResult func ends(_ key: String, at: String?) -> String? {
         lock.withLock {
             let before = endings[key]
             endings[key] = at
-            return at != nil && (before ?? "") > recent
+            return before
         }
     }
 
@@ -97,6 +104,7 @@ public final class PocketStore: @unchecked Sendable {
     public func removeAll() {
         lock.withLock {
             (known, lists, removed, endings) = ([], [:], [], [:])
+            wipes += 1
             try? FileManager.default.removeItem(at: folder)
         }
     }
@@ -185,16 +193,25 @@ public final class PocketStore: @unchecked Sendable {
         }
     }
 
-    public func write(_ name: String, _ value: JSON) {
+    @discardableResult
+    public func write(_ name: String, _ value: JSON) -> Bool {
         lock.withLock {
-            guard lists[name] != value else { return }
+            let file = folder.appending(path: name + ".json")
+            var directory: ObjCBool = false
+            if lists[name] == value,
+               FileManager.default.fileExists(atPath: file.path(percentEncoded: false), isDirectory: &directory),
+               !directory.boolValue {
+                return true
+            }
+            guard write(value, to: file) else { return false }
             lists[name] = value
-            write(value, to: folder.appending(path: name + ".json"))
+            return true
         }
     }
 
     /// Reads and writes a list without anybody in between.
-    public func change(_ name: String, _ change: (JSON) -> JSON) {
+    @discardableResult
+    public func change(_ name: String, _ change: (JSON) -> JSON) -> Bool {
         lock.withLock { write(name, change(read(name))) }
     }
 
@@ -258,9 +275,15 @@ public final class PocketStore: @unchecked Sendable {
         try? FileManager.default.removeItem(at: titles)
     }
 
-    private func write(_ value: JSON, to file: URL) {
-        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? value.data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    @discardableResult
+    private func write(_ value: JSON, to file: URL) -> Bool {
+        do {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try value.data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            return true
+        } catch {
+            return false
+        }
     }
 }
 

@@ -61,7 +61,7 @@ const hasPath = (card: HomeCardData): card is Extract<HomeCardData, { path: stri
 
 /** One card on a Home shelf. The artwork and the caption are a single button; the overflow
  *  control is a sibling, so a tap on one never lands on the other. */
-export const HomeCard = memo(function HomeCard({ card, shape, actions, eager, art = true, resumePlays = false }: {
+export const HomeCard = memo(function HomeCard({ card, shape, actions, eager, art = true, resumePlays = false, pocket = false }: {
   card: HomeCardData;
   shape: TileShape;
   actions: HomeCardActions;
@@ -71,6 +71,7 @@ export const HomeCard = memo(function HomeCard({ card, shape, actions, eager, ar
   /** False draws the frame without its picture: a shelf creates pictures only for the cards it
    *  shows, since each new <img> costs Safari on a phone about a millisecond to set up. */
   art?: boolean;
+  pocket?: boolean;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const percent = cardProgress(card);
@@ -102,7 +103,7 @@ export const HomeCard = memo(function HomeCard({ card, shape, actions, eager, ar
         ? <button onClick={() => { setMenuOpen(false); actions.open(card); }}><Maximize2/> {t("home.openDetail")}</button>
         : (card.kind === "completed" || card.kind === "recent" || resuming) && <button onClick={() => { setMenuOpen(false); actions.play(card); }}><CirclePlay/> {t("player.play")}</button>}
       {hasPath(card) && <button onClick={() => { setMenuOpen(false); actions.reveal(card.path); }}><HardDrive/> {t("library.showInLibrary")}</button>}
-      {(card.kind === "resume-file" || card.kind === "resume-catalogue" ? card.forgetKeys.length > 0 : card.kind === "remote") && <button onClick={() => { setMenuOpen(false); actions.forget(card); }}><RotateCcw/> {t("home.forget")}</button>}
+      {!pocket && (card.kind === "resume-file" || card.kind === "resume-catalogue" ? card.forgetKeys.length > 0 : card.kind === "remote") && <button onClick={() => { setMenuOpen(false); actions.forget(card); }}><RotateCcw/> {t("home.forget")}</button>}
     </TileMenu>}
   </article>;
 });

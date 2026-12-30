@@ -12,6 +12,8 @@ const state = vi.hoisted(() => ({
   statsImportCalls: 0,
   remoteFails: false,
   statusCalls: 0,
+  progressGate: null as Promise<void> | null,
+  progressFails: false,
   report: vi.fn(),
 }));
 
@@ -76,6 +78,7 @@ import {
   setDevForTests,
   setReloadForTests,
 } from "./app-update";
+import { resetProgressWaitsForTests } from "./progress-wait";
 import { resetDraftsForTests } from "./unsaved-drafts";
 import { api } from "./api";
 
@@ -106,6 +109,7 @@ let authGate: Promise<void> | undefined;
 let account: { username: string; role: "admin" | "user"; language: string; canSwitch: boolean; mustChangePassword?: boolean };
 let statusBody: Record<string, unknown>;
 let idleCallback: IdleRequestCallback | undefined;
+let originalUserAgent: PropertyDescriptor | undefined;
 
 const waitForGate = (gate: Promise<void> | undefined, signal?: AbortSignal | null) =>
   !gate ? Promise.resolve() : new Promise<void>((resolve, reject) => {
@@ -136,6 +140,7 @@ const json = (body: unknown, status = 200, version = apiVersion) =>
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   resetUpdateStateForTests();
+  resetProgressWaitsForTests();
   resetDraftsForTests();
   setDevForTests(false);
   setLocale("en");
@@ -153,7 +158,10 @@ beforeEach(() => {
   state.statsImportCalls = 0;
   state.remoteFails = false;
   state.statusCalls = 0;
+  state.progressGate = null;
+  state.progressFails = false;
   state.report.mockClear();
+  originalUserAgent = Object.getOwnPropertyDescriptor(window.navigator, "userAgent");
   reload = vi.fn();
   setReloadForTests(reload);
 
@@ -173,6 +181,7 @@ beforeEach(() => {
   Element.prototype.scrollTo = () => undefined;
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), "http://test");
+    const method = (init?.method ?? "GET").toUpperCase();
     if (url.pathname === "/api/status") {
       state.statusCalls += 1;
       await waitForGate(statusGate, init?.signal);
@@ -207,6 +216,10 @@ beforeEach(() => {
     if (url.pathname === "/api/library/suggestions") return json({ items: [], total: 0 });
     if (url.pathname === "/api/library/ops") return json({ jobs: [] });
     if (url.pathname === "/api/library/source") return json({ sourceId: "played", kind: "library", playable: true, localPath: "/media/played.mkv" });
+    if (url.pathname === "/api/progress" && method === "POST") {
+      await state.progressGate;
+      return state.progressFails ? json({ error: "Progress was not saved" }, 500) : new Response(null, { status: 204 });
+    }
     if (url.pathname === "/api/progress") return json([]);
     if (url.pathname === "/api/watchlist") return json([]);
     if (url.pathname === "/api/avatar/presets") return json({ presets: [] });
@@ -222,10 +235,15 @@ afterEach(() => {
   host.remove();
   resetDraftsForTests();
   resetUpdateStateForTests();
+  resetProgressWaitsForTests();
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   sessionStorage.clear();
+  if (originalUserAgent) Object.defineProperty(window.navigator, "userAgent", originalUserAgent);
+  else Reflect.deleteProperty(window.navigator, "userAgent");
+  Reflect.deleteProperty(window, "webkit");
+  Reflect.deleteProperty(window.navigator, "serviceWorker");
 });
 
 const flush = async () => {
@@ -287,6 +305,22 @@ const setInputNow = async (input: HTMLInputElement, value: string) => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
+};
+
+const phoneBridge = () => {
+  Object.defineProperty(window.navigator, "userAgent", { configurable: true, get: () => "StremioOfflinePad/1" });
+  Object.defineProperty(window.navigator, "serviceWorker", { configurable: true, value: undefined });
+  const postMessage = vi.fn();
+  Object.defineProperty(window, "webkit", {
+    configurable: true,
+    value: { messageHandlers: { stremioOffline: { postMessage } } },
+  });
+};
+
+const heldProgress = () => {
+  let release!: () => void;
+  state.progressGate = new Promise<void>((resolve) => { release = resolve; });
+  return release;
 };
 
 describe("automatic update reload", () => {
@@ -679,5 +713,78 @@ describe("automatic update reload", () => {
     expect(host.querySelector(".toast")?.textContent).toContain(t("app.updated", { version: __APP_VERSION__ }));
     await act(async () => { await vi.advanceTimersByTimeAsync(3200); });
     expect(host.querySelector(".toast")).toBeNull();
+  });
+});
+
+describe("asking the phone app whether the page may be left", () => {
+  it("is available for the app shell and reports an empty page as free", async () => {
+    phoneBridge();
+    await render();
+    await until(() => window.stremioOfflineLeave !== undefined, "leave guard");
+    await expect(window.stremioOfflineLeave!()).resolves.toEqual({ busy: false });
+  });
+
+  it("is busy while the player is open", async () => {
+    settings.startView = "home";
+    phoneBridge();
+    await render();
+    await until(() => host.querySelector("[data-testid=home]") !== null, "home");
+    await click(host.querySelector("[data-testid=home] button"), "play");
+    await until(() => host.querySelector("[data-testid=player]") !== null, "player");
+    await expect(window.stremioOfflineLeave!()).resolves.toEqual({ busy: true });
+  });
+
+  it("is busy when a form has words typed into it", async () => {
+    phoneBridge();
+    await render();
+    const search = host.querySelector<HTMLInputElement>(".searchbar input")!;
+    await setInput(search, "heat");
+    await expect(window.stremioOfflineLeave!()).resolves.toEqual({ busy: true });
+  });
+
+  it("waits for a save on its way before answering", async () => {
+    phoneBridge();
+    await render();
+    const release = heldProgress();
+    const saving = api.saveProgress({ key: "movie:tt1", position: 1, duration: 2 });
+    let answered = false;
+    const leaving = window.stremioOfflineLeave!().then((answer) => { answered = true; return answer; });
+    await Promise.resolve();
+    expect(answered).toBe(false);
+    release();
+    await saving;
+    await expect(leaving).resolves.toEqual({ busy: false });
+  });
+
+  it("stops waiting when the save fails", async () => {
+    phoneBridge();
+    await render();
+    state.progressFails = true;
+    const release = heldProgress();
+    const saving = api.saveProgress({ key: "movie:tt1", position: 1, duration: 2 }).catch(() => undefined);
+    let answered = false;
+    const leaving = window.stremioOfflineLeave!().then((answer) => { answered = true; return answer; });
+    await Promise.resolve();
+    expect(answered).toBe(false);
+    release();
+    await saving;
+    await expect(leaving).resolves.toEqual({ busy: false });
+  });
+
+  it("gives a save that never ends four seconds", async () => {
+    phoneBridge();
+    await render();
+    const release = heldProgress();
+    const saving = api.saveProgress({ key: "movie:tt1", position: 1, duration: 2 }).catch(() => undefined);
+    vi.useFakeTimers();
+    let answer: { busy: boolean } | undefined;
+    const leaving = window.stremioOfflineLeave!().then((value) => { answer = value; });
+    await vi.advanceTimersByTimeAsync(3_999);
+    expect(answer).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    await leaving;
+    expect(answer).toEqual({ busy: false });
+    release();
+    await saving;
   });
 });
