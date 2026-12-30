@@ -1,7 +1,7 @@
 # Native Mac app
 
-Status: a proposal written on 2026-12-30. Nothing is built. The owner wants it after direct playback
-is finished and proven on Apple TV, iPhone and iPad, and decided one thing already: the server
+Status: written on 2026-12-30 and its direction approved by the owner the same day. Nothing is built. It
+is taken up after direct playback is finished and proven on Apple TV, iPhone and iPad. The server
 stays inside the app, as in today's [desktop app](../desktop/README.md).
 
 ## Outcome
@@ -306,17 +306,22 @@ Every slice ends in something that can be used or decided. Electron ships until 
 6. **The end of Electron on the Mac**, after two releases without a serious fault. The app takes the old one's name, identifier
    and data folder.
 
-## Open for the owner
+## Decided by the owner
 
-| Question | Proposed answer |
+On 2026-12-30:
+
+| Question | Decision |
 | --- | --- |
-| Should the pages stay those of the web, in a native window? | Yes, as on the iPhone. Native pages would be a much larger job and a second look to maintain |
-| Is a second shell to maintain worth it for the trip, the engine and the smaller app? | Yes, but only if the trial passes |
-| Should the Electron app be signed now, without waiting? | Yes. It helps everybody at once and prepares the ground |
-| May the app need macOS 14.4 and leave out Intel? | Yes |
-| May films kept from the NAS stay apart from the Mac's own library? | Yes, one is chosen in the Server menu |
-| When the NAS is away, open the kept films instead of the Mac's own server? | Yes, when something is kept |
-| Should updates install themselves? | Offer and install after a click, never by themselves during a film or a download |
-| Is one new sign-in on the Mac acceptable? | Yes, there is no safe way around it |
-| Mac App Store? | No. Its sandbox and its ban on our own updates do not fit a server |
-| How long should both apps be offered? | Two releases after the preview ends |
+| Pages | Those of the web in a native window, as on the iPhone |
+| Which Macs | Apple silicon with macOS 14.4 or newer, no Intel |
+| Films kept from the NAS and the Mac's own library | Apart; one is chosen in the Server menu |
+| The NAS does not answer | The kept films open instead of the Mac's own server, when something is kept |
+| Updates | Installed after a click, never during a film or a download |
+| Signing today's Electron app | Now, as a task of its own |
+
+These follow from the approved direction and were not asked one by one. The owner may still change them:
+
+- A second shell is worth maintaining only if the trial passes.
+- One new sign-in on the Mac, because there is no safe way around it.
+- No Mac App Store. Its sandbox and its ban on our own updates do not fit a server.
+- Both apps are offered until two releases have passed without a serious fault.
