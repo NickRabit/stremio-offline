@@ -290,7 +290,7 @@ of the window, which the linker does not see, and without the library the first 
 | What | How |
 | --- | --- |
 | Rules | `swift test` in `apple-core`, on a Mac without a simulator. Also says when the generated files are out of date |
-| Where a film starts | `OfflineEngineTests`, in the same run. The tests make a film whose frames carry their number, give it out as a list that grows, and read the first picture |
+| Where a film starts | `OfflineEngineTests`, in the same run. The tests make a film whose frames carry their number, give it out as a list that grows, and check where it begins and that the picture agrees with the clock |
 | Playing | The same with `--filter LiveTests` and `ATV_SERVER` and `ATV_COOKIES` (a file with the session) set. Plays files of a running server with the system player |
 | Pages and focus | The `Walk` tests of the Xcode project in a tvOS simulator, with `TEST_RUNNER_ATV_SERVER` and `TEST_RUNNER_ATV_COOKIES`. Those about late answers need `TEST_RUNNER_ATV_SLOW`, an address where the lists and the search answer after some seconds, and are skipped without it |
 | Focus on Home | `HomeFocusTests` need no server: they start one of their own (`Walk/Stage.swift`), which can answer late, empty or with an error |

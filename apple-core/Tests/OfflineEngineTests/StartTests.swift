@@ -3,14 +3,14 @@ import AVFoundation
 import XCTest
 @testable import OfflineEngine
 
-/// Where a film really starts, read from its picture.
+/// Where a film really starts. Its picture says whether the clock of the player tells the truth.
 @MainActor final class StartTests: XCTestCase {
     private static let film = Task { try await NumberedFilm.make(seconds: 40) }
     private static let whole = 20
     private struct NoPicture: Error {}
 
-    /// The first picture of the running film, and where the engine says it is.
-    private func start(at place: Double, written: Int, protected: Bool = false, waits: Bool = false, file: URL? = nil, _ meanwhile: (SystemEngine) -> Void = { _ in }) async throws -> (picture: Double, said: Double) {
+    /// Where the film began to run, its first picture, and what the clock said just then.
+    private func start(at place: Double, written: Int, protected: Bool = false, waits: Bool = false, file: URL? = nil, _ meanwhile: (SystemEngine) -> Void = { _ in }) async throws -> (began: Double, picture: Double, said: Double) {
         let server = try await GrowingServer(try await Self.film.value, written: written), engine = SystemEngine()
         defer { engine.close() }
         engine.player.isMuted = true
@@ -22,21 +22,26 @@ import XCTest
         let item = try XCTUnwrap(engine.player.currentItem), output = AVPlayerItemVideoOutput(pixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange])
         item.add(output)
         meanwhile(engine)
+        var began: Double?
         for _ in 0..<2500 {
             if waits, engine.isReady, engine.player.rate == 0 {
                 XCTAssertEqual(try XCTUnwrap(engine.place), place, accuracy: 0.2, "stands ready somewhere else")
                 engine.play()
             }
-            if engine.player.rate > 0, let said = engine.place, let picture = output.copyPixelBuffer(forItemTime: item.currentTime(), itemTimeForDisplay: nil) { return (NumberedFilm.place(picture), said) }
+            if engine.player.rate > 0, let said = engine.place {
+                let first = began ?? said
+                began = first
+                if let picture = output.copyPixelBuffer(forItemTime: item.currentTime(), itemTimeForDisplay: nil) { return (first, NumberedFilm.place(picture), said) }
+            }
             try await Task.sleep(for: .milliseconds(4))
         }
         throw NoPicture()
     }
 
-    /// The film already runs when its picture is read, so a slow machine sees a later one. The fault is off by whole pieces.
-    private func check(_ one: (picture: Double, said: Double), _ place: Double, _ what: String, line: UInt = #line) {
-        XCTAssertEqual(one.picture, place, accuracy: 1, "picture, \(what)", line: line)
-        XCTAssertEqual(one.said, place, accuracy: 1, "said, \(what)", line: line)
+    /// A slow machine gives out no picture of the first seconds, so the picture is held against the clock and not against the start.
+    private func check(_ one: (began: Double, picture: Double, said: Double), _ place: Double, _ what: String, line: UInt = #line) {
+        XCTAssertEqual(one.began, place, accuracy: 1, "began, \(what)", line: line)
+        XCTAssertEqual(one.picture, one.said, accuracy: 1, "picture and clock, \(what)", line: line)
     }
 
     /// The server repacks faster than the film opens, so its list may be long by then.
