@@ -191,3 +191,10 @@ test("what the server records is a setting, not only a container variable", asyn
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("reading the log waits for the lines still being written", async () => {
+  await withLogger({}, async () => {
+    for (let index = 0; index < 50; index += 1) log("INFO", `Line ${index}`);
+    assert.match(await readLog(), /Line 49\n$/);
+  });
+});
