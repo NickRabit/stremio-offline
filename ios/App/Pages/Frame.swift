@@ -213,12 +213,7 @@ struct InsideFrame: View {
                 OfflinePage(address: session.client.address.base, texts: session.texts,
                             retry: { Task { await browser.retry() } },
                             watch: savedHere ? watchOffline : nil,
-                            changeServer: {
-                                Task {
-                                    await browser.clear()
-                                    entrance.changeServer()
-                                }
-                            })
+                            changeServer: session.account.isChild ? nil : { entrance.changeServer() })
             }
             if let error = browser.downloadError {
                 HStack(alignment: .top, spacing: 8) {

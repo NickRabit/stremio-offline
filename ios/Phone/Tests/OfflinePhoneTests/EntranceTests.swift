@@ -74,6 +74,79 @@ import XCTest
         XCTAssertTrue(session.client.signedIn)
     }
 
+    func testLookingAtAnotherServerChangesNothingAndBackReturns() async throws {
+        let (made, choices) = entrance(server: base)
+        let session = try await prepareInside(made)
+        choices["offline-by-hand"] = "1"
+        made.changeServer()
+        guard case .signIn(let model) = made.place else { return XCTFail("did not ask for an address") }
+        XCTAssertTrue(model.changesServer)
+        server.on("GET /api/status", ["status": "ok", "version": "7.4"])
+        server.on("GET /api/auth/me", ["messageKey": "err.signInRequired"], status: 401)
+        model.server = "http://cabin.test:8090"
+        await model.look()
+        XCTAssertEqual(model.check, .found("7.4"))
+        XCTAssertEqual(choices["offline-by-hand"], "1")
+        XCTAssertEqual(choices["server"], base)
+
+        server.on("GET /api/auth/me", answerAccount("Ada"))
+        server.forgetLog()
+        model.leave?()
+        guard case .inside(let back) = made.place else { return XCTFail("did not return") }
+        XCTAssertTrue(back === session)
+        await until("asked what the account may do now") { self.server.lines.contains("GET /api/auth/me") }
+        XCTAssertFalse(server.lines.contains("POST /api/auth/logout"))
+        XCTAssertEqual(store.kept[base]?[Client.sessionCookie], "a")
+    }
+
+    func testAnotherServerTakesOverAndTheFirstKeepsItsSession() async throws {
+        let (made, choices) = entrance(server: base)
+        _ = try await prepareInside(made)
+        made.changeServer()
+        guard case .signIn(let model) = made.place else { return XCTFail("did not ask for an address") }
+        server.on("GET /api/status", ["status": "ok", "version": "7.4"])
+        server.on("POST /api/auth/login", ["ok": true], cookies: ["stremio_offline_session=b"])
+        server.on("GET /api/auth/me", answerAccount("Ben"))
+        model.server = "http://cabin.test:8090"
+        (model.username, model.password) = ("Ben", "secret")
+        await model.signIn()
+        await until("Ben inside") { if case .inside(let now) = made.place { return now.account.name == "Ben" } else { return false } }
+        XCTAssertEqual(choices["server"], "http://cabin.test:8090")
+        XCTAssertEqual(store.kept["http://cabin.test:8090"]?[Client.sessionCookie], "b")
+        XCTAssertEqual(store.kept[base]?[Client.sessionCookie], "a")
+        XCTAssertFalse(server.lines.contains("POST /api/auth/logout"))
+    }
+
+    func testASignInNotToBeRememberedDoesNotOutliveAnotherServer() async throws {
+        let (made, choices) = entrance(server: base)
+        _ = try await prepareInside(made)
+        choices["forget"] = "1"
+        made.changeServer()
+        guard case .signIn(let model) = made.place else { return XCTFail("did not ask for an address") }
+        server.on("GET /api/status", ["status": "ok", "version": "7.4"])
+        server.on("POST /api/auth/login", ["ok": true], cookies: ["stremio_offline_session=b"])
+        server.on("GET /api/auth/me", answerAccount("Ben"))
+        model.server = "http://cabin.test:8090"
+        (model.username, model.password) = ("Ben", "secret")
+        await model.signIn()
+        await until("Ben inside") { if case .inside(let now) = made.place { return now.account.name == "Ben" } else { return false } }
+        XCTAssertNil(store.kept[base]?[Client.sessionCookie])
+        XCTAssertNil(choices["forget"])
+    }
+
+    func testAChildIsNotLetToAnotherServer() async throws {
+        saved("a")
+        server.on("GET /api/status", ["status": "ok", "version": "7.4"])
+        server.on("GET /api/auth/me", answerAccount("Kid", ["child": true]))
+        server.on("GET /api/settings", ["uiLanguage": "en"])
+        let (made, _) = entrance(server: base)
+        await made.open()
+        guard case .inside(let session) = made.place else { return XCTFail("not inside") }
+        XCTAssertTrue(session.account.isChild)
+        made.changeServer()
+        guard case .inside = made.place else { return XCTFail("a child left") }
+    }
+
     func testEntranceHandsTheStatusToTheFirstSession() async throws {
         saved("a")
         server.on("GET /api/status", ["status": "ok", "version": "7.4", "restricted": true, "searchEverywhere": true, "internet": "offline"])

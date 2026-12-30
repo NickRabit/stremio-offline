@@ -3032,6 +3032,8 @@ export const it: Catalog = {
   "tv.offlineText": "{server} ha smesso di rispondere.",
   "tv.tryAgain": "Riprova",
   "tv.changeServer": "Cambia server",
+  "tv.changeServerText": "Sull'altro server accedi separatamente. L'account qui resta connesso e con Indietro ci ritorni.",
+  "tv.sameServer": "Sei già su questo server. Inserisci un altro indirizzo.",
   "tv.backToExit": "Premi di nuovo Indietro per uscire",
   "tv.placeholderTitle": "In arrivo nella prossima versione",
   "tv.placeholderAction": "Torna alla Home",

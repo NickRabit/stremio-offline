@@ -62,8 +62,9 @@ open class SessionStore(context: Context) : SessionPersistence {
     prefs.edit().remove(KEY_SESSION).remove(KEY_ORIGIN).apply()
   }
 
+  /** Forgets the accounts remembered on the current server. Those of other servers stay. */
   open fun clearDevice() {
-    prefs.edit().remove(KEY_DEVICE).remove(KEY_DEVICE_ORIGIN).apply()
+    serverUrl?.let(ServerAddress::parse)?.let { saveDevice(it.origin, null) }
   }
 
   override fun loadSession(origin: String): String? =
@@ -82,16 +83,16 @@ open class SessionStore(context: Context) : SessionPersistence {
   }
 
   override fun loadDevice(origin: String): String? =
-    if (prefs.getString(KEY_DEVICE_ORIGIN, null) == origin) prefs.getString(KEY_DEVICE, null) else null
+    prefs.getString(KEY_DEVICE_AT + origin, null)
+      // An older version kept one server only.
+      ?: if (prefs.getString(KEY_DEVICE_ORIGIN, null) == origin) prefs.getString(KEY_DEVICE, null) else null
 
   override fun saveDevice(origin: String, value: String?) {
     prefs.edit().apply {
-      if (value == null) {
+      if (value == null) remove(KEY_DEVICE_AT + origin) else putString(KEY_DEVICE_AT + origin, value)
+      if (prefs.getString(KEY_DEVICE_ORIGIN, null) == origin) {
         remove(KEY_DEVICE)
         remove(KEY_DEVICE_ORIGIN)
-      } else {
-        putString(KEY_DEVICE, value)
-        putString(KEY_DEVICE_ORIGIN, origin)
       }
     }.apply()
   }
@@ -104,5 +105,6 @@ open class SessionStore(context: Context) : SessionPersistence {
     const val KEY_ORIGIN = "session_origin"
     const val KEY_DEVICE = "device"
     const val KEY_DEVICE_ORIGIN = "device_origin"
+    const val KEY_DEVICE_AT = "device@"
   }
 }

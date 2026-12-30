@@ -209,6 +209,9 @@ server for the marks once more right before, so that a mark taken back keeps the
   keep their folders.
 - *Watch offline* in the account menu opens the saved films while the server still answers, for example before a
   flight. That is a choice by hand: the app stays on the saved films until *Back to the server* is chosen.
+- *Change server* is in *Settings → Account* on the web's own page, next to the server address. The app announces it
+  to the page with `window.stremioOfflineApp`, so a browser and an older app never show the button. Looking at another
+  server changes nothing of the current one, and going back returns to the account that was active.
 - *Back to the server* in the top bar leads back as soon as the server answers again.
 - What was watched without a server is sent by itself once it answers. Nobody has to open anything, and a film that
   plays goes on.

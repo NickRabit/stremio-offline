@@ -86,6 +86,10 @@ draws its own windows (`WindowXML`). They are the largest part of the work.
 
 A server without an administrator says that setup happens on the web.
 
+*Settings → Account → Server address* offers another server. It is stored only after somebody
+has signed in there; until then cancelling returns to the first one. Each server has its own
+file with cookies in the add-on's profile, so nobody is signed out.
+
 ### Navigation
 
 A narrow strip on the left, as on the TV: Search, Home, Catalogue, Library, Continue

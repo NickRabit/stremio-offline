@@ -169,7 +169,12 @@ text comes from the `AppError` `messageKey`.
   including a reverse-proxy base path. Artwork comes through `/api/image/:id`
   and `/api/library/thumb`, with the same cookie.
 - One server and one signed-in account at a time. Sign-out or a server change
-  clears every account-scoped cache.
+  clears every account-scoped cache. The accounts remembered on this TV are kept
+  for each server on its own.
+- *Settings → Account → Server address → Change server* opens the sign-in for
+  another server. Nothing of the current one changes until somebody is signed in
+  there, and Back returns to it. The address in use is refused, and nobody enters
+  the other server without signing in, because that account may have a PIN.
 - Server changes are additive and leave the browser's behaviour unchanged.
 
 ## Connection and sign-in

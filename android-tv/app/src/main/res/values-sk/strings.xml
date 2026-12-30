@@ -48,6 +48,8 @@
   <string name="tv_offline_text">%1$s prestal odpovedať.</string>
   <string name="tv_try_again">Skúsiť znova</string>
   <string name="tv_change_server">Zmeniť server</string>
+  <string name="tv_change_server_text">Na druhom serveri sa prihlásite zvlášť. Účet tu zostane prihlásený a tlačidlom Späť sa k nemu vrátite.</string>
+  <string name="tv_same_server">Na tomto serveri teraz ste. Zadajte inú adresu.</string>
   <string name="tv_back_to_exit">Ďalším stlačením Späť aplikáciu opustíte</string>
   <string name="tv_placeholder_title">Príde v ďalšej verzii</string>
   <string name="tv_placeholder_action">Späť domov</string>

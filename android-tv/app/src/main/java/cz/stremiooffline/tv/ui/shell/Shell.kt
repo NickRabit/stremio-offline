@@ -284,6 +284,7 @@ fun Shell(
   /** The switcher found nobody to switch to; the session re-reads whether it may still switch. */
   onProfilesGone: () -> Unit = {},
   onAddAccount: (() -> Unit)? = null,
+  onChangeServer: () -> Unit = {},
   onAvatarChanged: (AvatarDto?) -> Unit = {},
   idleNow: () -> Long = SystemClock::uptimeMillis,
 ) {
@@ -871,6 +872,7 @@ fun Shell(
           username = username,
           focusRequester = accountFocus,
           onSignOut = onSignOut,
+          onChangeServer = onChangeServer,
           onLocale = onLocale,
           onHint = ::showHint,
           canSwitch = canSwitch,

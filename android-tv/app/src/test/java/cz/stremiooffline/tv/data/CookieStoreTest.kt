@@ -100,6 +100,7 @@ class CookieStoreTest {
     val context: Context = ApplicationProvider.getApplicationContext()
     val persistence = PlainStore(context)
     val origin = "http://nas:8090"
+    persistence.serverUrl = origin
     persistence.saveSession(origin, "session")
     persistence.saveDevice(origin, "device")
 

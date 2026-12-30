@@ -58,6 +58,7 @@ class SettingsScreenTest {
   private lateinit var scenario: ActivityScenario<ComponentActivity>
   private var signOuts = 0
   private val appliedLocales = mutableListOf<String>()
+  private var serverChanges = 0
 
   @Before
   fun launchHost() {
@@ -92,6 +93,7 @@ class SettingsScreenTest {
           username = "demo",
           focusRequester = remember { FocusRequester() },
           onSignOut = { signOuts++ },
+          onChangeServer = { serverChanges++ },
           onLocale = { appliedLocales += it },
         )
       }
@@ -192,12 +194,32 @@ class SettingsScreenTest {
   }
 
   @Test
-  fun `OK on the server address asks before it signs out`() {
+  fun `OK on the account asks before it signs out`() {
     mount(fake())
-    compose.goToSetting(TagSettingsRowServer)
+    compose.goToSetting(TagSettingsRowAccount)
     press(Key.DirectionCenter)
     compose.onNodeWithTag(TagSettingsSignOutCancel).assertIsFocused()
     assertEquals(0, signOuts)
+
+    back()
+    compose.onNodeWithTag(TagSettingsPanel).assertDoesNotExist()
+    focusRow(TagSettingsRowAccount)
+    assertEquals(0, signOuts)
+  }
+
+  @Test
+  fun `OK on the server address offers another server and signs nobody out`() {
+    mount(fake())
+    compose.goToSetting(TagSettingsRowServer)
+    press(Key.DirectionCenter)
+    compose.onNodeWithTag(TagSettingsChangeServerCancel).assertIsFocused()
+    press(Key.DirectionRight)
+    compose.onNodeWithTag(TagSettingsChangeServerConfirm).assertIsFocused()
+    press(Key.DirectionCenter)
+    assertEquals(1, serverChanges)
+    assertEquals(0, signOuts)
+
+    press(Key.DirectionCenter)
 
     back()
     compose.onNodeWithTag(TagSettingsPanel).assertDoesNotExist()

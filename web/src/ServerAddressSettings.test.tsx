@@ -53,6 +53,12 @@ describe("ServerAddressSettings", () => {
     expect(postMessage).toHaveBeenCalledWith({ type: "changeServer" });
   });
 
+  it("has no address to show on the pages a phone keeps for itself", async () => {
+    vi.stubGlobal("location", { protocol: "pocket:", href: "pocket://phone/" });
+    await render();
+    expect(host.textContent).toBe("");
+  });
+
   it("shows a child the address and not the way out", async () => {
     insideTheApp();
     window.stremioOfflineApp = { changesServer: true };

@@ -48,6 +48,8 @@
   <string name="tv_offline_text">%1$s antwortet nicht mehr.</string>
   <string name="tv_try_again">Erneut versuchen</string>
   <string name="tv_change_server">Server wechseln</string>
+  <string name="tv_change_server_text">Auf dem anderen Server melden Sie sich separat an. Das Konto hier bleibt angemeldet, mit Zurück kehren Sie dorthin zurück.</string>
+  <string name="tv_same_server">Sie sind bereits auf diesem Server. Geben Sie eine andere Adresse ein.</string>
   <string name="tv_back_to_exit">Zum Verlassen erneut Zurück drücken</string>
   <string name="tv_placeholder_title">Kommt in der nächsten Version</string>
   <string name="tv_placeholder_action">Zurück zur Startseite</string>

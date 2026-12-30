@@ -580,6 +580,34 @@ class SessionViewModelSwitchTest {
   }
 
   @Test
+  fun `leaving for another server comes back to the account and asks what it may do now`() {
+    server.start()
+    val address = ServerAddress.parse(server.url("/").toString())!!
+    val store = MemoryStore(context).apply {
+      serverUrl = address.display
+      saveSession(address.origin, "session")
+    }
+    server.enqueue(MockResponse().setBody("""{"username":"ondra","language":"cs","deviceCredential":true}"""))
+    server.enqueue(MockResponse().setBody("""{"startView":"catalog"}"""))
+    val session = session(store)
+    val before = signedIn(session)
+
+    session.leaveForServer()
+    val leaving = session.state as SessionState.AddAccount
+    assertTrue(leaving.elsewhere)
+    assertSame(before, leaving.previous)
+    assertEquals("session", store.loadSession(address.origin))
+
+    server.enqueue(MockResponse().setBody("""{"username":"ondra","child":true,"deviceCredential":true}"""))
+    session.cancelAddAccount()
+    val after = signedIn(session)
+    assertTrue(after.child)
+
+    session.leaveForServer()
+    assertSame(after, session.state)
+  }
+
+  @Test
   fun `an unknown sign-out outcome checks the device accounts before choosing a screen`() {
     server.start()
     val address = ServerAddress.parse(server.url("/").toString())!!

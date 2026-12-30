@@ -378,14 +378,16 @@ public protocol Choices {
         }
     }
 
-    /// Opens another address from the offline page.
+    /// Opens another address. Whoever is signed in here stays so and can come back; a child stays where it was put.
     public func changeServer() {
+        if case .inside(let session) = place, session.account.isChild { return }
         dropArrival()
         switch place {
         case .offline:
             ask(server: choices["server"] ?? "")
         case .inside(let session):
-            ask(server: session.client.address.base)
+            origin = place
+            ask(server: session.client.address.base, adding: true, elsewhere: true)
         default:
             break
         }
@@ -553,11 +555,11 @@ public protocol Choices {
         return info
     }
 
-    private func ask(server: String, error: String? = nil, adding: Bool = false) {
+    private func ask(server: String, error: String? = nil, adding: Bool = false, elsewhere: Bool = false) {
         let mine = step(), fallback = make
         let reference = SignInReference()
         let model = SignInModel(server: server, texts, error: error, leave: adding ? { [weak self] in self?.restoreOrigin() } : nil,
-                                finishes: true, empty: { [weak self] staged in
+                                changesServer: elsewhere, finishes: true, empty: { [weak self] staged in
                                     guard let self, mine == self.turn, let offered = reference.model else { return }
                                     let value = offered.server, next = self.step()
                                     self.place = .opening
@@ -566,7 +568,9 @@ public protocol Choices {
                                         await self.firstRun(staged, next)
                                     }
                                 }, make: { [weak self] address in
-                                    self?.client(address) ?? fallback(address)
+                                    guard let self else { return fallback(address) }
+                                    // Only looking at another server must not touch the account that may be returned to.
+                                    return adding && client?.address.base != address.base ? fallback(address) : client(address)
                                 }) { [weak self] staged, account in
             guard let reference = reference.model else { return }
             self?.complete(staged, account, recoveryLeft: reference.recoveryLeft, remember: reference.remember, after: mine)
@@ -600,6 +604,10 @@ public protocol Choices {
             return
         }
         place = .opening
+        if let left = choices["server"], left != staged.address.base, choices["forget"] == "1", let address = Address(left) {
+            // Nobody asked for that sign-in to be remembered, and the next start asks only about this server.
+            make(address).forgetSession()
+        }
         choices["server"] = staged.address.base
         choices["forget"] = remember ? nil : "1"
         if choices["leaving"] == staged.address.base { choices["leaving"] = nil }
@@ -648,10 +656,12 @@ public protocol Choices {
             self.texts = next
         }, changeServer: { [weak self] in
             guard let self, mine == self.turn else { return }
-            self.ask(server: "")
+            let returns = self.origin != nil
+            self.ask(server: "", adding: returns, elsewhere: returns)
         }, taken: { [weak self] in
             guard let self, mine == self.turn else { return }
             _ = self.step()
+            self.origin = nil
             self.choices["server"] = client.address.base
             Task { await self.open() }
         }) { [weak self] client, account in
@@ -1211,10 +1221,16 @@ public protocol Choices {
 
     private func restoreOrigin() {
         guard let before = origin else { return }
+        let elsewhere = if case .signIn(let page) = place { page.changesServer } else { false }
         let abandoned = pending, mine = step()
         origin = nil
         pending = nil
-        guard let abandoned else { place = before; return }
+        guard let abandoned else {
+            place = before
+            // Its rights may have changed, or its session ended, while the form was open.
+            if elsewhere, case .inside(let session) = before { Task { await session.readAccount() } }
+            return
+        }
         place = .opening
         Task { await giveBack(before, abandoned.client, mine) }
     }

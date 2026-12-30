@@ -37,6 +37,8 @@ sealed interface ServerCheck {
   data object Idle : ServerCheck
   data object Checking : ServerCheck
   data class Found(val version: String) : ServerCheck
+  /** The server that is being left. */
+  data object Same : ServerCheck
   data class Failed(val failure: ApiFailure) : ServerCheck
 }
 
@@ -54,7 +56,8 @@ sealed interface PairingState {
   data class Failed(val error: PairingErrorInfo) : PairingState
 }
 
-enum class SignInMode { SignIn, AddAccount }
+/** [returns]: another account is signed in and stays so until this one is through. */
+enum class SignInMode(val returns: Boolean) { SignIn(false), AddAccount(true), ChangeServer(true) }
 
 /** The field a password sign-in was sent without. */
 enum class SignInField { Username, Password }
@@ -189,10 +192,12 @@ class SignInViewModel(
 
   private var pairingJob: Job? = null
   private var generation = 0L
+  private var leaving: ServerAddress? = null
 
   /** Called each time the sign-in screen is entered, with the address and error to show. */
   fun reset(address: String, error: ApiFailure?, mode: SignInMode = SignInMode.SignIn) {
     stopPairing()
+    leaving = if (mode == SignInMode.ChangeServer) ServerAddress.parse(address) else null
     state = SignInState(server = address, error = error.takeIf { mode == SignInMode.SignIn }, mode = mode)
   }
 
@@ -225,6 +230,13 @@ class SignInViewModel(
     state = state.copy(code = value, error = null, errorSeconds = null)
   }
 
+  /** Signing in again where the TV already is would end the session it means to keep. */
+  private fun refusesSame(address: ServerAddress): Boolean {
+    if (leaving?.display != address.display) return false
+    state = state.copy(check = ServerCheck.Same)
+    return true
+  }
+
   /** The reachability line under the address field, checked when the field is left. */
   override fun checkServer() {
     val address = ServerAddress.parse(state.server)
@@ -232,12 +244,12 @@ class SignInViewModel(
       state = state.copy(check = ServerCheck.Failed(ApiFailure.Unreachable))
       return
     }
-    if (state.check is ServerCheck.Found) return
+    if (state.check is ServerCheck.Found || refusesSame(address)) return
     val mine = generation
     viewModelScope.launch {
       state = state.copy(check = ServerCheck.Checking)
       try {
-        val version = stagedClient(address, includeSession = state.mode != SignInMode.AddAccount).status().version
+        val version = stagedClient(address, includeSession = !state.mode.returns).status().version
         if (isCurrent(mine)) state = state.copy(check = ServerCheck.Found(version))
       } catch (error: ApiError) {
         if (isCurrent(mine)) state = state.copy(check = ServerCheck.Failed(error.failure))
@@ -254,10 +266,11 @@ class SignInViewModel(
       state = state.copy(check = ServerCheck.Failed(ApiFailure.Unreachable), error = ApiFailure.Unreachable)
       return
     }
+    if (refusesSame(address)) return
     val username = state.username
     val password = state.password
     val server = state.server
-    val addAccount = state.mode == SignInMode.AddAccount
+    val addAccount = state.mode.returns
     val mine = generation
     viewModelScope.launch {
       state = state.copy(busy = true, error = null, errorSeconds = null, missing = null, check = ServerCheck.Checking)
@@ -327,7 +340,7 @@ class SignInViewModel(
       return
     }
     val mine = generation
-    val addAccount = state.mode == SignInMode.AddAccount
+    val addAccount = state.mode.returns
     viewModelScope.launch {
       state = state.copy(busy = true, error = null, errorSeconds = null)
       val api = stagedClient(address, includeSession = !addAccount)
@@ -363,14 +376,14 @@ class SignInViewModel(
     if (login.mustChangePassword) {
       api.logout()
       if (!isCurrent(mine)) return
-      if (state.mode != SignInMode.AddAccount) store.clearSession()
+      if (!state.mode.returns) store.clearSession()
       fail(ApiFailure.MustChangePassword)
       return
     }
     if (login.twoFactorSetupRequired) {
       api.logout()
       if (!isCurrent(mine)) return
-      if (state.mode != SignInMode.AddAccount) store.clearSession()
+      if (!state.mode.returns) store.clearSession()
       fail(ApiFailure.TwoFactorSetup)
       return
     }
@@ -399,6 +412,7 @@ class SignInViewModel(
       )
       return
     }
+    if (refusesSame(address)) return
     stopPairing()
     val currentGeneration = generation
     state = state.copy(busy = true, pairing = PairingState.Starting, error = null, errorSeconds = null)
@@ -572,8 +586,6 @@ class SignInViewModel(
       else pairingFailed(PairingErrorInfo(PairingFailure.Generic), expectedGeneration)
       return false
     }
-    val previousOrigin = store.serverUrl?.let(ServerAddress::parse)?.origin
-    if (previousOrigin != null && previousOrigin != address.origin) store.clearDevice()
     store.saveSession(address.origin, token)
     store.saveDevice(address.origin, deviceToken())
     store.serverUrl = address.display

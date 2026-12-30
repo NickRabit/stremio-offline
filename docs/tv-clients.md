@@ -93,6 +93,8 @@ a difference from it needs a reason, and the reason is here.
 | Several accounts on one device, a PIN, a picture | Yes | Yes | Yes | Yes |
 | Child accounts | Yes | Yes | Yes | Yes |
 | Languages, start page, next episode, source order at home and away | Yes | Yes | Yes | Yes |
+| The server address in Settings | Yes | Yes | Yes | Yes |
+| Changing the server without signing anybody out | No [2] | Yes | Yes | Yes |
 | Trakt | Yes | Yes | Yes | Yes |
 | Name of the device, order of sources only for it | Yes | Yes | Yes | Yes |
 | Preferring conversion on the server | – | Yes | Yes | Not yet |
@@ -110,6 +112,7 @@ says. It gets a column of its own once its pages are native. Until then these ar
 | Function | In the app |
 | --- | --- |
 | Sign-in, second factor, accounts and PIN, bars and menus | Native, copied from the web |
+| Changing the server | Yes, next to the server address in Settings → Account. Nobody is signed out, and going back returns to the account that was active |
 | Notifications from the server | Not yet. Web Push does not work inside an app, and Apple's push needs a paid developer account. The web on the Home Screen has them |
 | Saving a film or a backup to the device | Through the share sheet of the system |
 | Films without the server | Films, episodes, seasons and whole shows from the library, media servers and the catalogue, more at once, with a mark on the posters of what is in the device, on the same pages as online, and a library of their own in Library, on Home, in search and among the sources. Next episodes and lists that keep themselves, a choice for a trip, and what was watched removed in one step. Continue watching, Favourites and Lists open without the server too, for reading only (0.9.51), and a single film can be asked for there to come when the server is back (0.9.52). Tried on one iPhone, not yet on a real iPad. See [the pocket](ios-app-spec.md#the-pocket) |

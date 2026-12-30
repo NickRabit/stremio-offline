@@ -162,6 +162,8 @@ const val TagSettingsRowUpdateAction = "settings_row_update_action"
 const val TagSettingsRowDiagnostics = "settings_row_diagnostics"
 const val TagSettingsPanel = "settings_panel"
 const val TagSettingsSignOutCancel = "settings_sign_out_cancel"
+const val TagSettingsChangeServerCancel = "settings_change_server_cancel"
+const val TagSettingsChangeServerConfirm = "settings_change_server_confirm"
 const val TagSettingsSignOutConfirm = "settings_sign_out_confirm"
 const val TagSettingsClearHistoryCancel = "settings_clear_history_cancel"
 const val TagSettingsClearHistoryConfirm = "settings_clear_history_confirm"
@@ -206,7 +208,7 @@ private const val LabelShare = 1.25f
 
 fun settingsSectionTag(section: SettingsSection): String = "settings_section_${section.name}"
 
-private enum class SettingsPanel { SignOut, UiLanguage, AudioLanguage, SecondAudioLanguage, SubtitleLanguage, SecondSubtitleLanguage, SubtitleStyle, StreamSort, StreamSortAway, DeviceName, DeviceStreamSort, DeviceStreamSortAway, StartView, UpNext, StillWatching, HomeLayout, ClearHistory, Trakt }
+private enum class SettingsPanel { SignOut, ChangeServer, UiLanguage, AudioLanguage, SecondAudioLanguage, SubtitleLanguage, SecondSubtitleLanguage, SubtitleStyle, StreamSort, StreamSortAway, DeviceName, DeviceStreamSort, DeviceStreamSortAway, StartView, UpNext, StillWatching, HomeLayout, ClearHistory, Trakt }
 
 private val UP_NEXT_VALUES = listOf("end", "pct97", "pct98", "pct99", "sec30", "sec60", "sec120", "sec180")
 
@@ -218,6 +220,7 @@ fun SettingsRoute(
   username: String,
   focusRequester: FocusRequester,
   onSignOut: () -> Unit,
+  onChangeServer: () -> Unit = {},
   onLocale: (String) -> Unit,
   onIdleScreenMinutes: (Int) -> Unit = {},
   /** Reports a finished action to the shell's notice; the cleared history is shown this way. */
@@ -433,6 +436,7 @@ fun SettingsRoute(
     onCancelDisconnectTrakt = traktViewModel::cancelDisconnect,
     onConfirmDisconnectTrakt = traktViewModel::confirmDisconnect,
     onSignOut = onSignOut,
+    onChangeServer = onChangeServer,
     focusRequester = focusRequester,
   )
 }
@@ -521,6 +525,7 @@ fun SettingsScreen(
   onCancelDisconnectTrakt: () -> Unit = {},
   onConfirmDisconnectTrakt: () -> Unit = {},
   onSignOut: () -> Unit,
+  onChangeServer: () -> Unit = {},
   focusRequester: FocusRequester,
 ) {
   var panel by remember { mutableStateOf<SettingsPanel?>(null) }
@@ -709,7 +714,7 @@ fun SettingsScreen(
             SettingsRow(
               label = stringResource(R.string.tv_server_address),
               value = address,
-              onClick = { openPanel(SettingsPanel.SignOut, serverFocus) },
+              onClick = { openPanel(SettingsPanel.ChangeServer, serverFocus) },
               modifier = Modifier.testTag(TagSettingsRowServer).focusRequester(serverFocus),
             )
             SettingsRow(
@@ -1025,6 +1030,28 @@ fun SettingsScreen(
           onClick = { closePanel(); onSignOut() },
           kind = FocusButtonKind.Primary,
           modifier = Modifier.testTag(TagSettingsSignOutConfirm),
+        )
+      }
+    }
+    SettingsPanel.ChangeServer -> SidePanel(
+      title = stringResource(R.string.tv_change_server),
+      onClose = { closePanel() },
+      modifier = Modifier.testTag(TagSettingsPanel),
+      initialFocus = panelFocus,
+    ) {
+      Text(stringResource(R.string.tv_change_server_text), color = Tokens.Muted, fontSize = 12.sp, lineHeight = 17.sp)
+      Spacer(Modifier.height(4.dp))
+      Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+        FocusButton(
+          text = stringResource(R.string.common_cancel),
+          onClick = { closePanel() },
+          modifier = Modifier.focusRequester(panelFocus).testTag(TagSettingsChangeServerCancel),
+        )
+        FocusButton(
+          text = stringResource(R.string.tv_change_server),
+          onClick = { closePanel(); onChangeServer() },
+          kind = FocusButtonKind.Primary,
+          modifier = Modifier.testTag(TagSettingsChangeServerConfirm),
         )
       }
     }
