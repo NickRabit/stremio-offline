@@ -36,6 +36,8 @@ public final class PocketStore: @unchecked Sendable {
         titles.filter(plays)
     }
 
+    public var opens: Bool { titles.contains(where: plays) }
+
     public func plays(_ title: PocketTitle) -> Bool {
         title.isReady && FileManager.default.fileExists(atPath: file(title).path(percentEncoded: false))
     }
@@ -71,12 +73,15 @@ public final class PocketStore: @unchecked Sendable {
         }
     }
 
-    /// Notes that a title ended, or that it plays again; answers whether this is still the end it told of after `recent`.
-    func ends(_ key: String, at: String?, after recent: String) -> Bool {
+    /// Several steps nobody else comes between.
+    func together<Answer>(_ steps: () -> Answer) -> Answer { lock.withLock(steps) }
+
+    /// Notes that a title ended, or that it plays again; answers the end noted before.
+    @discardableResult func ends(_ key: String, at: String?) -> String? {
         lock.withLock {
             let before = endings[key]
             endings[key] = at
-            return at != nil && (before ?? "") > recent
+            return before
         }
     }
 
@@ -185,16 +190,25 @@ public final class PocketStore: @unchecked Sendable {
         }
     }
 
-    public func write(_ name: String, _ value: JSON) {
+    @discardableResult
+    public func write(_ name: String, _ value: JSON) -> Bool {
         lock.withLock {
-            guard lists[name] != value else { return }
+            let file = folder.appending(path: name + ".json")
+            var directory: ObjCBool = false
+            if lists[name] == value,
+               FileManager.default.fileExists(atPath: file.path(percentEncoded: false), isDirectory: &directory),
+               !directory.boolValue {
+                return true
+            }
+            guard write(value, to: file) else { return false }
             lists[name] = value
-            write(value, to: folder.appending(path: name + ".json"))
+            return true
         }
     }
 
     /// Reads and writes a list without anybody in between.
-    public func change(_ name: String, _ change: (JSON) -> JSON) {
+    @discardableResult
+    public func change(_ name: String, _ change: (JSON) -> JSON) -> Bool {
         lock.withLock { write(name, change(read(name))) }
     }
 
@@ -258,9 +272,15 @@ public final class PocketStore: @unchecked Sendable {
         try? FileManager.default.removeItem(at: titles)
     }
 
-    private func write(_ value: JSON, to file: URL) {
-        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? value.data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    @discardableResult
+    private func write(_ value: JSON, to file: URL) -> Bool {
+        do {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try value.data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            return true
+        } catch {
+            return false
+        }
     }
 }
 

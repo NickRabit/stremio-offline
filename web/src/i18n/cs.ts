@@ -271,6 +271,7 @@ export const cs: Catalog = {
   // Kostra aplikace.
   "app.goToCleanCatalog": "Zpět na čistý katalog",
   "app.goToStart": "Na úvodní stránku",
+  "app.goToLibrary": "Přejít do knihovny",
   "app.updated": "Aplikace byla aktualizována na verzi {version}.",
   "app.serverOnline": "Server online",
   "app.serverNoInternet": "Bez internetu",
@@ -1710,6 +1711,8 @@ export const cs: Catalog = {
   "trip.hoursMinutes": "{hours} h {minutes} min",
   "pocket.watchOffline": "Sledovat offline",
   "pocket.backToServer": "Zpět na server",
+  "pocket.nowOffline": "Jsi offline. Tady je, co máš uložené.",
+  "pocket.nowOnline": "Zpátky na serveru.",
   "downloads.status.queued": "Ve frontě",
   "downloads.status.waiting": "Čeká na Real-Debrid",
   "downloads.status.checking": "Ověřuji zdroje",

@@ -13,6 +13,7 @@ import { browserDrm, drmFor, offerOnline } from "./online-playback";
 import { tellApp, type CatalogueKeepRequest, type KeepRemote, type KeepSource } from "./embedded";
 import { catalogueKeepRequest, keepInPocket, pocketTitles } from "./pocket";
 import { askDevice, deviceAnswers, deviceCopies, forDevice, inDevice, withoutServer } from "./device-library";
+import { trackProgressSave } from "./progress-wait";
 
 const ONLINE_SESSION = "online:";
 /** Where one playback is kept alive and ended. An online film has its own place on the server. */
@@ -312,6 +313,17 @@ function postOnce<T>(url: string, body?: string): Promise<T> {
 }
 
 const namedDevice = (stream: Stream): Stream => ({ ...stream, libraryName: t("downloads.section.pocket") });
+
+/** The last place in a film the server did not take waits in the phone app, which tells it when it answers again. */
+function putAside(payload: ProgressPayload): [(() => Promise<unknown>)?, ((error: unknown) => boolean)?] {
+  const body = JSON.stringify(payload);
+  if (!payload.final || !deviceAnswers() || forDevice("/api/progress", body)) return [];
+  const at = new Date().toISOString();
+  return [
+    () => askDevice("/api/progress", { method: "POST", body: JSON.stringify({ ...payload, at }) }),
+    (error) => !(error instanceof ApiError) || error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500,
+  ];
+}
 
 export const api = {
   startPairing: (deviceLabel: string, signal?: AbortSignal) =>
@@ -789,14 +801,19 @@ export const api = {
   saveProgressOnUnload: (payload: ProgressPayload) => {
     if (childBlocks("POST", "/api/progress")) return;
     const body = JSON.stringify(payload);
-    if (forDevice("/api/progress", body)) { void askDevice("/api/progress", { method: "POST", body }).catch(() => undefined); return; }
-    void fetch("/api/progress", {
-      method: "POST", keepalive: true, headers: { "content-type": "application/json", ...partyHeader() }, body,
-    }).catch(() => undefined);
+    const save = forDevice("/api/progress", body)
+      ? askDevice("/api/progress", { method: "POST", body })
+      : fetch("/api/progress", {
+        method: "POST", keepalive: true, headers: { "content-type": "application/json", ...partyHeader() }, body,
+      });
+    trackProgressSave(save.then((answer) => { if (answer.status >= 500) throw new TypeError("The server did not take it"); }), ...putAside(payload));
   },
   progressOf: (key: string, signal?: AbortSignal) => request<ProgressEntry | null>(`/api/progress/${encodeURIComponent(key)}`, { signal }),
-  saveProgress: (payload: ProgressPayload) =>
-    reported(request<void>("/api/progress", { method: "POST", headers: partyHeader(), body: JSON.stringify(payload) })),
+  saveProgress: (payload: ProgressPayload) => {
+    const save = reported(request<void>("/api/progress", { method: "POST", headers: partyHeader(), body: JSON.stringify(payload) }));
+    trackProgressSave(save, ...putAside(payload));
+    return save;
+  },
   clearProgress: () => request<void>("/api/progress", { method: "DELETE" }),
   watchedTitle: (type: "movie" | "series", id: string) =>
     request<WatchedTitleAnswer>(`/api/watched/title/${type}/${encodeURIComponent(id)}`),
@@ -1100,13 +1117,16 @@ export const api = {
     request<{ streams: Stream[] }>(`/api/remote-libraries/${encodeURIComponent(libraryId)}/items/${encodeURIComponent(itemId)}/sources`, { signal }).then((answer) => answer.streams),
   remoteState: (libraryId: string, itemId: string, signal?: AbortSignal) =>
     request<RemoteItemState>(`/api/remote-libraries/${encodeURIComponent(libraryId)}/items/${encodeURIComponent(itemId)}/state`, { signal }),
-  saveRemoteState: (libraryId: string, itemId: string, body: { position?: number; duration?: number; favorite?: boolean; watched?: boolean; rating?: number | null; mediaSourceId?: string; final?: true }) =>
-    reported(request<RemoteItemState>(`/api/remote-libraries/${encodeURIComponent(libraryId)}/items/${encodeURIComponent(itemId)}/state`, { method: "PATCH", headers: partyHeader(), body: JSON.stringify(body) })),
+  saveRemoteState: (libraryId: string, itemId: string, body: { position?: number; duration?: number; favorite?: boolean; watched?: boolean; rating?: number | null; mediaSourceId?: string; final?: true }) => {
+    const save = reported(request<RemoteItemState>(`/api/remote-libraries/${encodeURIComponent(libraryId)}/items/${encodeURIComponent(itemId)}/state`, { method: "PATCH", headers: partyHeader(), body: JSON.stringify(body) }));
+    trackProgressSave(save);
+    return save;
+  },
   /** The page is going away: a keepalive PATCH outlives it, so the last position still lands. */
   saveRemoteStateOnUnload: (libraryId: string, itemId: string, body: { position?: number; duration?: number; mediaSourceId?: string; final?: true }) => {
     const url = `/api/remote-libraries/${encodeURIComponent(libraryId)}/items/${encodeURIComponent(itemId)}/state`;
     if (childBlocks("PATCH", url)) return;
-    void fetch(url, { method: "PATCH", keepalive: true, headers: { "content-type": "application/json", ...partyHeader() }, body: JSON.stringify(body) }).catch(() => undefined);
+    trackProgressSave(fetch(url, { method: "PATCH", keepalive: true, headers: { "content-type": "application/json", ...partyHeader() }, body: JSON.stringify(body) }));
   },
   reportRemotePlayback: (libraryId: string, itemId: string, body: { mediaSourceId: string; position: number; paused: boolean; event: "start" | "progress" | "stop"; playId?: string }) =>
     reported(request<void>(`/api/remote-libraries/${encodeURIComponent(libraryId)}/items/${encodeURIComponent(itemId)}/playing`, { method: "POST", headers: partyHeader(), body: JSON.stringify(body) })),

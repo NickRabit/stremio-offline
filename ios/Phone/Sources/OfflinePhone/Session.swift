@@ -30,6 +30,14 @@ public struct ServerInfo: Equatable, Sendable {
     }
 }
 
+public enum ServerProbe: Equatable, Sendable {
+    case ignored
+    case failed
+    case answered(ServerInfo)
+    case refused(ServerInfo)
+    case verified(ServerInfo, Account)
+}
+
 /// The signed-in account and the parts of it shared by every page.
 @MainActor @Observable public final class Session {
     public enum Ending: Equatable, Sendable {
@@ -38,6 +46,8 @@ public struct ServerInfo: Equatable, Sendable {
     }
 
     public static let serverEvery: Duration = .seconds(30)
+    static let probeLimit: Duration = .seconds(5)
+    var probeWait: Duration = Session.probeLimit
 
     public let client: Client
     public private(set) var account: Account
@@ -63,13 +73,22 @@ public struct ServerInfo: Equatable, Sendable {
     /// The page brought another session, and until the server says whose it is nobody owns what is in this device.
     @ObservationIgnored var doubted: () -> Void = {}
     @ObservationIgnored var confirmed: (Account) -> Void = { _ in }
-    private var inDoubt = false
+    @ObservationIgnored var probed: (ServerProbe) -> Void = { _ in }
+    @ObservationIgnored var againNeedsPage = false
+    @ObservationIgnored var verifiedTurn: Int?
+    var isProbingServer: Bool { readingServer }
+    public private(set) var inDoubt = false
     @ObservationIgnored private var webMemory = WebCookieMemory()
     private var reading = false
     private var pendingRead = false
     private var pendingRestart = false
     private var readingServer = false
+    private var pendingServerRead = false
+    private var waitingForServer: [CheckedContinuation<ServerProbe, Never>] = []
     private var serverMisses = 0
+    private var outagePending = false
+    private var pathTurn = 0
+    private var pathIsThere: Bool?
     /// What was kept in this device was compared with the server since it was last away.
     @ObservationIgnored private var met: Bool
     @ObservationIgnored private var outages = 0
@@ -85,6 +104,8 @@ public struct ServerInfo: Equatable, Sendable {
         server = serverInfo ?? ServerInfo(restricted: restricted)
         preferences = Preferences()
         cookiesChanged = {}
+        // The device's own pages have no cookies, and the server's page may stay when they do not come.
+        guard !pocket else { return }
         client.onCookiesChanged { [weak self] in
             guard let self else { return }
             Task { @MainActor in self.cookiesChanged() }
@@ -92,6 +113,15 @@ public struct ServerInfo: Equatable, Sendable {
     }
 
     func use(_ memory: WebCookieMemory) { webMemory = memory }
+
+    func pathChanged(_ isThere: Bool? = nil) {
+        pathTurn += 1
+        verifiedTurn = nil
+        if let isThere {
+            pathIsThere = isThere
+            if !isThere, pocket { serverIsBack = false }
+        }
+    }
 
     /// Reads the account's settings and, when they name one, its language.
     func readPreferences() async {
@@ -201,33 +231,201 @@ public struct ServerInfo: Equatable, Sendable {
         await watchServer(again: again)
     }
 
-    public func readServer() async {
-        guard !readingServer else { return }
+    @discardableResult
+    public func readServer() async -> ServerProbe {
+        guard !readingServer else {
+            pendingServerRead = true
+            return await withCheckedContinuation { continuation in
+                waitingForServer.append(continuation)
+            }
+        }
         readingServer = true
         defer { readingServer = false }
-        if pocket {
-            serverIsBack = (try? await client.serverInfo()) != nil
-            if serverIsBack { catchUp() } else { lost() }
-            return
+        var answer = ServerProbe.ignored
+        repeat {
+            pendingServerRead = false
+            answer = await readServerOnce()
+        } while pendingServerRead && !Task.isCancelled
+        let waiting = waitingForServer
+        waitingForServer = []
+        for continuation in waiting { continuation.resume(returning: answer) }
+        return answer
+    }
+
+    private func readServerOnce() async -> ServerProbe {
+        guard pathIsThere != false else {
+            verifiedTurn = nil
+            return .ignored
         }
-        do {
-            let next = ServerInfo(try await client.serverInfo())
-            // The pages start over for the account of this session, so it has to be known whose it is.
-            if inDoubt { await readAccount() }
-            guard !inDoubt else { return }
-            let changed = next.restricted != server.restricted
+        let beforePath = pathTurn
+        let owner = pocket || keeper != nil ? account.raw["id"].text ?? account.name : nil
+        let mustVerify = pocket || outagePending || inDoubt
+        let result: ProbeAttempt
+        if mustVerify {
+            result = await verifiedProbe(owner: owner)
+        } else {
+            verifiedTurn = nil
+            result = ProbeAttempt(await statusProbe())
+        }
+        guard beforePath == pathTurn, !Task.isCancelled else {
+            verifiedTurn = nil
+            return .ignored
+        }
+        if pocket {
+            switch result.result {
+            case .verified(let info, _):
+                serverMisses = 0
+                outagePending = false
+                server = info
+                serverIsBack = true
+                catchUp()
+            case .failed:
+                serverMisses += 1
+                serverIsBack = false
+                lost()
+            case .refused:
+                serverMisses = 0
+                outagePending = false
+                serverIsBack = false
+            case .answered:
+                break
+            case .ignored:
+                break
+            }
+            heard(result.result)
+            return result.result
+        }
+
+        switch result.result {
+        case .verified(let next, let now):
+            if inDoubt {
+                accept(now, restart: false)
+                guard !inDoubt else { return .ignored }
+            }
             serverMisses = 0
-            server = next
-            if changed { again(false) } else { catchUp() }
-        } catch is CancellationError {
-        } catch {
-            // A proxy without the server behind it and the page of a hotel are no server either.
+            outagePending = false
+            compare(next)
+        case .answered(let next):
+            serverMisses = 0
+            outagePending = false
+            compare(next)
+        case .failed:
             serverMisses += 1
+            outagePending = true
             if serverMisses >= 2 {
                 server = server.away(true)
                 lost()
             }
+        case .refused:
+            outagePending = false
+        case .ignored:
+            break
         }
+        heard(result.result)
+        return result.result
+    }
+
+    private func compare(_ next: ServerInfo) {
+        let changed = next.restricted != server.restricted
+        server = next
+        if changed {
+            againNeedsPage = true
+            again(false)
+            againNeedsPage = false
+        } else {
+            catchUp()
+        }
+    }
+
+    private func statusProbe() async -> ServerProbe {
+        let client = client, limit = probeWait
+        return await withTaskGroup(of: ServerProbe.self) { group in
+            group.addTask {
+                do {
+                    return .answered(ServerInfo(try await client.serverInfo()))
+                } catch is CancellationError {
+                    return .ignored
+                } catch {
+                    return .failed
+                }
+            }
+            group.addTask {
+                do { try await Task.sleep(for: limit) } catch { return .ignored }
+                return .failed
+            }
+            let first = await group.next() ?? .ignored
+            group.cancelAll()
+            return first
+        }
+    }
+
+    private func verifiedProbe(owner: String?) async -> ProbeAttempt {
+        let state = ProbePhase()
+        let answer = await Self.boundedProbe(client, owner: owner, phase: state, limit: probeWait)
+        guard case .verified = answer.result else {
+            verifiedTurn = nil
+            return answer
+        }
+        guard let turn = answer.turn, turn == client.cookiesTurn, !Task.isCancelled else {
+            verifiedTurn = nil
+            return ProbeAttempt(.ignored)
+        }
+        verifiedTurn = turn
+        return answer
+    }
+
+    private nonisolated static func boundedProbe(_ client: Client, owner: String?, phase: ProbePhase,
+                                                   limit: Duration) async -> ProbeAttempt {
+        await withTaskGroup(of: ProbeAttempt.self) { group in
+            group.addTask { await verify(client, owner: owner, phase: phase) }
+            group.addTask {
+                do { try await Task.sleep(for: limit) } catch { return ProbeAttempt(.ignored) }
+                return ProbeAttempt(phase.afterStatus ? .ignored : .failed)
+            }
+            let first = await group.next() ?? ProbeAttempt(.ignored)
+            group.cancelAll()
+            return first
+        }
+    }
+
+    private nonisolated static func verify(_ client: Client, owner: String?, phase: ProbePhase) async -> ProbeAttempt {
+        for _ in 0..<3 {
+            phase.afterStatus = false
+            let before = client.cookiesTurn
+            let info: ServerInfo
+            do {
+                info = ServerInfo(try await client.serverInfo())
+            } catch is CancellationError {
+                return ProbeAttempt(.ignored)
+            } catch {
+                return ProbeAttempt(.failed)
+            }
+            guard before == client.cookiesTurn, !Task.isCancelled else { continue }
+            phase.afterStatus = true
+            let asked = client.cookiesTurn
+            do {
+                let now = Account(try await client.me())
+                guard asked == client.cookiesTurn, !Task.isCancelled else { continue }
+                guard !now.name.isEmpty else { return ProbeAttempt(.ignored) }
+                guard now.unfinished == nil, !now.isChild,
+                      owner == nil || (now.raw["id"].text ?? now.name) == owner else {
+                    return ProbeAttempt(.refused(info))
+                }
+                return ProbeAttempt(.verified(info, now), turn: asked)
+            } catch let error as ApiError where error.signedOut {
+                return ProbeAttempt(.refused(info))
+            } catch is CancellationError {
+                return ProbeAttempt(.ignored)
+            } catch {
+                return ProbeAttempt(.ignored)
+            }
+        }
+        return ProbeAttempt(.ignored)
+    }
+
+    private func heard(_ result: ServerProbe) {
+        guard !Task.isCancelled else { return }
+        probed(result)
     }
 
     /// What was watched meanwhile goes to the server by itself. After an outage the rest is compared too.
@@ -298,4 +496,23 @@ public struct ServerInfo: Equatable, Sendable {
 final class WebCookieMemory {
     var given: [String: Set<String>] = [:]
     var taken: [String: Set<String>] = [:]
+}
+
+private struct ProbeAttempt: Sendable {
+    let result: ServerProbe
+    let turn: Int?
+
+    init(_ result: ServerProbe, turn: Int? = nil) {
+        (self.result, self.turn) = (result, turn)
+    }
+}
+
+private final class ProbePhase: @unchecked Sendable {
+    private let lock = NSLock()
+    private var waitingForAccount = false
+
+    var afterStatus: Bool {
+        get { lock.withLock { waitingForAccount } }
+        set { lock.withLock { waitingForAccount = newValue } }
+    }
 }

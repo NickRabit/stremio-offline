@@ -28,6 +28,15 @@ public struct Navigation: Equatable, Sendable {
     public let side: [Page]
     public let start: Page
 
+    public var brandLabel: String {
+        switch start {
+        case .home: "app_go_to_start"
+        case .catalog: "app_go_to_clean_catalog"
+        case .library: "app_go_to_library"
+        default: "app_go_to_start"
+        }
+    }
+
     public init(account: Account, preferences: Preferences, restricted: Bool, pocket: Bool = false) {
         if pocket {
             (bar, more, side, start) = ([.home, .library, .downloads], [], [.home, .library, .downloads], .home)

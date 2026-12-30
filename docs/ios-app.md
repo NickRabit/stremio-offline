@@ -159,10 +159,19 @@ has a row on Home, the search finds it, and **Play** uses the copy in the device
 is one. Home videos keep their folders.
 
 - Start the app without the server and it opens the saved films by itself.
-- When the server goes away while the app is open, **Watch offline** appears at the top. It is
-  offered while the server is only slow, too, and it is always in the account menu, for when you
-  want to check everything before you leave.
-- **Back to the server** appears in the same place once the server answers again.
+- When the server stops answering while the app is open, **Watch offline** appears under the top
+  bar. After 30 seconds without the server, the app opens the saved films by itself. Without a
+  network connection, it opens them after 2 seconds.
+- On the saved films the app keeps checking the server. When the server answers again, it goes
+  back by itself. If you chose **Watch offline** by hand, **Back to the server** appears in the top
+  bar instead and waits for you.
+- Both actions are also in the account menu, so you can open the saved films before a flight or go
+  back when you are ready.
+- A film is never interrupted by either change. Before replacing the page, the app asks it to
+  finish its last save, for up to 5 seconds. If the page is busy, the app waits and asks again.
+- The title, folder or list you had open stays open, if it is saved in the device.
+
+Changing the pages by itself is new in 0.9.50.
 
 Offline you see the same pages with only the saved titles in them. Stars, ratings and settings
 need the server, so they are not there. The app remembers where you stopped and tells the

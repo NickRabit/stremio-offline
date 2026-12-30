@@ -53,6 +53,36 @@ final class PagesAndAddressTests: XCTestCase {
         }
     }
 
+    func testBrandButtonNamesWhereItLeads() {
+        let ordinary = Account(["username": "ada"])
+        let child = Account(["username": "kid", "child": true])
+        let cases: [(Navigation, [String: String])] = [
+            (Navigation(account: ordinary, preferences: Preferences(), restricted: false), [
+                "en": "Go to the start page", "cs": "Na úvodní stránku",
+            ]),
+            (Navigation(account: ordinary, preferences: Preferences(["startView": "catalog"]), restricted: false), [
+                "en": "Back to a clean catalog", "cs": "Zpět na čistý katalog",
+            ]),
+            (Navigation(account: ordinary, preferences: Preferences(["startView": "library"]), restricted: false), [
+                "en": "Go to the library", "cs": "Přejít do knihovny",
+            ]),
+            (Navigation(account: child, preferences: Preferences(["startView": "library"]), restricted: false), [
+                "en": "Go to the start page", "cs": "Na úvodní stránku",
+            ]),
+            (Navigation(account: ordinary, preferences: Preferences(), restricted: true), [
+                "en": "Back to a clean catalog", "cs": "Zpět na čistý katalog",
+            ]),
+            (Navigation(account: ordinary, preferences: Preferences(), restricted: false, pocket: true), [
+                "en": "Go to the start page", "cs": "Na úvodní stránku",
+            ]),
+        ]
+        for (navigation, expected) in cases {
+            for (language, label) in expected {
+                XCTAssertEqual(phoneTexts(language)(navigation.brandLabel), label)
+            }
+        }
+    }
+
     func testWebAddressesEncodeEveryValueForUrlSearchParams() throws {
         let base = "https://a.example/films"
         let title = try XCTUnwrap(WebAddress.url(base, .title(kind: "series", id: "Černý + & # /?", season: nil, episode: 2)))

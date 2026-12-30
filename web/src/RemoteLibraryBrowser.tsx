@@ -57,6 +57,7 @@ import { catalogueRef, useCatalogueStills, useTitleEnrichment, type CatalogueRef
 import { TitleExtraFacts, TitleExtrasRows, trailerFromExtras } from "./TitleExtras";
 import { useTitleExtras } from "./title-extras";
 import { useFilmSeries } from "./film-series";
+import type { PagePlace } from "./embedded";
 import type { SaveTarget } from "./save-target";
 import type { Addon, AddonDownloadSettings, LibraryType, LibraryView, LibraryViewPrefs, RemoteBrowseMode, RemoteBulkRequest, RemoteCapabilities, RemoteItem, RemoteItemState, RemoteItemType, RemoteLibrary, RemoteMatchResult, RemoteStreamContext, SourceProfile, Stream, Subtitle, TileShape, Trailer, UserViews, Video } from "./types";
 
@@ -74,6 +75,8 @@ interface Props {
   onPersistPrefs: (libraryId: string, prefs: LibraryViewPrefs) => void;
   /** Raised while a remote library or its detail is open, so the local panel steps aside. */
   onOpenChange: (open: boolean) => void;
+  /** The film or show open over the media-server listing, for the page's place. */
+  onOpenItemChange?: (item: PagePlace["item"] | null) => void;
   /** The library toolbar's folded state, shared so the remote one folds identically. */
   compact: boolean;
   onCompactChange: (value: boolean) => void;
@@ -285,7 +288,7 @@ const versionKey = (stream: Stream) => stream.name?.trim() ?? "";
 const episodeOrder = (left: RemoteItem, right: RemoteItem) =>
   (left.season ?? 0) - (right.season ?? 0) || (left.episode ?? 0) - (right.episode ?? 0) || left.name.localeCompare(right.name);
 
-export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLanguage, subtitleLanguage, secondSubtitleLanguage, subtitleMenuPreferredOnly, onError, libraryTileShape, onToggleLibraryShape, views, onPersistPrefs, onOpenChange, compact, onCompactChange, fromSearch = false, initialTarget, onPersonalChange, uiLanguage, secureMode, hideSpoilers, onTrailer, onGallery, resetSignal, downloadLibraries, onDownloadQueued, mayManageFiles = () => false, onLibraryJob, onCatalogueDownload, onSeriesBulk, onNotify, accountScope = "", addons = [], realDebridConfigured = false, sourceProfiles = null, defaultSort, homeSort }: Props) {
+export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLanguage, subtitleLanguage, secondSubtitleLanguage, subtitleMenuPreferredOnly, onError, libraryTileShape, onToggleLibraryShape, views, onPersistPrefs, onOpenChange, onOpenItemChange, compact, onCompactChange, fromSearch = false, initialTarget, onPersonalChange, uiLanguage, secureMode, hideSpoilers, onTrailer, onGallery, resetSignal, downloadLibraries, onDownloadQueued, mayManageFiles = () => false, onLibraryJob, onCatalogueDownload, onSeriesBulk, onNotify, accountScope = "", addons = [], realDebridConfigured = false, sourceProfiles = null, defaultSort, homeSort }: Props) {
   useI18n();
   const { child } = useChildMode();
   // The listing effect must not restart when the shape changes. It still warms only the
@@ -1199,6 +1202,14 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     setSeries(place.series);
     setDetail(place.detail);
   });
+  const remoteItemKey = selected && detail ? `${selected.id}\u0000${(series ?? detail).id}` : "";
+  const reportedRemoteItem = useRef("\u0000");
+  useEffect(() => {
+    if (remoteItemKey === reportedRemoteItem.current) return;
+    reportedRemoteItem.current = remoteItemKey;
+    onOpenItemChange?.(selected && detail ? { library: selected.id, item: (series ?? detail).id } : null);
+  }, [remoteItemKey, onOpenItemChange]);
+  useEffect(() => () => { onOpenItemChange?.(null); }, [onOpenItemChange]);
   const openEpisode = (episode: RemoteItem) => {
     endShuffle();
     closeMenu();

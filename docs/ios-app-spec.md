@@ -205,15 +205,39 @@ server for the marks once more right before, so that a mark taken back keeps the
   the server they came from, and a show opens straight on its page. Home videos, which have no title in a catalogue,
   keep their folders.
 - *Watch offline* in the account menu opens the saved films while the server still answers, for example before a
-  flight. *Back to the server* in the top bar leads back, also after an outage, as soon as the server answers again.
+  flight. That is a choice by hand: the app stays on the saved films until *Back to the server* is chosen.
+- *Back to the server* in the top bar leads back as soon as the server answers again.
 - What was watched without a server is sent by itself once it answers. Nobody has to open anything, and a film that
   plays goes on.
-- When the server goes away while the app is open, *Watch offline* takes the place of the server's state in the top bar.
-  A change of the connection, such as airplane mode, is noticed at once. A page that finds no server tells the app, which
-  asks for the server itself, so *Watch offline* is there within a few seconds. An answer of a proxy without the server
-  behind it, or the sign-in page of a hotel, counts as no server and never signs anybody out. The app does not switch by itself. A page that takes long to open offers it as well.
-- A start opens the saved films by itself after two seconds without any answer. A server that did answer and is only
-  slow gets ten seconds more, and then *Back to the server* is there at once.
+- When the server stops answering while the app is open, the first failed check offers *Watch offline* in a strip under
+  the top bar. After 30 seconds without an answer the app opens the saved films by itself. With no network path it does
+  so after 2 seconds. A change of the connection, such as airplane mode, is noticed at once. A page that finds no server
+  tells the app, which asks for the server itself, so the offer is there within a few seconds. A page that takes long to open offers it as well. An answer of a proxy
+  without the server behind it, or the sign-in page of a hotel, counts as no server and never signs anybody out.
+- On the saved films the app keeps checking the server. When an ordinary change has opened them, a verified server
+  opens the server pages by itself. A refusal also ends the stay, including one chosen by hand. After a choice by hand,
+  a verified server offers *Back to the server* and does not switch until it is chosen.
+- A film is never interrupted by either change. Before a shown frame is replaced, the app asks its page
+  `stremioOfflineLeave()`, for at most 5 seconds. A player, or an answer of `busy`, holds the change. While a page is
+  busy, the app asks again whenever the cover changes and every 10 seconds until it is free and no player is open. A page
+  from an older server has no such function and is held only by the player.
+- A last place in a film that the server did not take, because it was already gone or did not answer within 4 seconds,
+  waits in the device and is sent when the server answers. A place in a film of a connected media server is not kept
+  this way.
+- When the server says that the session belongs to somebody else, the saved films stay closed until it knows the account
+  again, also when it falls silent meanwhile.
+- A change that was being prepared when the app went to the background starts anew when it comes back. When the page of
+  the saved films does not come, the app tries again after 30 seconds.
+- The arriving page loads in a hidden frame with the last place as its address. It is shown only after the page names the
+  right account and says `placed`; if `placed` does not come within 3 seconds after the session, that is enough. An
+  arrival that does not settle within 15 seconds, or fails, leaves the shown page alone. Messages and cookies from a
+  browser whose session is neither shown nor arriving are ignored.
+- A start opens the saved films by itself after 2 seconds without any answer. A server that did answer and is only slow
+  gets 10 seconds more. When that server answers, the automatically opened device returns to it by itself.
+- The strip after an automatic change says *You are offline* or *Back on the server* and disappears after 4 seconds or
+  when it is dismissed. It never covers a player.
+- Pages open at their last place. Search text, sorting, other filters and the scroll position are not carried over. The
+  open list and the Continue watching or Favourites filter are part of the place.
 - Posters show a mark when the title is in the device (`HereMark`). A title is recognised by its catalogue id, and one
   from a media server also by its library and item there (`remote`, `remoteShow` in the app's list).
 - A media server's title that no catalogue knows lies in the device like a home video: a folder named after it, without
