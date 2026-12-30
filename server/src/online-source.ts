@@ -1,11 +1,25 @@
-import type { OnlineDrm, OnlineProtocol, OnlineSourceRef, OnlineVariant } from "./types.js";
+import type { OnlineDevice, OnlineDrm, OnlineHdr, OnlineProtocol, OnlineSourceRef, OnlineVariant } from "./types.js";
 
 export const ONLINE_DRM: readonly OnlineDrm[] = ["widevine", "fairplay"];
 export const ONLINE_PROTOCOL: Readonly<Record<OnlineDrm, OnlineProtocol>> = { widevine: "dash", fairplay: "hls" };
 const PROTECTIONS: Readonly<Record<OnlineDrm, readonly OnlineProtocol[]>> = {
-  widevine: ["dash"],
+  widevine: ["dash", "hls"],
   fairplay: ["hls", "dash"],
 };
+
+export const playableIn = (drm: OnlineDrm, protocol: unknown): protocol is OnlineProtocol => PROTECTIONS[drm].includes(protocol as OnlineProtocol);
+
+const HDR: readonly OnlineHdr[] = ["hdr10", "dolby-vision"];
+/** What a player said about its device, without anything it made up. */
+export function onlineDeviceOf(value: unknown): OnlineDevice | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const given = value as Record<string, unknown>;
+  const hdr = Array.isArray(given.hdr) ? HDR.filter((name) => (given.hdr as unknown[]).includes(name)) : [];
+  const device: OnlineDevice = {
+    ...(given.secure === true ? { secure: true } : {}), ...(given.hevc === true ? { hevc: true } : {}), ...(hdr.length ? { hdr } : {}),
+  };
+  return Object.keys(device).length ? device : undefined;
+}
 
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const ASSET = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;

@@ -100,7 +100,7 @@ afterEach(() => {
 describe("an online film in the player", () => {
   it("starts under the protection of this browser and ends with the player", async () => {
     await render();
-    expect(starts).toEqual([{ sourceId: "o1", drm: "fairplay", protocol: "hls" }]);
+    expect(starts).toEqual([{ sourceId: "o1", drm: "fairplay", protocol: "hls", device: { secure: true, hevc: true } }]);
     expect(engine().access).toMatchObject({ drm: "fairplay", manifestUrl: "/api/online/s1/manifest.m3u8", certificateUrl: "/api/online/s1/certificate" });
     expect(host.querySelector("video")!.controls).toBe(false);
     expect(host.textContent).toContain(en["player.mode.online"]);
@@ -121,7 +121,7 @@ describe("an online film in the player", () => {
       online: { ...online.online!, variants: [{ drm: "fairplay", protocol: "dash" }] },
     };
     await render({ stream });
-    expect(starts).toEqual([{ sourceId: "o1", drm: "fairplay", protocol: "dash" }]);
+    expect(starts).toEqual([{ sourceId: "o1", drm: "fairplay", protocol: "dash", device: { secure: true, hevc: true } }]);
     expect(engine().access).toMatchObject({ drm: "fairplay", protocol: "dash", certificateUrl: "/api/online/s1/certificate" });
   });
 

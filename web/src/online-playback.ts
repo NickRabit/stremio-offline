@@ -1,6 +1,6 @@
 import { t } from "./i18n";
 import { languageCode } from "./languages";
-import type { OnlineDrm, OnlineProtocol, OnlineVariant, Stream, Track } from "./types";
+import type { OnlineDevice, OnlineDrm, OnlineProtocol, OnlineVariant, Stream, Track } from "./types";
 
 const PROBES: Record<OnlineDrm, { system: string; initDataTypes: string[] }> = {
   widevine: { system: "com.widevine.alpha", initDataTypes: ["cenc"] },
@@ -24,6 +24,21 @@ let detected: Promise<OnlineDrm[]> | undefined;
 /** The protections this browser can play, asked for once a page. */
 export const browserDrm = (): Promise<OnlineDrm[]> => detected ??= detect();
 export const forgetBrowserDrm = (): void => { detected = undefined; };
+
+/**
+ * What this browser can show under a protection. FairPlay always has its keys in Apple's hardware, so only
+ * the picture is asked about. A browser's Widevine keeps them in software, and a service refuses that one
+ * the better picture: nothing is said, and the addon sends what will play.
+ */
+export async function browserDevice(drm: OnlineDrm): Promise<OnlineDevice | undefined> {
+  if (drm !== "fairplay") return undefined;
+  const { system, initDataTypes } = PROBES.fairplay;
+  const hevc = await navigator.requestMediaKeySystemAccess(system, [{ initDataTypes, videoCapabilities: [{ contentType: 'video/mp4; codecs="hvc1.2.4.L153.B0"' }] }])
+    .then(() => true, () => false);
+  if (!hevc) return undefined;
+  const hdr = typeof globalThis.matchMedia === "function" && globalThis.matchMedia("(dynamic-range: high)").matches;
+  return { secure: true, hevc: true, ...(hdr ? { hdr: ["hdr10"] } : {}) };
+}
 
 const defaultProtocol: Record<OnlineDrm, OnlineProtocol> = { widevine: "dash", fairplay: "hls" };
 

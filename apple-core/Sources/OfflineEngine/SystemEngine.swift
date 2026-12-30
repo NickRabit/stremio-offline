@@ -65,6 +65,18 @@ public final class SystemEngine: Engine {
         #endif
     }
 
+    /// What this device can show of a film under Apple's protection, whose keys are always in hardware.
+    public nonisolated static func onlineDevice() -> JSON {
+        guard VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC) else { return ["secure": true] }
+        #if os(macOS)
+        let hdr: [JSON] = AVPlayer.eligibleForHDRPlayback ? ["hdr10"] : []
+        #else
+        let modes = AVPlayer.availableHDRModes
+        let hdr: [JSON] = (modes.contains(.hdr10) ? ["hdr10"] : []) + (modes.contains(.dolbyVision) ? ["dolby-vision"] : [])
+        #endif
+        return ["secure": true, "hevc": true, "hdr": .array(hdr)]
+    }
+
     /// The server announces a stream a moment before its list is written, so one that is not there yet is asked for again.
     private func open(_ url: URL, _ cookies: [HTTPCookie], _ at: Double, _ sound: Int?, _ playing: Bool, _ picture: Bool, tries: Int, _ licence: OnlineLicence? = nil) {
         clear()

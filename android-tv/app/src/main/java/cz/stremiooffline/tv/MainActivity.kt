@@ -8,6 +8,8 @@ import android.view.MotionEvent
 import androidx.activity.compose.setContent
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.runtime.CompositionLocalProvider
+import cz.stremiooffline.tv.data.TelevisionPicture
+import cz.stremiooffline.tv.data.onlineDevice
 import cz.stremiooffline.tv.diagnostics.AppLog
 import cz.stremiooffline.tv.ui.AppRoot
 import cz.stremiooffline.tv.ui.idle.IdleInput
@@ -28,6 +30,8 @@ class MainActivity : AppCompatActivity() {
     super.onCreate(savedInstanceState)
     AppUpdater.get(this).onForeground(true)
     WatchNextLaunch.pendingKey = watchNextKey(intent?.dataString)
+    val app = applicationContext
+    TelevisionPicture.read = { onlineDevice(app) }
     // The crash of a run that dies is written before the process goes, for the next start to send.
     AppLog.installCrashHandler(AppLog.crashFile(filesDir))
     setContent {

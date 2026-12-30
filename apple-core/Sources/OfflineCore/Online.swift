@@ -83,7 +83,8 @@ public enum Online {
 
 extension Client {
     func startOnline(_ source: String) async throws -> JSON {
-        let made = try await json("/api/online", ["sourceId": .string(source), "drm": .string(Online.drm), "protocol": "hls"], timeout: 90)
+        let asked: JSON = ["sourceId": .string(source), "drm": .string(Online.drm), "protocol": "hls"], shows = await onlineDevice()
+        let made = try await json("/api/online", shows.isObject ? asked.with("device", shows) : asked, timeout: 90)
         return made.with("id", .string(Online.prefix + made["id"].words)).with("mode", .string(Online.kind)).with("url", made["manifestUrl"])
             // Addon subtitles are asked for by their own ids, not by those of the playback before.
             .with("subtitleIds", .object([:]))

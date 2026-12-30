@@ -153,3 +153,23 @@ test("one film cannot fill the memory with lists", async () => {
   await assert.rejects(async () => { for (; read < 40; read += 1) await one.list(String(read), reads(large)); }, ManifestRefused);
   assert.ok(read > 5 && read < 20, String(read));
 });
+
+test("a film under Widevine keeps that key and no other", async () => {
+  const PSSH = "AAAAOHBzc2gAAAAA7e+LqXnWSs6jyCfc1R0h7QAAABgSEAAAAAAAAAAAAAAAAAAAAABI49yVmwY=";
+  const WIDEVINE = `#EXT-X-KEY:METHOD=SAMPLE-AES-CTR,KEYFORMAT="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed",KEYFORMATVERSIONS="1",URI="data:text/plain;base64,${PSSH}"`;
+  const PLAYREADY = '#EXT-X-KEY:METHOD=SAMPLE-AES-CTR,KEYFORMAT="com.microsoft.playready",KEYFORMATVERSIONS="1",URI="data:text/plain;charset=UTF-16;base64,AAAA"';
+  const body = (keys: string) => `#EXTM3U\n#EXT-X-TARGETDURATION:6\n${keys}\n#EXTINF:6,\nseg.mp4\n#EXT-X-DISCONTINUITY\n#EXTINF:6,\nseg-2.mp4\n#EXT-X-ENDLIST\n`;
+  const one = new HlsFilm(MASTER, SOURCE, PREFIX, PREFIX, "widevine");
+  assert.doesNotMatch(one.text, /skd:/);
+  const list = await one.list("2", reads(body(`${PLAYREADY}\n${WIDEVINE}`)));
+  assert.ok(list!.includes(WIDEVINE.replace(`KEYFORMAT="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed",KEYFORMATVERSIONS="1",URI="data:text/plain;base64,${PSSH}"`, `URI="data:text/plain;base64,${PSSH}",KEYFORMAT="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed",KEYFORMATVERSIONS="1"`)), list);
+  assert.doesNotMatch(list!, /playready/);
+  for (const [keys, reason] of [
+    [PLAYREADY, /no key for Widevine/],
+    [KEY, /no key for Widevine/],
+    ["", /no key for Widevine/],
+    [WIDEVINE.replace(/data:[^"]*/, "https://licence.example/key?token=secret"), /not Widevine/],
+    [WIDEVINE.replace(/data:[^"]*/, "data:text/html;base64,AAAAAAAAAAAAAAAAAAAA"), /not Widevine/],
+  ] as const) await assert.rejects(new HlsFilm(MASTER, SOURCE, PREFIX, PREFIX, "widevine").list("2", reads(body(keys)))!, reason);
+  await assert.rejects(film().list("2", reads(body(WIDEVINE)))!, /no key for FairPlay/, "nor is it taken for the other protection");
+});

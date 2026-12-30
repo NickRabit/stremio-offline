@@ -84,6 +84,15 @@ describe("opening a protected film", () => {
     });
   });
 
+  it("reads HLS lists itself under Widevine and shows their subtitles", async () => {
+    const { player, engine } = await open({ protocol: "hls", manifestUrl: "/m.m3u8" });
+    expect(player.config).toMatchObject({ drm: { servers: { "com.widevine.alpha": "/l" } } });
+    expect(player.calls).toEqual(["attach", 'load ["/m.m3u8",90,"application/x-mpegurl"]']);
+    const shown = (player.config as unknown as { textDisplayFactory(): Displayer }).textDisplayFactory();
+    shown.append([{ startTime: 1, endTime: 2, payload: "Ahoj" } as TimedText]);
+    expect(lines(engine)).toEqual([[1, 2, "Ahoj"]]);
+  });
+
   it("lets Shaka play FairPlay with a DASH manifest through MSE", async () => {
     const { player } = await open({ ...fairplay, protocol: "dash", manifestUrl: "/m.mpd" });
     expect(player.config).toMatchObject({

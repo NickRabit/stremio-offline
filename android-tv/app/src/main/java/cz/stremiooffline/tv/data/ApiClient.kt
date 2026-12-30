@@ -106,6 +106,8 @@ class ApiClient(
   private val deviceName: (() -> String?)? = null,
   /** Whether this television has the protection online films come in. */
   private val protectedPlayback: () -> Boolean = { deviceHasWidevine },
+  /** What this television can show of an online film, asked for when one starts. */
+  private val onlineDevice: () -> OnlineDeviceDto? = { TelevisionPicture.read() },
 ) : TvApi, ProfileApi {
 
   private val json = ApiJson
@@ -909,7 +911,9 @@ class ApiClient(
 
   /** An online film is a playback of its own kind: its tracks are known only once the player reads it. */
   private suspend fun startOnline(sourceId: String): PlaybackDescriptorDto {
-    val payload = json.encodeToString(OnlineStartRequest.serializer(), OnlineStartRequest(sourceId, WIDEVINE))
+    // Looking through the decoders takes a while on an older television.
+    val device = withContext(Dispatchers.IO) { onlineDevice() }
+    val payload = progressJson.encodeToString(OnlineStartRequest.serializer(), onlineStart(sourceId, device))
     val started = request(Request.Builder().url(address.resolve("/api/online")).post(payload.toRequestBody(mediaType)).build(), playbackClient)
       .decode<OnlineStartDto>() ?: throw ApiError(ApiFailure.Generic)
     return PlaybackDescriptorDto(id = onlineId(started.id), mode = ONLINE_KIND, url = started.manifestUrl, licenseUrl = started.licenseUrl)

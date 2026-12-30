@@ -76,9 +76,11 @@ public final class Client: @unchecked Sendable {
     private var partyReports = 0
     /// This device plays protected films with its own FairPlay.
     let protectedPlayback: Bool
+    /// What this device can show of an online film, asked for when one starts; the addon picks the form of the film by it.
+    let onlineDevice: @Sendable () async -> JSON
 
-    public init(_ address: Address, transport: Transport, store: SessionStore? = nil, device: DeviceChoices = DeviceChoices(), protectedPlayback: Bool = false) {
-        (self.address, self.transport, self.store, self.device, self.protectedPlayback) = (address, transport, store, device, protectedPlayback)
+    public init(_ address: Address, transport: Transport, store: SessionStore? = nil, device: DeviceChoices = DeviceChoices(), protectedPlayback: Bool = false, onlineDevice: @escaping @Sendable () async -> JSON = { .null }) {
+        (self.address, self.transport, self.store, self.device, self.protectedPlayback, self.onlineDevice) = (address, transport, store, device, protectedPlayback, onlineDevice)
         cookies = store?.load(address.base) ?? [:]
     }
 
@@ -103,7 +105,7 @@ public final class Client: @unchecked Sendable {
 
     /// A separate client for one sign-in; its cookies count only once `adopt` takes them.
     public func staged(includeSession: Bool = true) -> Client {
-        let other = Client(address, transport: transport, device: device, protectedPlayback: protectedPlayback)
+        let other = Client(address, transport: transport, device: device, protectedPlayback: protectedPlayback, onlineDevice: onlineDevice)
         other.cookies = lock.withLock { cookies }.filter { includeSession || $0.key == Self.deviceCookie }
         return other
     }

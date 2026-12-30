@@ -5,7 +5,7 @@ import { AppError } from "../errors.js";
 import { log } from "../logger.js";
 import { mediaResources, safeSourceText, type ResourceOwner } from "../media-resources.js";
 import { LICENSE_REQUEST_MAX, onlineDisabled, type OnlinePlaybacks } from "../online-playback.js";
-import { ONLINE_DRM, ONLINE_PROTOCOL, onlineSourceOf } from "../online-source.js";
+import { ONLINE_DRM, ONLINE_PROTOCOL, onlineDeviceOf, onlineSourceOf, playableIn } from "../online-source.js";
 import type { ActiveTransfer } from "../revocation.js";
 import type { StatsLog, TrafficMeta } from "../stats.js";
 import type { OnlineDrm, OnlineProtocol, StreamItem } from "../types.js";
@@ -46,7 +46,7 @@ export function registerOnlineRoutes(app: express.Application, deps: OnlineDeps)
     const drm = (req.body.drm ?? "widevine") as OnlineDrm;
     if (!ONLINE_DRM.includes(drm)) throw new AppError("The protection asked for is not known.", "err.onlineNotAvailable", 400);
     const protocol = (req.body.protocol ?? ONLINE_PROTOCOL[drm]) as OnlineProtocol;
-    if ((protocol !== "dash" && protocol !== "hls") || (drm === "widevine" && protocol !== "dash")) {
+    if (!playableIn(drm, protocol)) {
       throw new AppError("The playback protocol is not supported by this protection.", "err.onlineNotAvailable", 400);
     }
     requireAccess(req, { addonKey });
@@ -54,7 +54,7 @@ export function registerOnlineRoutes(app: express.Application, deps: OnlineDeps)
     const { stream, resourceId } = mediaResources.mediaStream(listed, owner);
     const disconnect = routeDisconnectSignal(req, res);
     try {
-      const prepared = await online.prepare(addonKey, stream.onlineSource, drm, protocol, disconnect.signal);
+      const prepared = await online.prepare(addonKey, stream.onlineSource, drm, protocol, onlineDeviceOf(req.body.device), disconnect.signal);
       // Not awaited between here and the answer: access may have been withdrawn meanwhile.
       requireAccess(req, { addonKey });
       mediaResources.get(resourceId, owner.sid, "media");

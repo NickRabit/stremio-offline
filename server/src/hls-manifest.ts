@@ -1,4 +1,5 @@
 import { ManifestRefused, resolveAddress } from "./dash-manifest.js";
+import type { OnlineDrm } from "./types.js";
 
 /**
  * An HLS film whose every address leads back to this server.
@@ -13,7 +14,11 @@ const MAX_PIECES = 200_000;
 /** What one film may keep in memory, in characters read and written. */
 const MAX_TEXT = 64 * 1024 * 1024;
 
-const FAIRPLAY = "com.apple.streamingkeydelivery";
+/** How each protection names its keys in a list, and the only form of address such a key may have. */
+const KEYS: Readonly<Record<OnlineDrm, { format: string; uri: RegExp; named: string }>> = {
+  fairplay: { format: "com.apple.streamingkeydelivery", uri: /^skd:\/\/[\x21\x23-\x7e]{1,2048}$/, named: "FairPlay" },
+  widevine: { format: "urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed", uri: /^data:text\/plain;(?:charset=UTF-16;)?base64,[A-Za-z0-9+/]{4,8192}={0,2}$/i, named: "Widevine" },
+};
 const KEY = ["METHOD", "URI", "IV", "KEYFORMAT", "KEYFORMATVERSIONS"];
 /** What is kept. Anything else is dropped: reports, clocks and addresses of other services. */
 const KEPT: Record<string, readonly string[]> = {
@@ -54,7 +59,7 @@ export class HlsFilm {
   private size = 0;
 
   /** Where this server answers for the film, as seen from its first list and from the lists that one names. */
-  constructor(text: string, address: string, private prefix: string, nested = prefix) {
+  constructor(text: string, address: string, private prefix: string, nested = prefix, private readonly drm: OnlineDrm = "fairplay") {
     this.text = this.rewrite(text, address, true, true);
     this.prefix = nested;
   }
@@ -83,9 +88,10 @@ export class HlsFilm {
     if (key) {
       if (attributes.get("METHOD") === "NONE") return name === "EXT-X-KEY" ? "#EXT-X-KEY:METHOD=NONE" : undefined;
       // The same piece may carry keys of several protections; the player has this one.
-      if (unquoted(attributes.get("KEYFORMAT")).toLowerCase() !== FAIRPLAY) return undefined;
+      const { format, uri, named: protection } = KEYS[this.drm];
+      if (unquoted(attributes.get("KEYFORMAT")).toLowerCase() !== format) return undefined;
       if (!/^(?:SAMPLE-AES(?:-CTR)?|AES-128)$/.test(attributes.get("METHOD") ?? "")
-        || !/^skd:\/\/[\x21\x23-\x7e]{1,2048}$/.test(unquoted(attributes.get("URI")))) throw new ManifestRefused("The list names a key that is not FairPlay.");
+        || !uri.test(unquoted(attributes.get("URI")))) throw new ManifestRefused(`The list names a key that is not ${protection}.`);
     }
     const kept = KEPT[name].flatMap((attribute) => {
       const given = attributes.get(attribute);
@@ -155,7 +161,7 @@ export class HlsFilm {
       return kept ? [kept] : [];
     });
     // Sound and subtitles may come in the clear; a picture that does is not the protected film.
-    if (!keyed && (dropped || (picture && !master))) throw new ManifestRefused("The list has no key for FairPlay.");
+    if (!keyed && (dropped || (picture && !master))) throw new ManifestRefused(`The list has no key for ${KEYS[this.drm].named}.`);
     return `${output.join("\n")}\n`;
   }
 
