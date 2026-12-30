@@ -286,7 +286,14 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
     let lastOutputAt = Date.now();
     let settled = false;
     let stall: NodeJS.Timeout | undefined;
-    const killOnAbort = () => { if (!settled && !child.killed) child.kill("SIGKILL"); };
+    const output = headerRenaming();
+    /** What a device no longer takes is thrown away: a process whose output nobody reads never closes, and would keep its turn. */
+    const stop = () => {
+      child.kill("SIGKILL");
+      child.stdout?.unpipe(output);
+      child.stdout?.resume();
+    };
+    const killOnAbort = () => { if (!settled && !child.killed) stop(); };
     const release = () => {
       if (stall) clearInterval(stall);
       client.signal.removeEventListener("abort", killOnAbort);
@@ -316,10 +323,10 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
     // A device that stopped taking the file, asleep or out of reach, must not hold a conversion for good.
     stall = setInterval(() => {
       const quiet = Date.now() - lastOutputAt;
-      if (res.writableNeedDrain ? quiet >= CLIENT_STALL_MS : !local && quiet >= HLS_STALL_MS) child.kill("SIGKILL");
+      if (res.writableNeedDrain ? quiet >= CLIENT_STALL_MS : !local && quiet >= HLS_STALL_MS) stop();
     }, 1000);
     stall.unref();
-    const output = child.stdout!.pipe(headerRenaming());
+    child.stdout!.pipe(output);
     child.stdout!.on("data", () => { lastOutputAt = Date.now(); });
     res.on("drain", () => { lastOutputAt = Date.now(); });
     child.once("error", () => failed(stderr || "FFmpeg could not be started."));
