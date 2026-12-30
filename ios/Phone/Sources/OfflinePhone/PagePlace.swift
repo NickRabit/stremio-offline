@@ -261,7 +261,7 @@ struct PocketPlaces {
         offline(place.view) ? PagePlace(view: place.view, list: place.list, filter: place.filter) : PagePlace(view: .home)
     }
 
-    private func offline(_ view: Page) -> Bool { [.home, .library, .resume, .favorites, .lists, .downloads].contains(view) }
+    private func offline(_ view: Page) -> Bool { [.home, .library, .search, .resume, .favorites, .lists, .downloads].contains(view) }
 
     private func plain(_ path: String) -> String {
         guard path == PocketShelf.mark || path.hasPrefix(PocketShelf.mark + "/") else { return path }

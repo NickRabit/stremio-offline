@@ -68,6 +68,8 @@ public protocol Choices {
     private var movedSinceChange = false
     private var ignoreFirstPlace = false
     private var arrivingPlace: PagePlace?
+    private var stand: PageStand?
+    private weak var standOwner: Session?
 
     private struct Transition {
         enum Direction {
@@ -990,9 +992,10 @@ public protocol Choices {
         }
     }
 
-    public func arrived(_ session: Session) {
+    public func arrived(_ session: Session, stand: PageStand? = nil) {
         guard arriving === session, let transition else { return }
         guard !session.inDoubt else { return failed(session) }
+        let accepted = transition.source.map { sameAccount($0.account, session.account) } == true ? stand : nil
         arrivedByItself = transition.automatic
         arrivalTask?.cancel()
         arrivalTask = nil
@@ -1002,6 +1005,8 @@ public protocol Choices {
         clearHeldActions()
         self.transition = nil
         place = .inside(session)
+        self.stand = accepted
+        standOwner = accepted == nil ? nil : session
         texts = session.texts
         if !session.pocket { session.copyFavoritesAndLists() }
         ignoreFirstPlace = arrivingPlace == nil
@@ -1021,6 +1026,14 @@ public protocol Choices {
         if let keeper = session.keeper { Task { await keeper.meet() } }
         publishWish()
         if session.pocket, networkThere != false { Task { await probe(session) } }
+    }
+
+    /// The arriving page takes what the leaving page sent only after it is the shown one.
+    public func takeStand(for session: Session) -> PageStand? {
+        guard case .inside(let shown) = place, shown === session,
+              standOwner === session, let stand else { return nil }
+        (self.stand, standOwner) = (nil, nil)
+        return stand
     }
 
     public func failed(_ session: Session) {
@@ -1140,6 +1153,12 @@ public protocol Choices {
         movedSinceChange = false
         ignoreFirstPlace = false
         arrivingQuery = nil
+        (stand, standOwner) = (nil, nil)
+    }
+
+    private func sameAccount(_ first: Account, _ second: Account) -> Bool {
+        if let mine = first.raw["id"].text, let theirs = second.raw["id"].text { return mine == theirs }
+        return first.name == second.name
     }
 
     private func refused(_ session: Session) async {

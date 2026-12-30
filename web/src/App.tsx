@@ -139,7 +139,7 @@ import { streamGroupLabel } from "./source-rows";
 import { playbackIdentity } from "./playback-identity";
 import { episodeWatched, useWatchedTitle } from "./watch-history";
 import { useTitleStatus } from "./title-status";
-import { insideApp, tellApp, useAppFrame, useAppPlace, type PagePlace } from "./embedded";
+import { insideApp, tellApp, useAppFrame, useAppPlace, useAppStand, type PagePlace, type PageStand } from "./embedded";
 import { readOpenAddress, withoutOpenAddress, type OpenAddress } from "./open-address";
 import { waitForProgressSaves } from "./progress-wait";
 import type { Addon, Avatar, BuildInfo, BrowseFile, BrowseItem, BrowseLibrary, BrowseSeries, CatalogueBulkRequest, DeviceTransfer, DownloadsViewPrefs, FavoriteCatalogItem, FavoriteFilter, FavoriteItem, FavoriteLibraryItem, FavoriteRemoteItem, FollowView, LibraryOp, LibraryOpsState, LibrarySort, LibraryRight, LibraryView, LibraryViewPrefs, LiveTitle, PartyTitle, MediaServerProvider, NewEpisode, PocketHere, ProfileSelection, ProfilesAnswer, ProgressEntry, RemoteLibrary, ResumeFilter, SeriesBulkRequest, TitleStatus, UserViews, WatchlistEntry, AddonDownloadSettings, Catalog, CatalogViewPrefs, Download as DownloadJob, DownloadSelection, Inspection, Meta, QueueHalt, ScanState, SearchableCatalog, Session, Settings as AppSettings, SettingsPatch, SiteLink, SourceProfile, Stream, Subtitle, TitleRow, Trailer, Video, SearchState } from "./types";
@@ -600,6 +600,7 @@ export function App() {
   const requestViewRef = useRef<(target: View, settled?: () => void) => void>(() => undefined);
   const openAddressRef = useRef<(address: OpenAddress) => boolean>(() => false);
   const leaveBusy = useRef<() => boolean>(() => false);
+  const leaveStand = useRef<() => PageStand | undefined>(() => undefined);
   const pendingOpenAddress = useRef<OpenAddress | null>(null);
   const startupViewAddress = useRef<View | null>(null);
   const placed = useRef(false);
@@ -2056,7 +2057,11 @@ export function App() {
   });
   const reloadBlocked = (interactions = blockingInteractions()) =>
     interactions.player || interactions.dialog || interactions.drafts;
-  leaveBusy.current = () => reloadBlocked();
+  leaveBusy.current = () => {
+    const interactions = blockingInteractions();
+    return interactions.player || interactions.dialog
+      || hasUnsavedDrafts(view === "search" && !catalogueDetail ? searchEverywhere.draftId : undefined);
+  };
   const hasNewInteraction = (before: ReturnType<typeof blockingInteractions>) => {
     const now = blockingInteractions();
     return (!before.player && now.player)
@@ -5555,6 +5560,22 @@ export function App() {
             ? { folder: openSeries?.tilePath ?? browsePath }
             : {}),
   };
+  leaveStand.current = () => {
+    if (screenDetail || localDetail || remoteOpen || playerOpen || trailerOpen || personLayer || rowLayer) return;
+    if (view === "search") {
+      const query = searchEverywhere.draft.trim().slice(0, 1024);
+      return query ? { view, query } : undefined;
+    }
+    if (view !== "favorites" && view !== "resume" && view !== "lists") return;
+    const top = Math.trunc(window.scrollY);
+    if (top <= 0) return;
+    return {
+      view,
+      ...(place.list ? { list: place.list } : {}),
+      ...(place.filter ? { filter: place.filter } : {}),
+      top,
+    };
+  };
   useEffect(() => {
     const expected = placement.current;
     if (!expected || placed.current) return;
@@ -5567,6 +5588,20 @@ export function App() {
     if (shown) markPlaced();
   }, [placementCheck, view, catalogueDetail?.type, catalogueDetail?.id, browseBusy, listedBrowse, browseFailed]);
   useAppPlace(appShellMounted ? place : null, session ? `${session.username}\u0000${session.id ?? ""}` : "");
+  useAppStand({
+    place: !screenDetail && !localDetail && !remoteOpen && !playerOpen && !trailerOpen
+      && !personLayer && !rowLayer
+      ? {
+          view,
+          ...(place.list ? { list: place.list } : {}),
+          ...(place.filter ? { filter: place.filter } : {}),
+        }
+      : null,
+    takeQuery: (query) => {
+      searchEverywhere.setDraft(query);
+      searchEverywhere.submit();
+    },
+  });
   useAppFrame(appShellMounted ? {
     view: personCoversNav ? null : view, downloads: child && !pocket ? 0 : downloadsBadge, following: child ? 0 : followingBadge ?? 0,
     ...(addonsShown ? { addons: addonsEnabled } : {}), collapsed: sidebarCollapsed, scale: uiScale.effective,
@@ -5575,7 +5610,10 @@ export function App() {
     if (!embedded || !appShellMounted) return;
     const leave = async () => {
       await waitForProgressSaves();
-      return { busy: leaveBusy.current() };
+      const busy = leaveBusy.current();
+      if (busy) return { busy: true };
+      const stand = leaveStand.current();
+      return stand ? { busy: false, stand } : { busy: false };
     };
     window.stremioOfflineLeave = leave;
     return () => {

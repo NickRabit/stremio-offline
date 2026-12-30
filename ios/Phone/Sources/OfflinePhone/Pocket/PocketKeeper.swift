@@ -1421,6 +1421,43 @@ public enum PocketNews: Sendable {
         return .object(kept)
     }
 
+    /// Files nobody knew when they were saved. Each is asked for once an hour at most, and those that wait longest go first.
+    private var unknown: Set<String> {
+        let asked = store.read("asked"), limit = PocketServer.stamp(now().addingTimeInterval(-3600))
+        return Set(titles.filter { title in
+            title.isReady && !isCatalogue(title) && title["wish"]["remote"].isNull && title.subject == nil && asked[title.id].words <= limit
+        }.sorted { asked[$0.id].words < asked[$1.id].words }.prefix(20).map(\.id))
+    }
+
+    /// The server may have matched the file since it was saved.
+    private func identified(_ title: PocketTitle) async -> PocketTitle {
+        guard let answer = try? await ask("/api/library/identity?path=" + Self.encoded(title.path)), var known = store.title(title.id), known.isReady else { return title }
+        known["identity"] = answer.with("suggestion", .null)
+        guard known.subject != nil else { return title }
+        // Its words and pictures come with the next lines, or at another comparison.
+        (known["lacks"], known["mended"]) = (true, 0)
+        return settle(known) ? known : title
+    }
+
+    /// Saves a title whose name may have changed, and its place goes along. A player may be saving one right now, and the
+    /// disk may refuse any of the steps, so the former place goes last.
+    private func settle(_ title: PocketTitle) -> Bool {
+        store.together {
+            let key = title.progressKey, rows = store.read("progress")
+            let former = Set([store.title(title.id)?.progressKey, "file:" + title.path].compactMap(\.self)).subtracting([key]).filter { !rows[$0].isNull }
+            let newest = former.map { rows[$0] }.max { $0["updatedAt"].words < $1["updatedAt"].words }
+            if let newest, newest["updatedAt"].words > rows[key]["updatedAt"].words {
+                guard store.change("progress", { $0.with(key, newest.with("key", .string(key))) }) else { return false }
+            }
+            guard put(title) else { return false }
+            let left = former.subtracting(store.titles.map(\.progressKey))
+            if !left.isEmpty {
+                store.change("progress") { rows in .object((rows.fields ?? [:]).filter { !left.contains($0.key) }) }
+            }
+            return true
+        }
+    }
+
     /// Pictures the server did not have yet when a title was saved are asked for again.
     private func mend() async {
         var mended = false
@@ -1431,7 +1468,16 @@ public enum PocketNews: Sendable {
                 titles = store.titles
             }
         }
-        for title in titles where title.isReady && (title["about"].isNull || title["lacks"].isTrue && (title["mended"].int ?? 0) < 3) {
+        let unknown = unknown
+        if !unknown.isEmpty {
+            let at = JSON.string(PocketServer.stamp(now())), here = Set(titles.map(\.id))
+            store.change("asked") { asked in
+                .object((asked.fields ?? [:]).filter { here.contains($0.key) }.merging(unknown.map { ($0, at) }) { $1 })
+            }
+        }
+        for known in titles where known.isReady {
+            let title = unknown.contains(known.id) ? await identified(known) : known
+            guard title["about"].isNull || title["lacks"].isTrue && (title["mended"].int ?? 0) < 3 else { continue }
             var fresh = title
             fresh["mended"] = .number(Double((title["mended"].int ?? 0) + 1))
             if isCatalogue(title) {
@@ -1458,7 +1504,7 @@ public enum PocketNews: Sendable {
                 put(same)
                 continue
             }
-            put(placed.title)
+            guard settle(placed.title) else { continue }
             mended = true
         }
     }
@@ -1993,14 +2039,16 @@ public enum PocketNews: Sendable {
             guard let row = try? await ask("/api/progress/" + Self.encoded(asked), timeout: timeout) else { whole = false; continue }
             if !row.isNull { rows.append(row) }
         }
-        guard store.title(title.id) != nil else { return }
+        guard let current = store.title(title.id) else { return }
+        // The film was named meanwhile, so its place is kept elsewhere now.
+        guard current.progressKey == key else { return await readPlace(of: current, timeout: timeout) }
         let row = rows.max { $0["updatedAt"].words < $1["updatedAt"].words }
         let mine = progressKeys(title)
         let told = store.read("events").items.filter { mine.contains($0["key"].words) }.map { $0["at"].words }.max(), waits = told != nil
         store.change("progress") { rows in
             let known = rows.isObject ? rows : .object([:])
             // What was watched here meanwhile is newer than the answer.
-            guard known[key] == before else { return known }
+            guard known[key] == before, store.title(title.id)?.progressKey == key else { return known }
             if let row {
                 // The server has not heard yet what was done here after this place.
                 if let told, row["updatedAt"].words < told { return known }
@@ -2085,11 +2133,12 @@ public enum PocketNews: Sendable {
     private func alive(_ id: String) -> Bool { store.title(id)?.state == .waiting }
 
     /// Work on a title takes a while, and whose it is may have changed meanwhile.
-    private func put(_ title: PocketTitle) {
+    @discardableResult private func put(_ title: PocketTitle) -> Bool {
         var title = title
         if let current = store.title(title.id) { (title["rule"], title["seenAt"]) = (current["rule"], current["seenAt"]) }
-        store.put(title)
+        let written = store.put(title)
         titles = store.titles
+        return written
     }
 
     private func retry(_ title: PocketTitle) -> PocketTitle {

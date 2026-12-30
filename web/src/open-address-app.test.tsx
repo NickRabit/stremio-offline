@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
   account: null as { username: string; role: "admin" | "user"; language: "en"; canSwitch: boolean; child?: boolean; catalogue?: boolean; pocket?: boolean } | null,
   expired: false,
   restricted: false,
+  searchEverywhere: false,
   statusGate: null as Promise<void> | null,
   metaName: "Metadata title",
   browseRows: [] as Array<Record<string, unknown>>,
@@ -191,6 +192,7 @@ beforeEach(() => {
   state.account = { username: "alice", role: "admin", language: "en", canSwitch: true };
   state.expired = false;
   state.restricted = false;
+  state.searchEverywhere = false;
   state.statusGate = null;
   state.metaName = "Metadata title";
   state.browseRows = [];
@@ -217,7 +219,7 @@ beforeEach(() => {
     if (state.expired) return json({ error: "Session expired", code: "SESSION_EXPIRED" }, 401);
     if (url.pathname === "/api/status") {
       await state.statusGate;
-      return json({ status: "ok", version: "test", searchEverywhere: false, restricted: state.restricted });
+      return json({ status: "ok", version: "test", searchEverywhere: state.searchEverywhere, restricted: state.restricted });
     }
     if (url.pathname === "/api/auth/me") {
       return state.account
@@ -1092,5 +1094,111 @@ describe("the native app shell", () => {
     await render(url);
     await until(() => postMessage.mock.calls.some(([message]) => message.type === "placed"), "placed");
     expect(shown).toBe(true);
+  });
+});
+
+describe("keeping the search text and scroll when the page changes", () => {
+  const leave = async () => {
+    await until(() => window.stremioOfflineLeave !== undefined, "leave guard");
+    return window.stremioOfflineLeave!();
+  };
+
+  const type = async (input: HTMLInputElement, value: string) => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await flush();
+  };
+
+  it("answers with the typed Search query, trimmed to 1024 characters", async () => {
+    state.searchEverywhere = true;
+    phoneBridge();
+    await render("/?open=search");
+    await until(() => host.querySelector("[data-search-input]") !== null, "Search page");
+    const input = host.querySelector<HTMLInputElement>("[data-search-input]")!;
+    const query = "a".repeat(1024);
+    await type(input, `  ${query}tail  `);
+    await expect(leave()).resolves.toEqual({ busy: false, stand: { view: "search", query } });
+  });
+
+  it("stays on Search while another field holds text nobody sent", async () => {
+    state.searchEverywhere = true;
+    phoneBridge();
+    await render("/?open=search");
+    await until(() => host.querySelector("[data-search-input]") !== null, "Search page");
+    await type(host.querySelector<HTMLInputElement>("[data-search-input]")!, "heat");
+    const other = document.createElement("div");
+    const { createRoot } = await import("react-dom/client");
+    const { useUnsavedDraft } = await import("./unsaved-drafts");
+    const Other = () => { useUnsavedDraft(true, "mine"); return null; };
+    const root = createRoot(other);
+    await act(async () => { root.render(<Other/>); });
+    await expect(leave()).resolves.toMatchObject({ busy: true });
+    await act(async () => { root.unmount(); });
+    await expect(leave()).resolves.toMatchObject({ busy: false });
+  });
+
+  it.each([
+    ["Favourites and its filter", "/?open=favorites&filter=series", { view: "favorites", filter: "series" }],
+    ["Continue watching and its filter", "/?open=resume&filter=movies", { view: "resume", filter: "movies" }],
+    ["Lists", "/?open=lists", { view: "lists" }],
+    ["an open list", "/?open=lists&list=lst", { view: "lists", list: "lst" }],
+  ] as const)("answers with the scroll for %s in whole pixels", async (_label, url, place) => {
+    phoneBridge();
+    await render(url);
+    vi.spyOn(window, "scrollY", "get").mockReturnValue(173.9);
+    await expect(leave()).resolves.toEqual({ busy: false, stand: { ...place, top: 173 } });
+  });
+
+  it.each(["home", "catalog", "library", "following", "downloads", "stats", "settings"] as const)(
+    "answers without a stand on %s",
+    async (view) => {
+      phoneBridge();
+      await render(`/?open=${view}`);
+      vi.spyOn(window, "scrollY", "get").mockReturnValue(173.9);
+      await expect(leave()).resolves.toEqual({ busy: false });
+    },
+  );
+
+  it("answers without a stand while a title detail is open", async () => {
+    phoneBridge();
+    await render("/?open=title&type=movie&id=tt-over&under=favorites&filter=movies");
+    await until(() => host.querySelector("[data-testid=title]") !== null, "title detail");
+    vi.spyOn(window, "scrollY", "get").mockReturnValue(173.9);
+    await expect(leave()).resolves.toEqual({ busy: false });
+  });
+
+  it("answers without a stand when there is nothing to keep", async () => {
+    phoneBridge();
+    await render("/?open=favorites");
+    await expect(leave()).resolves.toEqual({ busy: false });
+  });
+
+  it("puts a handed query into Search and runs it", async () => {
+    state.searchEverywhere = true;
+    phoneBridge();
+    await render("/?open=search");
+    await until(() => window.stremioOfflineStand !== undefined, "stand receiver");
+    const input = host.querySelector<HTMLInputElement>("[data-search-input]")!;
+    await act(async () => { window.stremioOfflineStand!({ view: "search", query: "heat" }); });
+    await until(() => input.value === "heat", "handed query in the field");
+    await until(() => state.requests.some((request) => request.method === "POST"
+      && request.path === "/api/search/everywhere"), "handed query started");
+  });
+
+  it("leaves Search text alone when the person has already typed", async () => {
+    state.searchEverywhere = true;
+    phoneBridge();
+    await render("/?open=search");
+    await until(() => window.stremioOfflineStand !== undefined, "stand receiver");
+    const input = host.querySelector<HTMLInputElement>("[data-search-input]")!;
+    await type(input, "mine");
+    await type(input, "");
+    await act(async () => { window.stremioOfflineStand!({ view: "search", query: "theirs" }); });
+    await flush();
+    expect(input.value).toBe("");
+    expect(state.requests.some((request) => request.method === "POST"
+      && request.path === "/api/search/everywhere")).toBe(false);
   });
 });

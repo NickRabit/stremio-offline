@@ -452,6 +452,14 @@ final class PocketTests: XCTestCase {
 
     // MARK: One more library beside the server's
 
+    func testTwoFilesOfOneFilmGoOnAsOneCard() throws {
+        try film("Films/Arrival 1080p.mp4", id: "tt1")
+        try film("Films/Arrival 4K.mp4", id: "tt1")
+        store.write("progress", ["movie:tt1": ["position": 40, "duration": 100, "updatedAt": "2026-01-01T00:30:00.000Z"]])
+        XCTAssertEqual(home("resume").count, 1)
+        XCTAssertEqual(read("/api/resume")["total"], 1)
+    }
+
     private func shelf(_ method: String, _ path: String, _ body: JSON = .null) -> (status: Int, said: JSON) {
         let answer = PocketShelf(server, base: "pocket://phone").answer(method, path, body)
         guard case .json(let said) = answer.body else { return (answer.status, .null) }

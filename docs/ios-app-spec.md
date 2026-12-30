@@ -162,6 +162,8 @@ looks the same as online, with only the saved titles in it**, not a separate lis
 - `PocketKeeper` saves titles: what the pages show of a title, its pictures and subtitles first, then
   the file, carried by the system even with the phone locked. A title is *Ready* only after the file was opened and its
   length checked.
+- A film from the library that nobody knew when it was saved is asked for again at a comparison, once an hour at most.
+  When the server has matched it since, its place and mark move from the file's key to the title's (since 0.9.53).
 - A film or an episode saved from a catalogue is filed as if it had been saved into the server's library, so the
   same library pages show it.
 - Files the system player cannot open are repacked **on the way** by the server (`fit: "apple"` of
@@ -237,8 +239,11 @@ server for the marks once more right before, so that a mark taken back keeps the
   gets 10 seconds more. When that server answers, the automatically opened device returns to it by itself.
 - The strip after an automatic change says *You are offline* or *Back on the server* and disappears after 4 seconds or
   when it is dismissed. It never covers a player.
-- Pages open at their last place. Search text, sorting, other filters and the scroll position are not carried over. The
-  open list and the Continue watching or Favourites filter are part of the place.
+- Pages open at their last place. Since 0.9.53, the typed Search text is carried over and the search runs with it.
+  Favourites, Continue watching and Lists, also inside an open list, return to their scroll position. Other pages do
+  not carry their scroll position, and nothing is carried while a detail, player or dialog is open. The open list and
+  the Continue watching or Favourites filter are part of the place. Lists keep their sorting on the server, so sorting
+  is not lost. Other filters are not carried over.
 - Posters show a mark when the title is in the device (`HereMark`). A title is recognised by its catalogue id, and one
   from a media server also by its library and item there (`remote`, `remoteShow` in the app's list).
 - A media server's title that no catalogue knows lies in the device like a home video: a folder named after it, without

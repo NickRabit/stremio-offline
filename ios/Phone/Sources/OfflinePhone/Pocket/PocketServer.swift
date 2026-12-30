@@ -399,16 +399,16 @@ public final class PocketServer: @unchecked Sendable {
             let rows = (store.read("progress").fields ?? [:]).filter { !$0.value["finished"].isTrue }
             return .json(.array(rows.map { $0.value.with("key", .string($0.key)) }.sorted { $0["updatedAt"].words > $1["updatedAt"].words }))
         case ("GET", let asked?):
-            let row = store.read("progress")[key(asked)]
+            let row = store.together { store.read("progress")[key(asked)] }
             return .json(row["finished"].isTrue ? .null : row)
         case ("POST", nil):
-            return save(request.body) ? .done : .storage
+            return store.together { save(request.body) } ? .done : .storage
         case ("POST", "forget"):
             var saved = true
-            for asked in request.body["keys"].items.compactMap(\.text) { saved = forget(asked, request.query) && saved }
+            for asked in request.body["keys"].items.compactMap(\.text) { saved = store.together { forget(asked, request.query) } && saved }
             return saved ? .done : .storage
         case ("DELETE", let asked?):
-            return forget(asked, request.query) ? .done : .storage
+            return store.together { forget(asked, request.query) } ? .done : .storage
         default:
             return .away
         }
@@ -574,10 +574,10 @@ public final class PocketServer: @unchecked Sendable {
     private func resume(_ ready: [PocketTitle]) -> [JSON] {
         let positions = store.read("progress")
         var found: [(at: String, card: JSON)] = []
-        var shows: Set<String> = []
+        var shows: Set<String> = [], played: Set<String> = []
         for title in ready.sorted(by: { positions[$0.progressKey]["updatedAt"].words > positions[$1.progressKey]["updatedAt"].words }) {
             let row = positions[title.progressKey]
-            guard let at = row["updatedAt"].text else { continue }
+            guard let at = row["updatedAt"].text, played.insert(title.progressKey).inserted else { continue }
             let show = title.showFolder?["path"].text
             if let show, !shows.insert(show).inserted { continue }
             var shown = title, place: JSON = ["position": row["position"], "duration": row["duration"]]

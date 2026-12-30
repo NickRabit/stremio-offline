@@ -90,6 +90,7 @@ final class PagePlaceTests: XCTestCase {
     func testAMissingDetailUsesAnOfflinePageOrHome() {
         let places = PocketPlaces(store)
         XCTAssertEqual(places.toDevice(PagePlace(view: .library, file: "Missing.mp4")), PagePlace(view: .library))
+        XCTAssertEqual(places.toDevice(PagePlace(view: .search)), PagePlace(view: .search))
         XCTAssertEqual(places.toDevice(PagePlace(view: .downloads, title: .init(type: "movie", id: "tt404"))),
                        PagePlace(view: .downloads))
         XCTAssertEqual(places.toDevice(PagePlace(view: .catalog, title: .init(type: "movie", id: "tt404"))),

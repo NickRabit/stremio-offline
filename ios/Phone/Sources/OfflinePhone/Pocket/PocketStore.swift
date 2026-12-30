@@ -47,20 +47,19 @@ public final class PocketStore: @unchecked Sendable {
 
     public func title(_ id: String) -> PocketTitle? { titles.first { $0.id == id } }
 
-    public func put(_ title: PocketTitle) {
+    @discardableResult public func put(_ title: PocketTitle) -> Bool {
         put([title])
     }
 
-    public func put(_ titles: [PocketTitle]) {
+    /// Whether the disk took every record.
+    @discardableResult public func put(_ titles: [PocketTitle]) -> Bool {
         lock.withLock {
             let titles = Array(Dictionary(titles.map { ($0.id, $0) }, uniquingKeysWith: { $1 }).values)
             let fresh = Set(titles.map(\.id))
             var now = all().filter { !fresh.contains($0.id) }
             now.append(contentsOf: titles)
             known = now.sorted(by: Self.inOrder)
-            for title in titles {
-                write(title.record, to: folder(of: title.id).appending(path: "title.json"))
-            }
+            return titles.reduce(true) { write($1.record, to: folder(of: $1.id).appending(path: "title.json")) && $0 }
         }
     }
 
