@@ -236,6 +236,7 @@ Rail: Search, Home, Catalogue, Library, Continue watching, Favourites, Lists, Do
 | Back (Menu) | One level back, then the rail, then leaves the app | Back, which asks once more on the rail |
 | Play/Pause | Plays the title in focus, pauses the film | Play/Pause |
 | Swipe or ring | Moves the focus, seeks in the film | D-pad |
+| Page up, Page down | Moves the focus five rows in a grid | – |
 
 ## Differences from the Android TV app
 
@@ -266,6 +267,7 @@ page behaves.
 | A held series of a media server without a catalogue title can be marked as watched | The Android app offers the marks only for titles of the catalogue and own files |
 | Somebody who goes to the rail while Home is still loading stays there | The Android app moves them to the first row once it comes |
 | Every page that failed reads again once the server answers | The Android app does so on the title, the catalogue and the library |
+| An empty Continue watching, Favourites or list beside the rail offers the catalogue | The Android TV app has not added the button yet |
 
 ## How it is built
 
