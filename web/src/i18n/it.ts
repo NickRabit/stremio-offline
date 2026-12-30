@@ -2502,6 +2502,7 @@ export const it: Catalog = {
   "diag.hostHalfOpen": "essere ritentato dopo un'interruzione",
   "diag.hostFailures": { one: "1 fallimento di fila", other: "{count} errori consecutivi" },
   "diag.hostRejected": { one: "1 richiesta respinta", other: "{count} richieste rifiutate" },
+  "diag.sourcesPaused": "i file non arrivano, le sue fonti non vengono proposte; prossimo tentativo dopo {seconds} s",
   "diag.searchMessages": "Cerca messaggi",
   "diag.searchPlaceholder": "ad es. ffmpeg, hls.js, componente aggiuntivo",
   "diag.recentIssues": "Problemi recenti",

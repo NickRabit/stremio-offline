@@ -192,11 +192,16 @@ export function DiagnosticsSection({ build, onNotify, onError }: { build: BuildI
         <strong>{job.title}</strong><span>{job.error ? serverText(job.errorKey, job.error, job.errorVars) : t("diag.errorWithoutDetail")}</span>
       </li>)}</ul>}
 
-      {troubled.length > 0 && <ul className="diagnostics-list">{troubled.map((host) => <li key={host.host}>
-        <strong>{host.host}</strong>
+      {troubled.length > 0 && <ul className="diagnostics-list">{troubled.map((host) => <li key={`${host.host} ${host.addonKey ?? ""}`}>
+        <strong>{host.addon ? `${host.addon} · ${host.host}` : host.host}</strong>
         <span>{host.state === "open" ? t("diag.hostOpen", { seconds: host.opensInSeconds ?? 0 })
           : host.state === "half-open" ? t("diag.hostHalfOpen")
           : t("diag.hostFailures", { count: host.failures })}{host.rejected ? ` · ${t("diag.hostRejected", { count: host.rejected })}` : ""}</span>
+      </li>)}</ul>}
+
+      {(info?.pausedSources ?? []).length > 0 && <ul className="diagnostics-list">{info!.pausedSources!.map((source, index) => <li key={index}>
+        <strong>{source.addon ? `${source.addon} · ${source.host}` : source.host}</strong>
+        <span>{t("diag.sourcesPaused", { seconds: source.opensInSeconds })}</span>
       </li>)}</ul>}
 
       <div className="diagnostics-filters">

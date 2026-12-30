@@ -907,6 +907,7 @@ err.partyCode
 err.partyFull
 err.partyBusy
 player.mode.online
+err.notAllowed
 err.onlineDisabled
 err.onlineSignIn
 err.onlineNotEntitled

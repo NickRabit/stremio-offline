@@ -702,7 +702,9 @@ export interface Diagnostics {
   };
   downloads: { total: number; byStatus: Record<string, number>; halt: QueueHalt | null; failed: Array<{ id: string; title: string; error?: string; errorKey?: string; errorVars?: Record<string, string | number> }> };
   addons: Array<{ name: string; role: string; enabled: boolean }>;
-  outbound: Array<{ host: string; state: "closed" | "open" | "half-open"; active: number; queued: number; failures: number; rejected: number; opened: number; opensInSeconds?: number }>;
+  outbound: Array<{ host: string; addon?: string; addonKey?: string; state: "closed" | "open" | "half-open"; active: number; queued: number; failures: number; rejected: number; opened: number; opensInSeconds?: number }>;
+  /** Hosts whose files did not come, left out of the listings for now. */
+  pausedSources?: Array<{ host: string; addon?: string; addonKey: string; lost: number; opensInSeconds: number }>;
   storage: Array<{ path: string; freeBytes?: number; totalBytes?: number }>;
 }
 /** One line of a log bundle a client sent back. */

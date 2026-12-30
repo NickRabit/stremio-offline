@@ -86,7 +86,7 @@ internal fun onlineRefusal(error: Throwable): String? {
   val answer = generateSequence(error) { it.cause }.take(8).filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull() ?: return null
   return runCatching {
     (ApiJson.parseToJsonElement(answer.responseBody.decodeToString()).jsonObject["messageKey"] as? JsonPrimitive)?.contentOrNull
-  }.getOrNull()?.takeIf { it.startsWith(PlaybackError.ONLINE_KEYS) }
+  }.getOrNull()?.takeIf(PlaybackError::refusesOnline)
 }
 
 /**

@@ -2504,6 +2504,7 @@ export const sk: Catalog = {
   "diag.hostHalfOpen": "opakovaný pokus po výpadku",
   "diag.hostFailures": { one: "1 zlyhanie v rade", other: "{count} zlyhania za sebou", few: "{count} zlyhania za sebou" },
   "diag.hostRejected": { one: "1 zamietnutá žiadosť", other: "{count} zamietnutých žiadostí", few: "{count} zamietnuté žiadosti" },
+  "diag.sourcesPaused": "súbory neprichádzajú, zdroje sa neponúkajú; ďalší pokus po {seconds} s",
   "diag.searchMessages": "Vyhľadajte správy",
   "diag.searchPlaceholder": "napr. ffmpeg, hls.js, doplnok",
   "diag.recentIssues": "Nedávne problémy",

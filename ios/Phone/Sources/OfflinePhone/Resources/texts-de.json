@@ -529,6 +529,7 @@
 "diag_show_log": "Detailliertes Protokoll anzeigen",
 "diag_since_count": "%1$s× seit %2$s",
 "diag_software": "im Bereich Software",
+"diag_sources_paused": "Dateien kommen nicht an, Quellen werden nicht angeboten; nächster Versuch nach %1$s s",
 "diag_subtitle": "Serverstatus und aktuelle Probleme",
 "diag_title": "Diagnose",
 "diag_uptime": "Server hoch",

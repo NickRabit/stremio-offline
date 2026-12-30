@@ -1001,6 +1001,7 @@
   <string name="err_party_full">Więcej urządzeń nie może dołączyć.</string>
   <string name="err_party_busy">Zbyt wiele wspólnych seansów. Spróbuj później.</string>
   <string name="player_mode_online">ONLINE</string>
+  <string name="err_not_allowed">To konto może tego nie robić.</string>
   <string name="err_online_disabled">Odtwarzanie chronionych źródeł jest na tym serwerze wyłączone.</string>
   <string name="err_online_sign_in">Usługa online odrzuciła logowanie. Sprawdź konto w dodatku.</string>
   <string name="err_online_not_entitled">Konto ustawione w dodatku nie może odtworzyć tego tytułu.</string>

@@ -2504,6 +2504,7 @@ export const ru: Catalog = {
   "diag.hostHalfOpen": "повторная попытка после сбоя",
   "diag.hostFailures": { one: "{count} неудача подряд", other: "{count} неудач подряд", few: "{count} неудачи подряд", many: "{count} неудач подряд" },
   "diag.hostRejected": { one: "{count} отклоненный запрос", other: "{count} отклоненных запросов", few: "{count} отклоненных запроса", many: "{count} отклоненных запросов" },
+  "diag.sourcesPaused": "файлы не приходят, источники не предлагаются; следующая попытка через {seconds} с",
   "diag.searchMessages": "Поиск сообщений",
   "diag.searchPlaceholder": "например ffmpeg, hls.js, дополнение",
   "diag.recentIssues": "Недавняя проблема",

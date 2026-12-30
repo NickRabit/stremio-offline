@@ -208,11 +208,19 @@ export function upstreamRequestHeaders(response: Response): Headers {
   return new Headers(responseHeaders.get(response));
 }
 
+const redirectFailures = new WeakSet<object>();
+
+/** The first address answered with a redirect; it is the one after it that failed. */
+export const failedPastRedirect = (error: unknown): boolean => typeof error === "object" && error !== null && redirectFailures.has(error);
+
 export async function safeFetch(raw: string, init: RequestInit = {}, maxRedirects = 5): Promise<Response> {
   let url = await validateRemoteUrl(raw);
   let headers = new Headers(init.headers);
   for (let redirect = 0; redirect <= maxRedirects; redirect += 1) {
-    const response = await send(url, { ...init, headers, redirect: "manual" });
+    const response = await send(url, { ...init, headers, redirect: "manual" }).catch((error: unknown) => {
+      if (redirect && typeof error === "object" && error !== null) redirectFailures.add(error);
+      throw error;
+    });
     if (![301, 302, 303, 307, 308].includes(response.status)) {
       responseHeaders.set(response, headers);
       return response;

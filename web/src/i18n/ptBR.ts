@@ -2502,6 +2502,7 @@ export const ptBR: Catalog = {
   "diag.hostHalfOpen": "sendo tentado novamente após uma interrupção",
   "diag.hostFailures": { one: "{count} falha consecutiva", other: "{count} falhas consecutivas" },
   "diag.hostRejected": { one: "{count} solicitação rejeitada", other: "{count} solicitações rejeitadas" },
+  "diag.sourcesPaused": "os arquivos não chegam, as fontes não são oferecidas; próxima tentativa após {seconds} s",
   "diag.searchMessages": "Pesquisar mensagens",
   "diag.searchPlaceholder": "por exemplo ffmpeg, hls.js, complemento",
   "diag.recentIssues": "Problemas recentes",
