@@ -220,13 +220,15 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
   const settingsView = (req: express.Request) => {
     const instance = publicSettings(store.settings());
     const prefs = prefsOf(req);
-    const { streamSortAway: storedStreamSortAway, ...personal } = prefs;
+    const { streamSortAway: storedStreamSortAway, askUnderstood, ...personal } = prefs;
     const streamSortAway = normalizeStreamSortAway(storedStreamSortAway, store.sourceProfiles());
     return {
       ...(currentUser(req)?.role === "admin"
         ? { ...instance, serverTimeZone: serverTimeZone(), conversion: playback.conversionState(), bitrateControl: playback.bitrateControl() }
         : memberSettings(instance)),
       ...personal,
+      // A child could not turn the question off again.
+      ...(askUnderstood === undefined || currentUser(req)?.child ? {} : { askUnderstood }),
       streamSort: normalizeStreamSort(prefs.streamSort, store.sourceProfiles(), prefs.defaultRulesProfileId),
       ...(streamSortAway === undefined ? {} : { streamSortAway }),
     };

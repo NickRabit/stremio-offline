@@ -769,6 +769,17 @@ test("an adult cannot set another account's remote quality through settings", as
   assert.equal(harness.state.userData?.[BOB]?.prefs.remoteQuality, undefined);
 });
 
+test("an account made a child is no longer asked about unnamed sounds", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const carol = harness.state.users!.find((user) => user.id === CAROL)!;
+  harness.state.userData![CAROL]!.prefs.askUnderstood = true;
+  const read = async () => await (await api(harness.base, "/api/settings", { user: "carol" })).json() as Record<string, unknown>;
+  assert.equal((await read()).askUnderstood, true);
+  carol.child = true;
+  assert.equal((await read()).askUnderstood, undefined);
+});
+
 test("a child account cannot set its own remote quality", async (t) => {
   const harness = await mount();
   t.after(harness.close);

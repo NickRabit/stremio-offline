@@ -34,6 +34,9 @@ export function withoutAccountSettings(current: Settings): Settings {
   return next;
 }
 
+/** Keys whose absence in an answer means that the server holds none. */
+const LEFT_OUT: ReadonlySet<string> = new Set([...CLEARABLE_SETTINGS, ...ACCOUNT_OPTIONAL]);
+
 type SaveState = "pending" | "saved" | "failed";
 interface KeyTrack { /** What the server holds as far as we know, and from which save's answer. */ confirmed: unknown; confirmedSeq: number; saves: Map<number, SaveState> }
 
@@ -110,7 +113,7 @@ export class SettingsSaves {
     if (patch.homeNetworks !== undefined && !("homeNetworks" in answer)) delete next.homeNetworks;
     for (const [key, track] of this.keys) {
       if (track.saves.has(seq)) track.saves.set(seq, "saved");
-      const value = key in answer ? answer[key] : (CLEARABLE_SETTINGS as readonly string[]).includes(key) ? undefined : current[key];
+      const value = key in answer ? answer[key] : LEFT_OUT.has(key) ? undefined : current[key];
       if (seq >= track.confirmedSeq) { track.confirmed = value; track.confirmedSeq = seq; }
       if (this.superseded(track, seq)) restore(next, key, current[key]);
       else restore(next, key, value);
