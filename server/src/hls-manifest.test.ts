@@ -171,10 +171,14 @@ test("a film under Widevine keeps that key and no other", async () => {
   const list = await one.list("2", reads(body(`${PLAYREADY}\n${WIDEVINE}`)));
   assert.ok(list!.includes(WIDEVINE.replace(`KEYFORMAT="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed",KEYFORMATVERSIONS="1",URI="data:text/plain;base64,${PSSH}"`, `URI="data:text/plain;base64,${PSSH}",KEYFORMAT="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed",KEYFORMATVERSIONS="1"`)), list);
   assert.doesNotMatch(list!, /playready/);
+  const capitals = await one.list("2", reads(body(WIDEVINE.replace(/edef8ba9[^"]*/, (id) => id.toUpperCase()))));
+  assert.match(capitals!, /KEYFORMAT="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed"/);
   for (const [keys, reason] of [
     [PLAYREADY, /no key for Widevine/],
     [KEY, /no key for Widevine/],
     ["", /no key for Widevine/],
+    // A player would take the address for the key itself.
+    [WIDEVINE.replace("SAMPLE-AES-CTR", "AES-128"), /not Widevine/],
     [WIDEVINE.replace(/data:[^"]*/, "https://licence.example/key?token=secret"), /not Widevine/],
     [WIDEVINE.replace(/data:[^"]*/, "data:text/html;base64,AAAAAAAAAAAAAAAAAAAA"), /not Widevine/],
   ] as const) await assert.rejects(new HlsFilm(MASTER, SOURCE, PREFIX, PREFIX, "widevine").list("2", reads(body(keys)))!, reason);

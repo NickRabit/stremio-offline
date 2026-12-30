@@ -35,7 +35,7 @@ export async function browserDevice(drm: OnlineDrm): Promise<OnlineDevice | unde
   const { system, initDataTypes } = PROBES.fairplay;
   const hevc = await navigator.requestMediaKeySystemAccess(system, [{ initDataTypes, videoCapabilities: [{ contentType: 'video/mp4; codecs="hvc1.2.4.L153.B0"' }] }])
     .then(() => true, () => false);
-  if (!hevc) return undefined;
+  if (!hevc) return { secure: true };
   const hdr = typeof globalThis.matchMedia === "function" && globalThis.matchMedia("(dynamic-range: high)").matches;
   return { secure: true, hevc: true, ...(hdr ? { hdr: ["hdr10"] } : {}) };
 }
@@ -71,7 +71,7 @@ export async function offerOnline(streams: Stream[]): Promise<Stream[]> {
  *  nothing, so there the source simply comes in a protection the browser does not have. */
 const httpsWouldHelp = (stream: Stream): boolean => globalThis.isSecureContext === false
   && typeof globalThis.navigator?.requestMediaKeySystemAccess !== "function"
-  && (stream.online?.drm ?? ["widevine"]).includes("widevine");
+  && variantsFor(stream).some(({ drm }) => drm === "widevine");
 
 /** Why an online source is not on offer here. Without its handle the server has playing them
  *  switched off, and saying nothing reads as the addon having no source. */

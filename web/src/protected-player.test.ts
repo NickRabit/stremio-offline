@@ -84,6 +84,15 @@ describe("opening a protected film", () => {
     });
   });
 
+  it("plays such a film in Safari itself when the service wants the key named otherwise", async () => {
+    const { player, engine } = await open({ ...fairplay, keyName: "bare" });
+    expect(player.config).toMatchObject({ streaming: { useNativeHlsForFairPlay: false } });
+    expect(player.calls).toEqual(["attach", 'load ["/m.m3u8",90,"application/x-mpegurl"]']);
+    const shown = (player.config as unknown as { textDisplayFactory(): Displayer }).textDisplayFactory();
+    shown.append([{ startTime: 1, endTime: 2, payload: "Ahoj" } as TimedText]);
+    expect(lines(engine)).toEqual([[1, 2, "Ahoj"]]);
+  });
+
   it("reads HLS lists itself under Widevine and shows their subtitles", async () => {
     const { player, engine } = await open({ protocol: "hls", manifestUrl: "/m.m3u8" });
     expect(player.config).toMatchObject({ drm: { servers: { "com.widevine.alpha": "/l" } } });

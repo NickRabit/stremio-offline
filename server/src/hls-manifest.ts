@@ -92,7 +92,7 @@ export class HlsFilm {
       // The same piece may carry keys of several protections; the player has this one.
       const { format, uri, named: protection } = KEYS[this.drm];
       if (unquoted(attributes.get("KEYFORMAT")).toLowerCase() !== format) return undefined;
-      if (!/^(?:SAMPLE-AES(?:-CTR)?|AES-128)$/.test(attributes.get("METHOD") ?? "")
+      if (!/^SAMPLE-AES(?:-CTR)?$/.test(attributes.get("METHOD") ?? "")
         || !uri.test(unquoted(attributes.get("URI")))) throw new ManifestRefused(`The list names a key that is not ${protection}.`);
     }
     const kept = KEPT[name].flatMap((attribute) => {
@@ -103,6 +103,8 @@ export class HlsFilm {
         const address = unquoted(given);
         return [`URI="${name === "EXT-X-MAP" ? this.piece(address, base, named) : this.playlist(address, base, attributes.get("TYPE") === "VIDEO")}"`];
       }
+      // Players know the name in small letters only.
+      if (attribute === "KEYFORMAT") return [`KEYFORMAT="${KEYS[this.drm].format}"`];
       return given.includes("//") || given.length > 1024 ? [] : [`${attribute}=${given}`];
     });
     return `#${name}:${kept.join(",")}`;

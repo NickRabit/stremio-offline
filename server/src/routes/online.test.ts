@@ -354,6 +354,20 @@ test("a licence exchange that is not known starts nothing", async (t) => {
   assert.equal((await h.start("ada-phone", h.list("ada-phone", { onlineSource: source }), "fairplay", "dash")).status, 502);
 });
 
+test("the player is told when a service wants the key named without its prefix", async (t) => {
+  const h = await mount(t);
+  h.upstream.public = (url) => new Response(url.endsWith("master.m3u8") ? MASTER : "certificate");
+  const start = (keyName?: unknown) => {
+    h.upstream.addon = () => Response.json({ ...FAIRPLAY_ANSWER, license: { ...FAIRPLAY_ANSWER.license, ...(keyName === undefined ? {} : { keyName }) } });
+    return h.start("ada-phone", h.list("ada-phone"), "fairplay");
+  };
+  assert.equal((await (await start("bare")).json() as { keyName?: string }).keyName, "bare");
+  assert.equal("keyName" in (await (await start()).json() as object), false);
+  assert.equal((await start("short")).status, 502);
+  h.upstream.addon = () => Response.json({ ...ANSWER, license: { ...ANSWER.license, keyName: "bare" } });
+  assert.equal((await h.start("ada-phone")).status, 502, "only FairPlay names its keys so");
+});
+
 test("a film under Widevine plays from HLS lists, in the form the device can show", async (t) => {
   const h = await mount(t);
   const PSSH = "AAAAOHBzc2gAAAAA7e+LqXnWSs6jyCfc1R0h7QAAABgSEAAAAAAAAAAAAAAAAAAAAABI49yVmwY=";

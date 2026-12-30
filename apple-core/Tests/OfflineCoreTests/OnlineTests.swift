@@ -55,6 +55,9 @@ import XCTest
         let id = "0123456789abcdef0123456789abcdef"
         XCTAssertEqual(OnlineLicence.key("skd://" + id.uppercased()), id)
         XCTAssertNil(OnlineLicence.key("skd://film-1"))
+        let made = client(server)
+        XCTAssertEqual(made.licence(["licenseUrl": "/l", "keyName": "bare"]).content("skd://film-1"), Data("film-1".utf8))
+        XCTAssertEqual(made.licence(["licenseUrl": "/l"]).content("skd://film-1"), Data("skd://film-1".utf8))
         XCTAssertNil(OnlineLicence.key("skd://\(id)&more=1"))
         _ = await player()
         server.on("POST /api/online/p1/license", "key")

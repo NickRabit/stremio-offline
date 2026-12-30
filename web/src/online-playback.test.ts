@@ -75,7 +75,7 @@ describe("offering online films", () => {
     vi.stubGlobal("matchMedia", () => ({ matches: false }));
     expect(await browserDevice("fairplay")).toEqual({ secure: true, hevc: true });
     supports();
-    expect(await browserDevice("fairplay")).toBeUndefined();
+    expect(await browserDevice("fairplay")).toEqual({ secure: true });
   });
 
   it("leaves nothing to save or download", async () => {
@@ -106,6 +106,9 @@ describe("offering online films", () => {
     vi.stubGlobal("navigator", {});
     expect(noticeText(only("widevine"))).toBe(en["sources.onlineNeedsHttps"]);
     expect(noticeText(only("fairplay"))).toBe(en["sources.onlineNoProtection"]);
+    // Widevine in HLS lists is named among the variants alone.
+    const listed = online({ online: { ...online().online!, drm: ["fairplay"], variants: [{ drm: "widevine", protocol: "hls" }, { drm: "fairplay", protocol: "hls" }] } });
+    expect(noticeText(listed)).toBe(en["sources.onlineNeedsHttps"]);
   });
 
   it("names the switch, not the browser, while the server plays no such films", async () => {

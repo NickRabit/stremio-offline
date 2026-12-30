@@ -35,8 +35,9 @@ const PLAYLIST_TYPE = "application/vnd.apple.mpegurl";
 /** Longer than any trailer a service puts before a film, in seconds. */
 const LEAD_IN_MAX = 600;
 
-/** `json`: the service wants the request as `{assetId, spc}` and answers `{ckc}`, both in base64. */
-interface License { url: string; headers: Record<string, string>; certificateUrl?: string; exchange?: "json" }
+/** `exchange`: the service wants the request as `{assetId, spc}` and answers `{ckc}`, both in base64.
+ *  `keyName`: it wants the key named in the request without the `skd://` before it. */
+interface License { url: string; headers: Record<string, string>; certificateUrl?: string; exchange?: "json"; keyName?: "bare" }
 interface Resolved { protocol: OnlineProtocol; manifestUrl: string; headers: Record<string, string>; license: License; expiresAt?: number; leadIn?: number }
 
 interface OnlineSession {
@@ -61,7 +62,7 @@ interface OnlineSession {
 
 /** Everything a playback needs before it exists. */
 interface Prepared { source: OnlineSourceRef; drm: OnlineDrm; device?: OnlineDevice; resolved: Resolved; text: string; address: string; certificate?: Buffer; /** Described in DASH, wanted in HLS. */ listed?: boolean }
-export interface OnlineStarted { id: string; drm: OnlineDrm; protocol: OnlineProtocol; manifestUrl: string; licenseUrl: string; certificateUrl?: string; /** Seconds of something else before the film itself. */ leadIn?: number }
+export interface OnlineStarted { id: string; drm: OnlineDrm; protocol: OnlineProtocol; manifestUrl: string; licenseUrl: string; certificateUrl?: string; /** The service wants the key named without `skd://`. */ keyName?: "bare"; /** Seconds of something else before the film itself. */ leadIn?: number }
 
 export interface OnlinePlaybackDeps {
   enabled(): boolean;
@@ -137,11 +138,13 @@ function resolvedOf(value: unknown, drm: OnlineDrm, protocol: OnlineProtocol): R
   const certificateUrl = drm === "fairplay" ? httpsAddress(given?.certificateUrl) : undefined;
   const exchange = given?.exchange;
   if (exchange !== undefined && (exchange !== "json" || drm !== "fairplay" || protocol !== "dash")) throw unavailable();
+  const keyName = given?.keyName;
+  if (keyName !== undefined && (keyName !== "bare" || drm !== "fairplay" || protocol !== "hls")) throw unavailable();
   if (!manifestUrl || !licenseUrl || !headers || !licenseHeaders || (drm === "fairplay" && !certificateUrl)) throw unavailable();
   const leadIn = answer.leadIn;
   if (leadIn !== undefined && (typeof leadIn !== "number" || !(leadIn >= 0 && leadIn <= LEAD_IN_MAX))) throw unavailable();
   const expiresAt = typeof answer.expiresAt === "string" ? Date.parse(answer.expiresAt) : NaN;
-  return { protocol, manifestUrl, headers, license: { url: licenseUrl, headers: licenseHeaders, certificateUrl, ...(exchange ? { exchange } : {}) }, ...(Number.isFinite(expiresAt) ? { expiresAt } : {}), ...(leadIn ? { leadIn } : {}) };
+  return { protocol, manifestUrl, headers, license: { url: licenseUrl, headers: licenseHeaders, certificateUrl, ...(exchange ? { exchange } : {}), ...(keyName ? { keyName } : {}) }, ...(Number.isFinite(expiresAt) ? { expiresAt } : {}), ...(leadIn ? { leadIn } : {}) };
 }
 
 function offers(source: OnlineSourceRef, drm: OnlineDrm, protocol: OnlineProtocol): boolean {
@@ -329,6 +332,7 @@ export class OnlinePlaybacks {
     return {
       id, drm, protocol, manifestUrl: hls ? `${base}/manifest.m3u8` : `${base}/dash/film/manifest.mpd`, licenseUrl: `${base}/license`,
       ...(fairplay ? { certificateUrl: `${base}/certificate` } : {}),
+      ...(resolved.license.keyName ? { keyName: resolved.license.keyName } : {}),
       ...(resolved.leadIn && !listed ? { leadIn: resolved.leadIn } : {}),
     };
   }
@@ -466,7 +470,7 @@ export class OnlinePlaybacks {
     session.renewal ??= this.ask(session.addonKey, session.source, session.drm, session.resolved.protocol, session.device, session.stop.signal)
       .then(({ license, expiresAt }) => {
         // The browser goes on asking the way it was told to at the start.
-        if (license.exchange !== session.resolved.license.exchange) throw unavailable();
+        if (license.exchange !== session.resolved.license.exchange || license.keyName !== session.resolved.license.keyName) throw unavailable();
         session.resolved = { ...session.resolved, license, expiresAt };
       })
       .finally(() => { session.renewal = undefined; });

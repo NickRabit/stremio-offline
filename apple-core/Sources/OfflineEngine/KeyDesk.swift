@@ -37,9 +37,8 @@ final class KeyDesk: NSObject, AVContentKeySessionDelegate, @unchecked Sendable 
         asking[mine] = Task { [weak self, licence, failed] in
             defer { self?.done(mine) }
             do {
-                // The whole name, "skd://" included, as Safari sends it.
                 guard let name = request.identifier as? String else { throw CocoaError(.coderInvalidValue) }
-                let asked = try await request.makeStreamingContentKeyRequestData(forApp: licence.certificate(), contentIdentifier: Data(name.utf8))
+                let asked = try await request.makeStreamingContentKeyRequestData(forApp: licence.certificate(), contentIdentifier: licence.content(name))
                 try Task.checkCancellation()
                 let answer = try await licence.ask(asked, OnlineLicence.key(name))
                 try Task.checkCancellation()

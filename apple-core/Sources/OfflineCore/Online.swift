@@ -5,6 +5,15 @@ public struct OnlineLicence: Sendable {
     public let certificate: @Sendable () async throws -> Data
     /// Turns the request of the device's own protection into the service's answer. The second value is the id of the key, for a service that has to be told.
     public let ask: @Sendable (Data, String?) async throws -> Data
+    /// The service wants the key named without the "skd://" the list has before it.
+    public let bare: Bool
+
+    public init(certificate: @escaping @Sendable () async throws -> Data, bare: Bool = false, ask: @escaping @Sendable (Data, String?) async throws -> Data) {
+        (self.certificate, self.ask, self.bare) = (certificate, ask, bare)
+    }
+
+    /// The key's name as the request carries it: the whole one, as Safari sends it, unless the service wants less.
+    public func content(_ name: String) -> Data { Data((bare ? name.replacing("skd://", with: "", maxReplacements: 1) : name).utf8) }
 
     /// The key's id in the name a list gives it, where the name is one.
     public static func key(_ name: String) -> String? {
@@ -92,6 +101,6 @@ extension Client {
 
     func licence(_ made: JSON) -> OnlineLicence {
         let certificate = made["certificateUrl"].words, licence = made["licenseUrl"].words
-        return OnlineLicence(certificate: { [self] in try await data(certificate) }, ask: { [self] in try await exchange($1.map { "\(licence)?key=\($0)" } ?? licence, $0) })
+        return OnlineLicence(certificate: { [self] in try await data(certificate) }, bare: made["keyName"].string == "bare", ask: { [self] in try await exchange($1.map { "\(licence)?key=\($0)" } ?? licence, $0) })
     }
 }

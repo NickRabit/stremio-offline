@@ -69,9 +69,13 @@ internal object TelevisionPicture {
 }
 
 /** Asked anew for every film: the screen behind a box can change. */
-internal fun onlineDevice(context: Context): OnlineDeviceDto? {
-  if (!deviceHasWidevine || !secureWidevine) return null
-  val decoders = runCatching { MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { !it.isEncoder } }.getOrDefault(emptyList())
+internal fun onlineDevice(context: Context): OnlineDeviceDto? =
+  if (deviceHasWidevine && secureWidevine) protectedPicture(context) else null
+
+/** The screen and the decoders for protected films, on a television whose protection is in hardware. */
+internal fun protectedPicture(context: Context): OnlineDeviceDto {
+  // The regular list leaves out decoders that do nothing but protected films, which many televisions have.
+  val decoders = runCatching { MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos.filter { !it.isEncoder } }.getOrDefault(emptyList())
   fun decodes(type: String, profile: Int? = null) = decoders.any { codec ->
     codec.supportedTypes.any { it.equals(type, ignoreCase = true) } && runCatching {
       val able = codec.getCapabilitiesForType(type)

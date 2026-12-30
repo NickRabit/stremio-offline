@@ -147,8 +147,9 @@ class NativeSubtitles {
 }
 
 /**
- * Plays an encrypted film on the element. Chrome and Firefox get DASH through Shaka's own
- * buffer; Safari reads the HLS lists itself, which is the way FairPlay works on every Apple device.
+ * Plays an encrypted film on the element. Chrome and Firefox get it through Shaka's own buffer;
+ * Safari reads the HLS lists itself, which is the way FairPlay works on every Apple device. It then
+ * names the key as the list does, so a service that wants another name gets Shaka's buffer there too.
  * The element shows no controls and draws no subtitles of Shaka's: both stay the player's.
  */
 export async function openProtected(video: HTMLVideoElement, access: OnlineAccess, options: {
@@ -171,7 +172,8 @@ export async function openProtected(video: HTMLVideoElement, access: OnlineAcces
   });
   left();
   const cues = new TextTrackCues(video);
-  const native = access.drm === "fairplay" && access.protocol === "hls"
+  const reads = access.drm === "fairplay" && access.protocol === "hls" && access.keyName !== "bare";
+  const native = reads
     ? new NativeSubtitles(video, cues, () => { if (!over) options.onTracks(); })
     : undefined;
   const player = new shaka.Player();
@@ -196,7 +198,7 @@ export async function openProtected(video: HTMLVideoElement, access: OnlineAcces
       ...(access.certificateUrl ? { advanced: { [system]: { serverCertificateUri: access.certificateUrl } } } : {}),
       preferredKeySystems: access.drm === "fairplay" ? ["com.apple.fps"] : [],
     },
-    streaming: { useNativeHlsForFairPlay: access.protocol === "hls", bufferingGoal: 60, rebufferingGoal: 2 },
+    streaming: { useNativeHlsForFairPlay: reads, bufferingGoal: 60, rebufferingGoal: 2 },
     // The player picks tracks by the viewer's own rules once they are known.
     accessibility: { handleForcedSubtitlesAutomatically: false },
     textDisplayFactory: () => ({

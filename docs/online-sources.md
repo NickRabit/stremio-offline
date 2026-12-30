@@ -141,6 +141,11 @@ named by `"exchange": "json"` in `license`, for FairPlay over DASH only: the ser
 `{"assetId": "<key id, 32 hex digits>", "spc": "<base64>"}` and expects
 `{"ckc": "<base64>"}`. The player tells it the key id in `?key=` of the licence address.
 
+A FairPlay request names its key as the list does, `skd://` included. A service that wants the
+name without it is marked by `"keyName": "bare"` in `license`, for FairPlay over HLS only. The
+Apple TV app then leaves the prefix out, and Safari plays the film through the same engine as
+other browsers instead of reading the lists itself.
+
 FairPlay may also come as `"protocol": "dash"`, when the description is encrypted with
 `cbcs` and the source lists `{"drm": "fairplay", "protocol": "dash"}` among its
 `variants`. Safari plays it through the same engine as other browsers. The Apple TV app
