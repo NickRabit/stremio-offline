@@ -297,16 +297,31 @@ const wrongCodeFor = (secret: string, lastStep: number): string => {
   return candidate;
 };
 
+const hasDistinctCodes = (secret: string): boolean => {
+  const current = totpCounter(Date.now());
+  const codes = [-1, 0, 1, 2, 3].map((offset) => totpAt(secret, current + offset));
+  return new Set(codes).size === codes.length;
+};
+
+/** The server draws the secret, and about three in a million repeat a code in a neighbouring step. Such a
+ *  code is refused as ambiguous, so a test that needs its codes accepted takes a secret without a repeat. */
+const setUpTwoFactor = async (harness: Harness, cookie: string, password: string): Promise<string> => {
+  for (;;) {
+    const setup = await api(harness.base, "/api/auth/two-factor/setup", {
+      method: "POST", cookie, body: { currentPassword: password },
+    });
+    assert.equal(setup.status, 200);
+    const { secret } = await setup.json() as { secret: string };
+    if (hasDistinctCodes(secret)) return secret;
+  }
+};
+
 const enableTwoFactor = async (
   harness: Harness,
   cookie: string,
   password: string,
 ): Promise<{ secret: string; recoveryCodes: string[]; cookie: string }> => {
-  const setup = await api(harness.base, "/api/auth/two-factor/setup", {
-    method: "POST", cookie, body: { currentPassword: password },
-  });
-  assert.equal(setup.status, 200);
-  const { secret } = await setup.json() as { secret: string };
+  const secret = await setUpTwoFactor(harness, cookie, password);
   const enabled = await api(harness.base, "/api/auth/two-factor/enable", {
     method: "POST", cookie, body: { code: currentCode(secret) },
   });
@@ -1878,10 +1893,7 @@ test("self-service credential and factor mutators reject a child flag set while 
     });
   };
 
-  const setup = await api(harness.base, "/api/auth/two-factor/setup", {
-    method: "POST", cookie, body: { currentPassword: "current-secret" },
-  });
-  const { secret } = await setup.json() as { secret: string };
+  const secret = await setUpTwoFactor(harness, cookie, "current-secret");
   harness.beforeNextUpdate(() => setChild(true));
   const enableRefused = await api(harness.base, "/api/auth/two-factor/enable", {
     method: "POST", cookie, body: { code: currentCode(secret) },
