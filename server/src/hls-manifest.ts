@@ -34,6 +34,23 @@ const FLAGS = new Set(["EXT-X-ENDLIST", "EXT-X-DISCONTINUITY", "EXT-X-GAP", "EXT
 const PICTURE = /(?:^|,)\s*(?:avc|hvc|hev|dva|dvh|av01|vp0?[89])/i;
 const ENDING = /\.(ts|m4s|mp4|mp4a|mp4v|m4v|m4a|m4f|cmf[vatm]|aac|ac3|ec3|vtt|webvtt)$/i;
 
+const WIDEVINE_SYSTEM = Buffer.from("edef8ba979d64acea3c827dcd51d21ed", "hex");
+
+/** Whether an address of a key holds only what Widevine asks for the key with, never a key itself. */
+function asksWidevine(uri: string): boolean {
+  const data = Buffer.from(uri.slice(uri.indexOf(",") + 1), "base64");
+  let at = 0;
+  while (at + 32 <= data.length) {
+    const size = data.readUInt32BE(at);
+    const version = data[at + 8];
+    const listed = version === 1 ? 4 + 16 * data.readUInt32BE(at + 28) : 0;
+    if (size < 32 + listed || at + size > data.length || version > 1 || data.toString("latin1", at + 4, at + 8) !== "pssh"
+      || !data.subarray(at + 12, at + 28).equals(WIDEVINE_SYSTEM) || data.readUInt32BE(at + 28 + listed) !== size - 32 - listed) return false;
+    at += size;
+  }
+  return at > 0 && at === data.length;
+}
+
 interface Address { reference: string; base: string }
 interface Piece extends Address { name: string }
 interface Playlist extends Address { picture: boolean; text?: Promise<string> }
@@ -93,7 +110,8 @@ export class HlsFilm {
       const { format, uri, named: protection } = KEYS[this.drm];
       if (unquoted(attributes.get("KEYFORMAT")).toLowerCase() !== format) return undefined;
       if (!/^SAMPLE-AES(?:-CTR)?$/.test(attributes.get("METHOD") ?? "")
-        || !uri.test(unquoted(attributes.get("URI")))) throw new ManifestRefused(`The list names a key that is not ${protection}.`);
+        || !uri.test(unquoted(attributes.get("URI")))
+        || (this.drm === "widevine" && !asksWidevine(unquoted(attributes.get("URI"))))) throw new ManifestRefused(`The list names a key that is not ${protection}.`);
     }
     const kept = KEPT[name].flatMap((attribute) => {
       const given = attributes.get(attribute);

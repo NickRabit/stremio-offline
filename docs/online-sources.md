@@ -144,7 +144,9 @@ named by `"exchange": "json"` in `license`, for FairPlay over DASH only: the ser
 A FairPlay request names its key as the list does, `skd://` included. A service that wants the
 name without it is marked by `"keyName": "bare"` in `license`, for FairPlay over HLS only. The
 Apple TV app then leaves the prefix out, and Safari plays the film through the same engine as
-other browsers instead of reading the lists itself.
+other browsers instead of reading the lists itself. That engine takes the name from the first
+part of the pieces, so this is only for films that carry it there, and Safari needs iOS 17.1 or
+newer on an iPhone. Apple TV apps older than 0.9.77 ignore the mark and get no licence.
 
 FairPlay may also come as `"protocol": "dash"`, when the description is encrypted with
 `cbcs` and the source lists `{"drm": "fairplay", "protocol": "dash"}` among its

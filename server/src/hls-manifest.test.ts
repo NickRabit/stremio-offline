@@ -9,7 +9,7 @@ const MASTER = `#EXTM3U
 #EXT-X-VERSION:6
 #EXT-X-SESSION-DATA:DATA-ID="com.example",URI="https://reports.example/x.json"
 #EXT-X-SESSION-KEY:METHOD=SAMPLE-AES,URI="skd://key-1",KEYFORMAT="com.apple.streamingkeydelivery",KEYFORMATVERSIONS="1"
-#EXT-X-SESSION-KEY:METHOD=SAMPLE-AES,URI="data:text/plain;base64,AAAA",KEYFORMAT="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed"
+#EXT-X-SESSION-KEY:METHOD=SAMPLE-AES,URI="data:text/plain;base64,AAAAOHBzc2gAAAAA7e+LqXnWSs6jyCfc1R0h7QAAABgSEAAAAAAAAAAAAAAAAAAAAABI49yVmwY=",KEYFORMAT="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed"
 #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="Čeština (5.1), původní",LANGUAGE="cs",DEFAULT=YES,AUTOSELECT=YES,CHANNELS="6",URI="audio/cs.m3u8?signed=secret"
 #EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="s",NAME="https://reports.example/",LANGUAGE="cs",URI="subs/cs.m3u8"
 #EXT-X-STREAM-INF:BANDWIDTH=4500000,CODECS="avc1.640028,mp4a.40.2",RESOLUTION=1920x1080,AUDIO="a",SUBTITLES="s",PROGRAM-ID=1
@@ -164,6 +164,7 @@ test("one film cannot fill the memory with lists", async () => {
 test("a film under Widevine keeps that key and no other", async () => {
   const PSSH = "AAAAOHBzc2gAAAAA7e+LqXnWSs6jyCfc1R0h7QAAABgSEAAAAAAAAAAAAAAAAAAAAABI49yVmwY=";
   const WIDEVINE = `#EXT-X-KEY:METHOD=SAMPLE-AES-CTR,KEYFORMAT="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed",KEYFORMATVERSIONS="1",URI="data:text/plain;base64,${PSSH}"`;
+  const altered = (change: (box: Buffer) => Buffer) => change(Buffer.from(PSSH, "base64")).toString("base64");
   const PLAYREADY = '#EXT-X-KEY:METHOD=SAMPLE-AES-CTR,KEYFORMAT="com.microsoft.playready",KEYFORMATVERSIONS="1",URI="data:text/plain;charset=UTF-16;base64,AAAA"';
   const body = (keys: string) => `#EXTM3U\n#EXT-X-TARGETDURATION:6\n${keys}\n#EXTINF:6,\nseg.mp4\n#EXT-X-DISCONTINUITY\n#EXTINF:6,\nseg-2.mp4\n#EXT-X-ENDLIST\n`;
   const one = new HlsFilm(MASTER, SOURCE, PREFIX, PREFIX, "widevine");
@@ -171,7 +172,7 @@ test("a film under Widevine keeps that key and no other", async () => {
   const list = await one.list("2", reads(body(`${PLAYREADY}\n${WIDEVINE}`)));
   assert.ok(list!.includes(WIDEVINE.replace(`KEYFORMAT="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed",KEYFORMATVERSIONS="1",URI="data:text/plain;base64,${PSSH}"`, `URI="data:text/plain;base64,${PSSH}",KEYFORMAT="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed",KEYFORMATVERSIONS="1"`)), list);
   assert.doesNotMatch(list!, /playready/);
-  const capitals = await one.list("2", reads(body(WIDEVINE.replace(/edef8ba9[^"]*/, (id) => id.toUpperCase()))));
+  const capitals = await new HlsFilm(MASTER, SOURCE, PREFIX, PREFIX, "widevine").list("2", reads(body(WIDEVINE.replace(/edef8ba9[^"]*/, (id) => id.toUpperCase()))));
   assert.match(capitals!, /KEYFORMAT="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed"/);
   for (const [keys, reason] of [
     [PLAYREADY, /no key for Widevine/],
@@ -181,6 +182,12 @@ test("a film under Widevine keeps that key and no other", async () => {
     [WIDEVINE.replace("SAMPLE-AES-CTR", "AES-128"), /not Widevine/],
     [WIDEVINE.replace(/data:[^"]*/, "https://licence.example/key?token=secret"), /not Widevine/],
     [WIDEVINE.replace(/data:[^"]*/, "data:text/html;base64,AAAAAAAAAAAAAAAAAAAA"), /not Widevine/],
+    // The key itself, a request of another protection, one cut short and one with something behind it.
+    [WIDEVINE.replace(PSSH, Buffer.alloc(16, 7).toString("base64")), /not Widevine/],
+    [WIDEVINE.replace(PSSH, altered((box) => box.fill(1, 12, 28))), /not Widevine/],
+    [WIDEVINE.replace(PSSH, altered((box) => box.subarray(0, 40))), /not Widevine/],
+    [WIDEVINE.replace(PSSH, altered((box) => Buffer.concat([box, Buffer.alloc(16, 7)]))), /not Widevine/],
+    [WIDEVINE.replace(PSSH, altered((box) => box.fill(255, 28, 32))), /not Widevine/],
   ] as const) await assert.rejects(new HlsFilm(MASTER, SOURCE, PREFIX, PREFIX, "widevine").list("2", reads(body(keys)))!, reason);
   await assert.rejects(film().list("2", reads(body(WIDEVINE)))!, /no key for FairPlay/, "nor is it taken for the other protection");
 });

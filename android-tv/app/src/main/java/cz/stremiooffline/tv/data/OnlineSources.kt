@@ -6,6 +6,7 @@ import android.media.MediaCodecInfo.CodecCapabilities
 import android.media.MediaCodecInfo.CodecProfileLevel
 import android.media.MediaCodecList
 import android.media.MediaDrm
+import android.os.Build
 import android.view.Display
 import java.util.UUID
 import kotlinx.serialization.Serializable
@@ -79,7 +80,8 @@ internal fun protectedPicture(context: Context): OnlineDeviceDto {
   fun decodes(type: String, profile: Int? = null) = decoders.any { codec ->
     codec.supportedTypes.any { it.equals(type, ignoreCase = true) } && runCatching {
       val able = codec.getCapabilitiesForType(type)
-      able.isFeatureSupported(CodecCapabilities.FEATURE_SecurePlayback) && (profile == null || able.profileLevels.any { it.profile == profile })
+      // One that works only with the sound tied to the picture is never used by the player here.
+      able.isFeatureSupported(CodecCapabilities.FEATURE_SecurePlayback) && !able.isFeatureRequired(CodecCapabilities.FEATURE_TunneledPlayback) && (profile == null || able.profileLevels.any { it.profile == profile })
     }.getOrDefault(false)
   }
   @Suppress("DEPRECATION")
@@ -101,15 +103,18 @@ internal fun onlineDeviceOf(hevc: Boolean, hdr10: Boolean, dolbyVision: Boolean)
   hdr = listOfNotNull("hdr10".takeIf { hdr10 }, "dolby-vision".takeIf { dolbyVision }).takeIf { hevc && it.isNotEmpty() },
 )
 
+/** HLS says only in its lists which encryption it has, and Android 7.0 lacks the one most films in it use. */
+private val hlsUnderWidevine get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1
+
 /**
  * Listed online films turned into sources to pick where this television can play them. The server
  * leaves the handle out while playing them is switched off, and then nothing changes here.
  */
-internal fun offerOnline(streams: List<StreamDto>, protectedPlayback: () -> Boolean): List<StreamDto> {
+internal fun offerOnline(streams: List<StreamDto>, hls: Boolean = hlsUnderWidevine, protectedPlayback: () -> Boolean): List<StreamDto> {
   /** How the film comes for this television, or null when it does not. Older handles name a protection only. */
   fun protocol(stream: StreamDto): String? = stream.online?.takeIf { it.kind == "online-drm" && stream.sourceId.isNotBlank() }?.let { film ->
     if (film.variants.isEmpty()) DASH.takeIf { WIDEVINE in film.drm }
-    else listOf(DASH, HLS).firstOrNull { OnlineVariantDto(WIDEVINE, it) in film.variants }
+    else listOfNotNull(DASH, HLS.takeIf { hls }).firstOrNull { OnlineVariantDto(WIDEVINE, it) in film.variants }
   }
   if (streams.none { protocol(it) != null } || !protectedPlayback()) return streams
   return streams.map { stream ->

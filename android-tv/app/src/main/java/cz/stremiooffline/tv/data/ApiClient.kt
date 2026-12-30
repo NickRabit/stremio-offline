@@ -1269,7 +1269,7 @@ class ApiClient(
       val body = mappedBody(response, started)
       // An empty list with this header is the addon's failure, not its answer.
       if (response.header("x-source-failed") != null) throw ApiError(ApiFailure.Generic)
-      offerOnline(body.decode<List<StreamDto>>() ?: emptyList(), protectedPlayback)
+      offerOnline(body.decode<List<StreamDto>>() ?: emptyList(), protectedPlayback = protectedPlayback)
     }
   }
 

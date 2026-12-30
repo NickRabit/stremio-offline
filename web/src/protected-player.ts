@@ -171,6 +171,11 @@ export async function openProtected(video: HTMLVideoElement, access: OnlineAcces
     throw error;
   });
   left();
+  // An iPhone before iOS 17.1 has no buffer a page may fill, and Safari's own reading would name the key wrongly.
+  if (access.keyName === "bare" && !("MediaSource" in globalThis) && !("ManagedMediaSource" in globalThis)) {
+    options.onFailure({ kind: "media", code: 0 });
+    throw new Error("This browser has no buffer for the film.");
+  }
   const cues = new TextTrackCues(video);
   const reads = access.drm === "fairplay" && access.protocol === "hls" && access.keyName !== "bare";
   const native = reads
