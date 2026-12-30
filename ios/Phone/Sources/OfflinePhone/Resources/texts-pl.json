@@ -557,6 +557,7 @@
 "diag_show_log": "Pokaż szczegółowy log",
 "diag_since_count": "%1$s× od %2$s",
 "diag_software": "w oprogramowaniu",
+"diag_sources_paused": "pliki nie docierają, źródła nie są pokazywane; następna próba po %1$s s",
 "diag_subtitle": "Stan serwera i ostatnie problemy",
 "diag_title": "Diagnostyka",
 "diag_uptime": "Serwer działa",

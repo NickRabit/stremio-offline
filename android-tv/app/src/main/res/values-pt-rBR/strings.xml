@@ -959,6 +959,7 @@
   <string name="err_party_full">Não cabem mais dispositivos.</string>
   <string name="err_party_busy">Há sessões demais abertas. Tente mais tarde.</string>
   <string name="player_mode_online">ONLINE</string>
+  <string name="err_not_allowed">Esta conta não pode fazer isso.</string>
   <string name="err_online_disabled">A reprodução de fontes protegidas está desativada neste servidor.</string>
   <string name="err_online_sign_in">O serviço online recusou o login. Verifique a conta no complemento.</string>
   <string name="err_online_not_entitled">A conta configurada no complemento não pode reproduzir este título.</string>

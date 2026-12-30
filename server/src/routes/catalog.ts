@@ -71,6 +71,8 @@ export interface CatalogDeps extends RouteContext {
   externalIds: ExternalIdStore;
   connectivity: Pick<Connectivity, "state">;
   debridReady?: (infoHash: string) => boolean;
+  /** Leaves out the sources whose host gives out no files right now. */
+  offeredSources?(streams: StreamItem[]): StreamItem[];
   subtitleDelay(value: unknown): number;
   mediaSources: MediaServerSources;
   imageProxy?: ImageProxy;
@@ -645,7 +647,9 @@ export function registerCatalogRoutes(app: express.Application, deps: CatalogDep
         : Promise.resolve(null);
       const addonKey = req.query.addon ? String(req.query.addon) : undefined;
       let addonFailed = false;
-      const items = await streams(inOrder(req, "streams"), type, id, addonKey, true, disconnect.signal, undefined, () => { addonFailed = true; });
+      const found = await streams(inOrder(req, "streams"), type, id, addonKey, true, disconnect.signal, undefined, () => { addonFailed = true; });
+      const items = deps.offeredSources?.(found) ?? found;
+      if (found.length && !items.length) addonFailed = true;
       if (disconnect.signal.aborted) return;
       const metaLanguage = titleLanguage((await titleMeta)?.language);
       if (disconnect.signal.aborted) return;

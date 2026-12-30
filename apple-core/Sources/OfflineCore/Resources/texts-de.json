@@ -123,6 +123,7 @@
 "err_media_server_unavailable": "Der Medienserver ist nicht erreichbar.",
 "err_no_matching_source": "Es wurde keine passende Quelle gefunden.",
 "err_no_space": "Auf der Festplatte ist kein Speicherplatz mehr vorhanden.",
+"err_not_allowed": "Dieses Konto darf das nicht.",
 "err_online_disabled": "Das Abspielen geschützter Quellen ist auf diesem Server ausgeschaltet.",
 "err_online_license_refused": "Der Onlinedienst hat für diesen Titel keine Lizenz ausgestellt.",
 "err_online_not_available": "Dieser Titel ist online nicht mehr verfügbar.",

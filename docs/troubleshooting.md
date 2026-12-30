@@ -70,7 +70,7 @@ left for more of a high-bitrate stream. The player trims and carries on.
 ## When an addon stops answering
 
 Addon requests — catalog, metadata, streams, subtitles, artwork — go through a
-guard that watches each host on its own.
+guard that watches each host, and each addon installation on it, on its own.
 
 **Concurrency.** At most `ADDON_MAX_CONCURRENT` requests (default 8) reach one
 host at a time. The cap exists only to bound a runaway pile-up, not to slow an
@@ -82,22 +82,53 @@ rather than queued forever. Spacing requests apart
 provider says it is getting too many.
 
 **Circuit breaker.** After `ADDON_BREAKER_FAILURES` consecutive failures
-(default 5) the host is taken out of service for `ADDON_BREAKER_COOLDOWN_MS`
+(default 5) the addon is taken out of service for `ADDON_BREAKER_COOLDOWN_MS`
 (30 s): further requests fail immediately instead of waiting for a timeout, so a
-dead source stops holding up search. One request then probes the host once the
+dead source stops holding up search. One request then probes it once the
 pause expires — on success the addon is back in service, on another failure the
 pause doubles up to `ADDON_BREAKER_MAX_COOLDOWN_MS` (5 minutes).
 
-Only connection errors, timeouts, HTTP 5xx and 429 count as failures; a plain
-404 never takes an addon out. When the source sends `Retry-After`, that decides
-the pause instead.
+What failed decides who is paused:
+
+- A timeout, HTTP 5xx, 429, a connection that broke off or an answer that is not
+  valid JSON pauses only the installation it came from. Several addons often share
+  one address, and a slow one does not take the others with it. Pictures,
+  subtitle files and manifests from that address are counted apart from all of them.
+- A refused connection or a host that does not accept one in time pauses the whole
+  host. After the pause each installation on it gets one probe of its own, and the
+  first answer of any kind puts the host back. A name that does not resolve fails at
+  once each time and pauses nobody else.
+
+A plain 404 never takes an addon out. When the source sends `Retry-After`, that
+decides the pause instead.
 
 The state is visible in `/api/diagnostics` under `outbound` and in the
-Diagnostics panel; every change is logged. `ADDON_GUARD=0` turns the whole guard
+Diagnostics panel: a row with `addon` is one installation, a row without it the
+host itself. Every change is logged. `ADDON_GUARD=0` turns the whole guard
 off.
 
 Downloads and video playback do **not** go through the guard — a long transfer
 would hold a slot, and stopping playback would look like an outage.
+
+## When an addon lists sources that do not play
+
+An addon can answer well while the server that holds its files gives out none of
+them. When three different files in a row do not come within half an hour, the
+sources of that addon on that host are left out of the listings for two minutes.
+Only those are whose address starts the way the lost ones do: with files lost under
+`/webshare/`, sources under `/other/` stay. Files right at the root of the host,
+such as `/play?id=1`, are counted together. An addon with nothing else to offer then reads as one that did not answer. After the pause the
+server asks for one of the files itself: when the host answers, the sources are
+back, otherwise the pause doubles, up to 15 minutes.
+
+Only a host that is late, cannot be reached or answers 502, 503 or 504 counts. A
+file it refuses is only gone itself, one it promises for later with `Retry-After` is
+only being prepared, and one of the hidden files that plays puts the rest back at once.
+Nothing is counted while the server has no internet connection. Downloads are not
+affected.
+
+The hosts left out are in `/api/diagnostics` under `pausedSources` and in the
+Diagnostics panel, and every change is logged.
 
 ## When a title is missing its links
 

@@ -264,7 +264,7 @@ const ALLOWED: Array<[string, string]> = [
   ["GET", "/playback/abc/1/master.m3u8"],
   ["DELETE", "/playback/abc"],
   ["POST", "/online"],
-  ["GET", "/online/abc/manifest.mpd"],
+  ["GET", "/online/abc/dash/film/manifest.mpd"],
   ["GET", "/online/abc/manifest.m3u8"],
   ["GET", "/online/abc/playlist/0.m3u8"],
   ["GET", "/online/abc/certificate"],
@@ -503,7 +503,7 @@ const CHILD_CATALOGUE_EXTRA: Array<[string, string]> = [
   ["GET", "/watchlist"],
   ["POST", "/watchlist"],
   ["POST", "/online"],
-  ["GET", "/online/abc/manifest.mpd"],
+  ["GET", "/online/abc/dash/film/manifest.mpd"],
   ["GET", "/online/abc/manifest.m3u8"],
   ["GET", "/online/abc/playlist/0.m3u8"],
   ["GET", "/online/abc/certificate"],
@@ -983,8 +983,9 @@ const registeredRoutes = async (): Promise<string[]> => {
   const routes = new Set<string>();
   for (const file of files) {
     const source = await readFile(path.join(root, file), "utf8");
-    for (const match of source.matchAll(/\bapp\.(get|post|put|patch|delete)\(\s*"\/api(\/[^"]*)"/g)) {
-      routes.add(`${match[1].toUpperCase()} ${match[2]}`);
+    // One call may register several paths, given as an array.
+    for (const [, method, paths] of source.matchAll(/\bapp\.(get|post|put|patch|delete)\(\s*("[^"]*"|\[[^\]]*\])/g)) {
+      for (const [, route] of paths.matchAll(/"\/api(\/[^"]*)"/g)) routes.add(`${method.toUpperCase()} ${route}`);
     }
   }
   return [...routes].sort();

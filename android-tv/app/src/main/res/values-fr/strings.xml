@@ -959,6 +959,7 @@
   <string name="err_party_full">Aucun autre appareil ne peut se joindre.</string>
   <string name="err_party_busy">Trop de séances sont en cours. Réessayez plus tard.</string>
   <string name="player_mode_online">EN LIGNE</string>
+  <string name="err_not_allowed">Ce compte ne peut pas faire cela.</string>
   <string name="err_online_disabled">La lecture des sources protégées est désactivée sur ce serveur.</string>
   <string name="err_online_sign_in">Le service en ligne a refusé la connexion. Vérifiez le compte dans l\'extension.</string>
   <string name="err_online_not_entitled">Le compte configuré dans l\'extension ne peut pas lire ce titre.</string>

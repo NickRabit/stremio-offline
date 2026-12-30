@@ -557,6 +557,7 @@
 "diag_show_log": "Zobrazit podrobný log",
 "diag_since_count": "%1$s× od %2$s",
 "diag_software": "softwarově",
+"diag_sources_paused": "soubory nepřicházejí, zdroje se nenabízejí; další pokus po %1$s s",
 "diag_subtitle": "Stav serveru a poslední problémy",
 "diag_title": "Diagnostika",
 "diag_uptime": "Server běží",

@@ -37,6 +37,19 @@ const period = (hours: string) => act(async () => {
   select.dispatchEvent(new Event("change", { bubbles: true }));
 });
 
+it("names the addon that is paused and the one whose files do not come", async () => {
+  const paused = { state: "open", active: 0, queued: 0, failures: 5, rejected: 0, opened: 1, opensInSeconds: 30, host: "nas.example" };
+  vi.spyOn(api, "logs").mockResolvedValue("");
+  vi.spyOn(api, "diagnostics").mockResolvedValue({
+    ...info, outbound: [paused, { ...paused, addon: "Films", addonKey: "a" }, { ...paused, addon: "Films", addonKey: "b" }],
+    pausedSources: [{ host: "files.example", addon: "Shows", addonKey: "c", lost: 3, opensInSeconds: 90 }],
+  } as never);
+  await open();
+  const rows = [...host.querySelectorAll(".diagnostics-list li")].map((row) => row.querySelector("strong")!.textContent);
+  expect(rows).toEqual(["nas.example", "Films · nas.example", "Films · nas.example", "Shows · files.example"]);
+  expect(host.textContent).toContain(t("diag.sourcesPaused", { seconds: 90 }));
+});
+
 it("does not claim there is nothing wrong when the log could not be read", async () => {
   const logs = vi.spyOn(api, "logs").mockRejectedValue(new Error("offline"));
   await open();

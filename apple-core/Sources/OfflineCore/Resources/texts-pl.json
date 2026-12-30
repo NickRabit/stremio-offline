@@ -129,6 +129,7 @@
 "err_media_server_unavailable": "Serwer multimediów jest niedostępny.",
 "err_no_matching_source": "Nie znaleziono pasującego źródła.",
 "err_no_space": "Brak wolnego miejsca na dysku.",
+"err_not_allowed": "To konto może tego nie robić.",
 "err_online_disabled": "Odtwarzanie chronionych źródeł jest na tym serwerze wyłączone.",
 "err_online_license_refused": "Usługa online nie wydała licencji na ten tytuł.",
 "err_online_not_available": "Ten tytuł nie jest już dostępny online.",

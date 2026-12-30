@@ -959,6 +959,7 @@
   <string name="err_party_full">Non possono unirsi altri dispositivi.</string>
   <string name="err_party_busy">Ci sono troppe sessioni aperte. Riprova più tardi.</string>
   <string name="player_mode_online">ONLINE</string>
+  <string name="err_not_allowed">Questo account non può farlo.</string>
   <string name="err_online_disabled">La riproduzione delle fonti protette è disattivata su questo server.</string>
   <string name="err_online_sign_in">Il servizio online ha rifiutato l\'accesso. Controlla l\'account nel componente aggiuntivo.</string>
   <string name="err_online_not_entitled">L\'account configurato nel componente aggiuntivo non può riprodurre questo titolo.</string>
