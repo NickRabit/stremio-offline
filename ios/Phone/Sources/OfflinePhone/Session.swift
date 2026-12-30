@@ -75,6 +75,7 @@ public enum ServerProbe: Equatable, Sendable {
     @ObservationIgnored var confirmed: (Account) -> Void = { _ in }
     @ObservationIgnored var probed: (ServerProbe) -> Void = { _ in }
     @ObservationIgnored var againNeedsPage = false
+    @ObservationIgnored private(set) var comparisonsBeforeProbe: Int?
     @ObservationIgnored var verifiedTurn: Int?
     var isProbingServer: Bool { readingServer }
     public private(set) var inDoubt = false
@@ -312,6 +313,7 @@ public enum ServerProbe: Equatable, Sendable {
                 outagePending = false
                 server = info
                 serverIsBack = true
+                comparisonsBeforeProbe = keeper?.completedComparisons
                 catchUp()
             case .failed:
                 serverMisses += 1

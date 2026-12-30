@@ -58,6 +58,7 @@ public enum PocketNews: Sendable {
     @ObservationIgnored private var looking: Set<String> = []
     @ObservationIgnored private var later: Task<Void, Never>?
     @ObservationIgnored private var recent: [String: Data] = [:]
+    @ObservationIgnored private(set) var completedComparisons = 0
     @ObservationIgnored private var meeting: Task<Bool, Never>?
     @ObservationIgnored private var sending: Task<Void, Never>?
     @ObservationIgnored private var tending: Task<Void, Never>?
@@ -392,18 +393,61 @@ public enum PocketNews: Sendable {
         return place.isNull ? mark.isTrue : place["finished"].isTrue && (mark.isNull || mark != place["updatedAt"])
     }
 
+    @ObservationIgnored private var legacyWatched = false
+
+    private struct WatchKey: Hashable {
+        let type: String
+        let id: String
+        var record: JSON { ["type": .string(type), "id": .string(id)] }
+    }
+
+    private func watchedAnswers(_ keys: [WatchKey], timeout: TimeInterval, turn: Int, cleanup: Bool) async -> [WatchKey: JSON] {
+        var answers: [WatchKey: JSON] = [:]
+        // Keep the destructive action on its independent, fresh per-title check.
+        if !cleanup && keys.count > 1 && !legacyWatched {
+            for start in stride(from: 0, to: keys.count, by: 100) {
+                guard !retired, !Task.isCancelled, turn == client.cookiesTurn else { return [:] }
+                let chunk = keys[start..<min(start + 100, keys.count)]
+                do {
+                    let reply = try await client.json("/api/watched/batch", ["titles": .array(chunk.map(\.record))],
+                                                      timeout: timeout, turn: try await session())
+                    var remaining = Set(chunk)
+                    for item in reply["items"].items {
+                        guard let type = item["type"].text, let id = item["id"].text else { continue }
+                        let key = WatchKey(type: type, id: id), state = item["state"]
+                        guard remaining.remove(key) != nil else { continue }
+                        guard state["enabled"].bool == false || state["enabled"].isTrue &&
+                            state["type"].text == type && state["id"].text == id &&
+                            (type == "movie" ? state["watched"].bool != nil : state["episodes"].list != nil)
+                        else { Comparison.current?.isWhole = false; continue }
+                        answers[key] = state
+                    }
+                    if !remaining.isEmpty { Comparison.current?.isWhole = false }
+                } catch let error as ApiError where [403, 404, 405].contains(error.status) {
+                    legacyWatched = true
+                    break
+                } catch {
+                    Comparison.current?.isWhole = false
+                    return answers
+                }
+            }
+            if !legacyWatched { return answers }
+        }
+        for key in keys where answers[key] == nil {
+            guard !retired, !Task.isCancelled, turn == client.cookiesTurn else { return [:] }
+            answers[key] = try? await ask("/api/watched/title/\(key.type)/" + Self.encoded(key.id), timeout: timeout)
+        }
+        return answers
+    }
+
     /// A film finished on another device has no place on the server any more, only its mark.
     @discardableResult private func readMarks(of asked: [PocketTitle], timeout: TimeInterval = 20, cleanup: Bool = false) async -> Int {
         let sessionTurn = client.cookiesTurn
         let progress = store.read("progress"), marks = store.read("marks")
-        var answers: [String: JSON] = [:]
-        func path(_ type: String, _ id: String) -> String { "/api/watched/title/\(type)/" + Self.encoded(id) }
-        for title in asked {
-            guard !retired, !Task.isCancelled, sessionTurn == client.cookiesTurn else { return 0 }
-            guard let (type, id) = title.subject else { continue }
-            let route = path(type, id)
-            if answers[route] == nil { answers[route] = (try? await ask(route, timeout: timeout)) ?? .null }
-        }
+        var seenKeys = Set<WatchKey>()
+        let keys = asked.compactMap { $0.subject.map { WatchKey(type: $0.type, id: $0.id) } }
+            .filter { seenKeys.insert($0).inserted }
+        let answers = await watchedAnswers(keys, timeout: timeout, turn: sessionTurn, cleanup: cleanup)
 
         // Decide together after the last await. A cached mark alone must never authorize removal.
         guard !retired, !Task.isCancelled, sessionTurn == client.cookiesTurn else { return 0 }
@@ -420,7 +464,7 @@ public enum PocketNews: Sendable {
                     if cleanup, (title.rule?.parts.count ?? 0) <= 1, place["finished"].isTrue, !place["served"].isTrue, isSeen(title) { confirmed.append(title.id) }
                     continue
                 }
-                guard let answer = answers[path(type, id)], answer["enabled"].isTrue,
+                guard let answer = answers[WatchKey(type: type, id: id)], answer["enabled"].isTrue,
                       answer["id"].isNull || answer["id"].text == id,
                       answer["type"].isNull || answer["type"].text == type else { continue }
                 let seen: Bool
@@ -861,6 +905,15 @@ public enum PocketNews: Sendable {
         return "series|\(id)|\(season)|\(episode)"
     }
 
+    func finishArrival(comparedBeforeProbe: Int?) async {
+        // The offline page may already have completed this comparison while the online page loaded.
+        if let comparedBeforeProbe, completedComparisons > comparedBeforeProbe {
+            await report()
+        } else {
+            await meet()
+        }
+    }
+
     /// The server is there: what was kept about the account is refreshed and sent, then what was left unfinished goes on.
     /// False when it went away before it said who is signed in.
     @discardableResult public func meet() async -> Bool {
@@ -883,6 +936,7 @@ public enum PocketNews: Sendable {
             guard comparison.isWhole, store.read("events").items.isEmpty else { return true }
             synced = .string(PocketServer.stamp(now()))
             store.write("synced", ["at": synced])
+            completedComparisons += 1
             return true
         }
         meeting = met

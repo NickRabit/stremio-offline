@@ -1037,7 +1037,13 @@ public protocol Choices {
         }
         returningByHand = false
         lastVerified = nil
-        if let keeper = session.keeper { Task { await keeper.meet() } }
+        if let keeper = session.keeper {
+            let source = transition.source
+            let returning = transition.automatic && transition.direction == .server &&
+                source?.keeper === keeper && transition.verifiedTurn == session.client.cookiesTurn
+            let before = returning ? source?.comparisonsBeforeProbe : nil
+            Task { await keeper.finishArrival(comparedBeforeProbe: before) }
+        }
         publishWish()
         if session.pocket, networkThere != false { Task { await probe(session) } }
     }

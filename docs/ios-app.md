@@ -183,7 +183,12 @@ Changing the pages by itself is new in 0.9.50.
 stars, lists, ratings or settings needs the server. The app remembers where you stopped.
 When it reconnects, it sends your changes and checks for newer positions from other
 devices. With the app from 0.9.65 and a server from 0.9.67, all accounts can check several
-positions in one request. The app can still check them one at a time on older servers.
+positions in one request. From 0.9.70 on both the app and server, the phone checks
+the watched status of up to 100 titles at a time. From 0.9.71 the app reuses a complete check
+when it switches back online automatically. Older servers still work.
+If the server cannot confirm a status,
+the phone keeps the previous mark and the time of the last complete sync.
+**Remove watched** checks each title again before removing it.
 
 **Favourites**, **Continue watching** and **Lists** still open without the server. Favourites
 and Lists show the last complete copy from the server, or say that the page will be filled in
