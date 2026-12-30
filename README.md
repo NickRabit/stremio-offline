@@ -34,7 +34,7 @@ The desktop apps can run the server themselves or open one that runs elsewhere,
 such as the NAS.
 
 For the TV there is **an Android TV app** and **an add-on for Kodi**. There are also **an
-Apple TV app** and, new in 0.9.21, **an app for iPhone and iPad** that plays saved films without
+Apple TV app** and **an app for iPhone and iPad** that plays saved films without
 the server. Both you build yourself on a Mac for now. Otherwise, on a phone or tablet, open it
 in the browser and add it to the Home Screen.
 
@@ -284,8 +284,10 @@ the browser's address bar. On Android, Chrome offers app installation or a Home
 Screen shortcut. See **[Phones and tablets](docs/mobile.md)** for the steps and
 network requirements.
 
-To watch without the server, on a plane for example, there is an
-**[app for iPhone and iPad](docs/ios-app.md)**. Like the one for Apple TV, you build it on a Mac.
+The **[iPhone and iPad app](docs/ios-app.md)** plays saved films without the server.
+Before a flight, open **Downloads** to see how much you can watch or
+[pack a trip](docs/ios-app.md#a-trip). You can still open Continue watching, Favourites
+and Lists when the server is away. Build the app on a Mac with Xcode.
 
 ### Adding addons
 
