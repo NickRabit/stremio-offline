@@ -138,6 +138,16 @@ class PlaybackControllerTest {
       return trackAnswer ?: descriptor
     }
 
+    val understood = mutableListOf<Triple<String, Int, Boolean>>()
+    var understoodFailure: Throwable? = null
+    var understoodGate: CompletableDeferred<Unit>? = null
+
+    override suspend fun understoodSound(id: String, audioTrack: Int, understood: Boolean) {
+      this.understood += Triple(id, audioTrack, understood)
+      understoodGate?.await()
+      understoodFailure?.let { throw it }
+    }
+
     override suspend fun seekPlayback(id: String, time: Double): PlaybackDescriptorDto {
       seeks += time
       if (seekDelayMs > 0) delay(seekDelayMs)
@@ -3450,6 +3460,205 @@ class PlaybackControllerTest {
     runCurrent()
     assertEquals("stop", api.playbackReports.last().third.event)
     assertEquals(api.playbackReports.first().third.playId, api.playbackReports.last().third.playId)
+  }
+
+  // --- Saying whether the viewer understands an unnamed sound -------------------------------
+
+  private fun soundDescriptor(
+    audio: String = """[{"index":0,"codec":"ac3","channels":2}]""",
+    subtitles: String = """[{"index":0,"language":"cs","codec":"subrip"}]""",
+    subtitleTrack: Int? = 0,
+    mode: String = "direct",
+    audioTrack: Int = 0,
+  ) = PlaybackDescriptorDto(
+    id = "p1",
+    mode = mode,
+    url = "direct.mp4",
+    offset = 0.0,
+    duration = 1_000.0,
+    audioTracks = trackList(audio),
+    audioTrack = audioTrack,
+    subtitleTracks = trackList(subtitles),
+    subtitleTrack = subtitleTrack,
+  )
+
+  private fun subtitlesCapabilities() = capabilities.copy(subtitles = listOf("subrip"))
+
+  @Test
+  fun `an unnamed sound with an automatic subtitle is offered, until fifteen seconds pass and not again after a seek`() = runTest {
+    val api = FakeApi()
+    api.descriptor = soundDescriptor()
+    val controller = PlaybackController(api, backgroundScope, { 0L }, subtitlesCapabilities())
+
+    controller.start("src", "file:a", "A", "a", resume = false, subtitlePreference = "cs")
+    runCurrent()
+    assertTrue(controller.state.value.offersSound)
+
+    advanceTimeBy(15_000)
+    runCurrent()
+    assertFalse(controller.state.value.offersSound)
+
+    controller.seekTo(100.0)
+    runCurrent()
+    advanceTimeBy(15_000)
+    runCurrent()
+    assertFalse(controller.state.value.offersSound)
+  }
+
+  @Test
+  fun `only an unnamed sound without an answer and an automatic subtitle asks`() = runTest {
+    val cases = listOf(
+      Triple("named", soundDescriptor(audio = """[{"index":0,"language":"en","codec":"ac3","channels":2}]"""), null),
+      Triple("said", soundDescriptor(audio = """[{"index":0,"codec":"ac3","channels":2,"said":true}]"""), null),
+      Triple("off", soundDescriptor(subtitleTrack = null), null),
+      Triple("online", soundDescriptor(mode = "online"), null),
+      Triple("picked", soundDescriptor(), TrackPreferences("en", "cs", subtitleOff = false)),
+      Triple("carried", soundDescriptor(), TrackPreferences("en", null, subtitleOff = true)),
+    )
+
+    for ((name, descriptor, choice) in cases) {
+      val api = FakeApi()
+      api.descriptor = descriptor
+      val controller = PlaybackController(api, backgroundScope, { 0L }, subtitlesCapabilities())
+      controller.start(
+        "src", "file:$name", "A", "a",
+        resume = false,
+        subtitlePreference = "cs",
+        trackChoice = choice,
+      )
+      runCurrent()
+      assertFalse(name, controller.state.value.offersSound)
+    }
+
+    val api = FakeApi()
+    api.descriptor = soundDescriptor()
+    val controller = PlaybackController(api, backgroundScope, { 0L }, subtitlesCapabilities())
+    controller.start("src", "file:picked", "A", "a", resume = false, subtitlePreference = "cs")
+    runCurrent()
+    assertTrue(controller.state.value.offersSound)
+    controller.selectSubtitle(SubtitleChoice.Embedded(0))
+    runCurrent()
+    assertFalse(controller.state.value.offersSound)
+  }
+
+  @Test
+  fun `another unnamed sound asks anew after the first sound was answered`() = runTest {
+    val api = FakeApi()
+    api.descriptor = soundDescriptor(audio = """[{"index":0,"codec":"ac3","channels":2},{"index":1,"codec":"ac3","channels":2}]""")
+    val controller = PlaybackController(api, backgroundScope, { 0L }, subtitlesCapabilities())
+    controller.start("src", "file:a", "A", "a", resume = false, subtitlePreference = "cs")
+    runCurrent()
+    advanceTimeBy(15_000)
+    runCurrent()
+    assertFalse(controller.state.value.offersSound)
+
+    controller.selectAudio(1)
+    runCurrent()
+    assertTrue(controller.state.value.offersSound)
+
+    controller.selectAudio(0)
+    runCurrent()
+    assertFalse(controller.state.value.offersSound)
+  }
+
+  @Test
+  fun `saying it posts the sound and the answer, turns the automatic subtitle off and keeps a forced one`() = runTest {
+    val plainApi = FakeApi().also { it.descriptor = soundDescriptor() }
+    val plain = PlaybackController(plainApi, backgroundScope, { 0L }, subtitlesCapabilities())
+    plain.start("src", "file:a", "A", "a", resume = false, subtitlePreference = "cs")
+    runCurrent()
+    plain.sayUnderstood(true)
+    runCurrent()
+
+    assertEquals(listOf(Triple("p1", 0, true)), plainApi.understood)
+    assertTrue(plain.state.value.audioTrack?.said == true)
+    assertEquals(SubtitleChoice.Off, plain.state.value.subtitle)
+    assertTrue(plain.state.value.soundNoticed > 0)
+
+    val forcedApi = FakeApi().also {
+      it.descriptor = soundDescriptor(subtitles = """[{"index":0,"language":"cs","codec":"subrip","forced":true}]""")
+    }
+    val forced = PlaybackController(forcedApi, backgroundScope, { 0L }, subtitlesCapabilities())
+    forced.start("src", "file:a", "A", "a", resume = false, subtitlePreference = "cs")
+    runCurrent()
+    forced.sayUnderstood(true)
+    runCurrent()
+
+    assertEquals(SubtitleChoice.Embedded(0), forced.state.value.subtitle)
+  }
+
+  @Test
+  fun `saying it leaves a subtitle the viewer picked and taking it back restores an automatic addon without offering again`() = runTest {
+    val pickedApi = FakeApi().also {
+      it.descriptor = soundDescriptor(
+        subtitles = """[{"index":0,"language":"cs","codec":"subrip"},{"index":1,"language":"cs","codec":"subrip","forced":true}]""",
+      )
+    }
+    val picked = PlaybackController(pickedApi, backgroundScope, { 0L }, subtitlesCapabilities())
+    picked.start("src", "file:a", "A", "a", resume = false, subtitlePreference = "cs")
+    runCurrent()
+    picked.selectSubtitle(SubtitleChoice.Embedded(0))
+    runCurrent()
+    picked.sayUnderstood(true)
+    runCurrent()
+    assertEquals(SubtitleChoice.Embedded(0), picked.state.value.subtitle)
+
+    val addon = AddonSubtitleDto(subtitleId = "sid", lang = "cs", addonName = "OpenSubtitles")
+    val addonApi = FakeApi().also {
+      it.descriptor = soundDescriptor(
+        audio = """[{"index":0,"codec":"ac3","channels":2,"said":true}]""",
+        subtitles = "[]",
+        subtitleTrack = null,
+      )
+    }
+    val addonController = PlaybackController(addonApi, backgroundScope, { 0L }, subtitlesCapabilities())
+    addonController.start(
+      "src", "file:a", "A", "a",
+      resume = false,
+      subtitles = listOf(addon),
+      subtitlePreference = "cs",
+    )
+    runCurrent()
+    assertEquals(SubtitleChoice.Off, addonController.state.value.subtitle)
+
+    addonController.sayUnderstood(false)
+    runCurrent()
+
+    assertEquals(listOf(Triple("p1", 0, false)), addonApi.understood)
+    assertEquals(SubtitleChoice.Addon("sid"), addonController.state.value.subtitle)
+    assertFalse(addonController.state.value.audioTrack?.said == true)
+    assertFalse(addonController.state.value.offersSound)
+    advanceTimeBy(15_000)
+    runCurrent()
+    assertFalse(addonController.state.value.offersSound)
+  }
+
+  @Test
+  fun `a refused or unanswered answer leaves the sound and subtitle alone and says the track was kept`() = runTest {
+    val gate = CompletableDeferred<Unit>()
+    val api = FakeApi().also {
+      it.descriptor = soundDescriptor()
+      it.understoodGate = gate
+      it.understoodFailure = IllegalStateException("the server said no")
+    }
+    val controller = PlaybackController(api, backgroundScope, { 0L }, subtitlesCapabilities())
+    controller.start("src", "file:a", "A", "a", resume = false, subtitlePreference = "cs")
+    runCurrent()
+
+    controller.sayUnderstood(true)
+    runCurrent()
+    assertEquals(listOf(Triple("p1", 0, true)), api.understood)
+    assertFalse(controller.state.value.audioTrack?.said == true)
+    assertEquals(SubtitleChoice.Embedded(0), controller.state.value.subtitle)
+    assertEquals(0, controller.state.value.trackKept)
+    assertTrue(controller.state.value.offersSound)
+
+    gate.complete(Unit)
+    runCurrent()
+    assertFalse(controller.state.value.audioTrack?.said == true)
+    assertEquals(SubtitleChoice.Embedded(0), controller.state.value.subtitle)
+    assertEquals(1, controller.state.value.trackKept)
+    assertTrue(controller.state.value.offersSound)
   }
 }
 

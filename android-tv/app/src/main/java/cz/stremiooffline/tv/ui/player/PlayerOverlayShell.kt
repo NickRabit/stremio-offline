@@ -74,9 +74,12 @@ const val TAG_OVERLAY_SOURCE_REPLACED = "overlay_source_replaced"
 /** Longer than the others: it comes while the picture is still loading. */
 const val SOURCE_REPLACED_MS = 8_000L
 const val TAG_OVERLAY_SLEPT = "overlay_slept"
+const val TAG_OVERLAY_SOUND_UNDERSTOOD = "overlay_sound_understood"
 const val TAG_PLAYER_SKIP = "player_skip"
+const val TAG_PLAYER_SOUND = "player_sound"
+const val TAG_OSD_SOUND = "osd_sound"
 
-private enum class KeptNotice { Seek, Track, Source, Replaced, Slept }
+private enum class KeptNotice { Seek, Track, Source, Replaced, Slept, Sound }
 
 /**
  * The player overlay without an ExoPlayer: it owns the OSD visibility state, the 5 s auto-hide,
@@ -115,6 +118,7 @@ fun PlayerOverlayShell(
   /** Counts the moves somebody else made for all; a step still being chosen here is dropped. */
   overtaken: Int = 0,
   trackKept: Int = 0,
+  soundNoticed: Int = 0,
   sourceKept: Int = 0,
   /** Bumped when a similar version plays in place of a source that is gone. */
   sourceReplaced: Int = 0,
@@ -141,6 +145,8 @@ fun PlayerOverlayShell(
   nextLabel: String = "",
   skipLabel: String? = null,
   onSkip: (() -> Unit)? = null,
+  soundLabel: String? = null,
+  onSound: (() -> Unit)? = null,
   onDiagnostics: () -> Unit = {},
   diagnosticsLabel: String = "",
   diagnosticsFocus: FocusRequester? = null,
@@ -295,6 +301,13 @@ fun PlayerOverlayShell(
       if (keptNotice == KeptNotice.Replaced) keptNotice = null
     }
   }
+  LaunchedEffect(soundNoticed) {
+    if (soundNoticed > 0) {
+      keptNotice = KeptNotice.Sound
+      delay(SOURCE_REPLACED_MS)
+      if (keptNotice == KeptNotice.Sound) keptNotice = null
+    }
+  }
 
   // The hidden state needs a focus target of its own: the video is not focusable, so without this
   // the remote went dead once the OSD was gone.
@@ -368,9 +381,15 @@ fun PlayerOverlayShell(
           Key.MediaRewind -> { pressSeek(-1, event.nativeKeyEvent.eventTime, event.nativeKeyEvent.repeatCount > 0); return@onPreviewKeyEvent true }
         }
         val key = playerKeyOf(event.key) ?: return@onPreviewKeyEvent false
-        if (key == PlayerKey.Center && !controls && onSkip != null) {
-          onSkip()
-          return@onPreviewKeyEvent true
+        if (key == PlayerKey.Center && !controls) {
+          if (onSkip != null) {
+            onSkip()
+            return@onPreviewKeyEvent true
+          }
+          if (soundLabel != null && onSound != null) {
+            onSound()
+            return@onPreviewKeyEvent true
+          }
         }
         val intent = playerKeyIntent(key, controls) ?: return@onPreviewKeyEvent false
         intent.seekDirection?.let { pressSeek(it, event.nativeKeyEvent.eventTime, event.nativeKeyEvent.repeatCount > 0) }
@@ -418,6 +437,8 @@ fun PlayerOverlayShell(
         nextLabel = nextLabel,
         onSkip = if (skipLabel != null) onSkip else null,
         skipLabel = skipLabel.orEmpty(),
+        onSound = if (!modal && skipLabel == null && soundLabel != null) onSound else null,
+        soundLabel = soundLabel.orEmpty(),
         onDiagnostics = onDiagnostics,
         diagnosticsLabel = diagnosticsLabel,
         diagnosticsFocus = diagnosticsFocus,
@@ -430,16 +451,17 @@ fun PlayerOverlayShell(
     // Above the picture and the OSD scrim, lifted clear of the controls, below the panels.
     subtitleText?.let { SubtitleOverlay(it, lifted = controls, look = subtitleLook) }
 
-    if (skipLabel != null && !modal) {
+    val cornerLabel = skipLabel ?: soundLabel
+    if (cornerLabel != null && !modal) {
       Text(
-        skipLabel,
+        cornerLabel,
         color = Tokens.Text,
         fontSize = 15.sp,
         fontWeight = FontWeight.Bold,
         modifier = Modifier
           .align(Alignment.BottomEnd)
           .padding(end = Tokens.SafeX, bottom = if (controls) 128.dp else Tokens.SafeY)
-          .testTag(TAG_PLAYER_SKIP)
+          .testTag(if (skipLabel != null) TAG_PLAYER_SKIP else TAG_PLAYER_SOUND)
           .background(Tokens.Bg.copy(alpha = 0.78f), RoundedCornerShape(999.dp))
           .padding(horizontal = 20.dp, vertical = 11.dp),
       )
@@ -471,6 +493,7 @@ fun PlayerOverlayShell(
             KeptNotice.Replaced -> R.string.player_source_replaced
             KeptNotice.Seek -> R.string.player_seek_restored
             KeptNotice.Slept -> R.string.player_slept
+            KeptNotice.Sound -> R.string.player_understand_sound_note
           },
         ),
         color = Tokens.Text,
@@ -485,6 +508,7 @@ fun PlayerOverlayShell(
               KeptNotice.Replaced -> TAG_OVERLAY_SOURCE_REPLACED
               KeptNotice.Seek -> TAG_OVERLAY_SEEK_KEPT
               KeptNotice.Slept -> TAG_OVERLAY_SLEPT
+              KeptNotice.Sound -> TAG_OVERLAY_SOUND_UNDERSTOOD
             },
           )
           .background(Tokens.Bg.copy(alpha = 0.7f), RoundedCornerShape(999.dp))

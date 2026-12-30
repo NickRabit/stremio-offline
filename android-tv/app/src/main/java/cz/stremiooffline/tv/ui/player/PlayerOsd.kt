@@ -211,6 +211,8 @@ fun Osd(
   nextLabel: String = "",
   onSkip: (() -> Unit)? = null,
   skipLabel: String = "",
+  onSound: (() -> Unit)? = null,
+  soundLabel: String = "",
   onDiagnostics: () -> Unit = {},
   diagnosticsLabel: String = "",
   diagnosticsFocus: FocusRequester? = null,
@@ -383,6 +385,15 @@ fun Osd(
             text = skipLabel,
             tag = TAG_OSD_SKIP,
             onClick = onSkip,
+            onActivity = onActivity,
+          ) { }
+        }
+        if (onSound != null) {
+          RoundButton(
+            label = soundLabel,
+            text = soundLabel,
+            tag = TAG_OSD_SOUND,
+            onClick = onSound,
             onActivity = onActivity,
           ) { }
         }

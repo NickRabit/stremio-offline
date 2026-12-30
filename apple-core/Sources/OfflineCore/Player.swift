@@ -131,6 +131,10 @@ public final class PlayerModel {
     private var wantedAgain: (language: String?, addon: String?, order: Int)?
     /// Nobody has chosen the subtitles, so better ones may take over.
     private var automatic = true
+    private var soundOfferKey: String?
+    private var soundOfferTask: Task<Void, Never>?
+    private var soundOffersSeen: Set<String> = []
+    private var understanding = false
     /// Languages and quality a new start of the same film goes on with.
     private var carried: [String: JSON] = [:]
     private var addonIds: JSON = .null
@@ -215,6 +219,7 @@ public final class PlayerModel {
                 clock: @escaping @Sendable () -> Double = { ProcessInfo.processInfo.systemUptime }) {
         (self.client, self.engine, self.order, self.preferences, self.texts, self.capabilities, self.clock, self.day) = (client, engine, order, preferences, texts, capabilities, clock, day)
         (position, carried) = (order.start, order.tracks)
+        automatic = carried["subtitleLanguage"] == nil && carried["subtitleTrack"] == nil && carried["subtitleForced"] == nil
         engine.happened = { [weak self] in self?.take($0) }
         ownSpeed = Self.speeds.first { String($0) == client.device[.playerSpeed] } ?? 1
         if ownSpeed != 1 { engine.setSpeed(ownSpeed) }
@@ -431,6 +436,7 @@ public final class PlayerModel {
             engine.open(url, cookies: client.playerCookies, at: max(0, place - streamStart), sound: !isStream && descriptor["audioTracks"].items.count > 1 ? sound : nil, playing: wants, picture: hasPicture)
         }
         readSubtitles()
+        watchSoundOffer()
     }
 
     /// A protected film named its tracks. What was playing goes on; else the languages of the account decide.
@@ -501,6 +507,7 @@ public final class PlayerModel {
         closed = true
         turn += 1
         [moves, reading, beat, dozing, question].forEach { $0?.cancel() }
+        soundOfferTask?.cancel()
         engine.close()
         // They hold the page and its models.
         (goOn, leave, renewed, engine.happened) = ({}, {}, { _, _, _ in nil }, { _ in })
@@ -1033,10 +1040,14 @@ public final class PlayerModel {
         if keeping { if played { previous = replaced } } else {
             kept = (nil, nil)
             (advancing, next, previous) = (false, nil, nil)
-            (wants, automatic, carried, skipped, segments, delay) = (!held && !parked, true, order.tracks, [], Segments(), 0)
+            let chosenSubtitle = order.tracks["subtitleLanguage"] != nil || order.tracks["subtitleTrack"] != nil || order.tracks["subtitleForced"] != nil
+            (wants, automatic, carried, skipped, segments, delay) = (!held && !parked, !chosenSubtitle, order.tracks, [], Segments(), 0)
             if held { slept = true }
             (subtitle, descriptor, duration) = (.off, .null, 0)
         }
+        soundOfferTask?.cancel()
+        soundOfferTask = nil
+        soundOfferKey = nil
         if let tracks { addonTracks = tracks } else { (addonTracks, askedAddons) = ([], false) }
         if case .addon(let id) = subtitle, !addonTracks.contains(where: { $0["subtitleId"].string == id }) { subtitle = .off }
         if !keeping { seat?.turned() }
@@ -1106,6 +1117,100 @@ public final class PlayerModel {
     }
 
     public var sound: Int { descriptor["audioTrack"].int ?? 0 }
+
+    private var playingSound: JSON {
+        let tracks = descriptor["audioTracks"].items
+        return tracks.indices.contains(sound) ? tracks[sound] : .null
+    }
+    private var unnamedSound: Bool {
+        let language = Words.code(playingSound["language"].text)
+        return language == nil || language == "und"
+    }
+    /// The route cannot name a protected film or a session the server did not issue.
+    public var canUnderstandSound: Bool {
+        descriptor.isObject && !isOnline && !id.isEmpty && unnamedSound
+    }
+    public var understandsSound: Bool { playingSound["said"].isTrue }
+    public var offersSound: Bool {
+        canUnderstandSound && !understandsSound && automatic && subtitle != .off && trouble == nil && !starting && !closed
+            && soundOfferKey == soundKey()
+    }
+
+    private func soundKey(_ index: Int? = nil) -> String? {
+        let file = order.source.stableKey?.trimmed.isEmpty == false ? order.source.stableKey : order.source.id
+        guard let file, !file.trimmed.isEmpty else { return nil }
+        return "\(file):\(index ?? sound)"
+    }
+
+    private func watchSoundOffer() {
+        guard canUnderstandSound, !understandsSound, automatic, subtitle != .off, trouble == nil, !starting, !closed,
+              let key = soundKey() else { return }
+        if soundOfferKey == key { return }
+        if soundOffersSeen.contains(key) { return }
+        if let previous = soundOfferKey { soundOffersSeen.insert(previous) }
+        soundOfferTask?.cancel()
+        soundOfferKey = key
+        soundOfferTask = Task { [weak self, wait] in
+            await wait(15)
+            guard let self, !Task.isCancelled, !closed else { return }
+            soundOffersSeen.insert(key)
+            if soundOfferKey == key { soundOfferKey = nil }
+        }
+    }
+
+    private func automaticSubtitleChoice() -> Track.Kind {
+        let wanted = preferences.subtitleLanguages
+        let subtitles = descriptor["subtitleTracks"].items
+        func embedded(_ language: String?, forced: Bool) -> Track.Kind? {
+            guard let language else { return nil }
+            return subtitles.firstIndex { Words.code($0["language"].text) == language && $0["forced"].isTrue == forced }.map(Track.Kind.embedded)
+        }
+        if understandsSound {
+            return embedded(wanted.first, forced: true) ?? .off
+        }
+        for language in wanted {
+            if let found = embedded(language, forced: false) { return found }
+            if let addon = addonTracks.first(where: { Words.code($0["lang"].text) == language })?["subtitleId"].text {
+                return .addon(addon)
+            }
+        }
+        return wanted.lazy.compactMap { embedded($0, forced: true) }.first ?? .off
+    }
+
+    public func sayUnderstood(_ understood: Bool) async {
+        let track = sound, mine = turn
+        guard descriptor.isObject, !isOnline, !id.isEmpty, playingSound.isObject, unnamedSound, !understanding, !closed else { return }
+        understanding = true
+        defer { understanding = false }
+        do {
+            try await client.understood(id, track, understood)
+        } catch is CancellationError {
+            return
+        } catch {
+            guard mine == turn, !closed else { return }
+            say(texts("player_track_kept"))
+            return
+        }
+        guard mine == turn, !closed else { return }
+        let key = soundKey(track)
+        if let key {
+            soundOffersSeen.insert(key)
+            if soundOfferKey == key {
+                soundOfferTask?.cancel()
+                soundOfferTask = nil
+                soundOfferKey = nil
+            }
+        }
+        var tracks = descriptor["audioTracks"].items
+        guard tracks.indices.contains(track), var fields = tracks[track].fields else { return }
+        if understood { fields["said"] = .bool(true) } else { fields.removeValue(forKey: "said") }
+        tracks[track] = .object(fields)
+        descriptor = descriptor.with("audioTracks", .array(tracks))
+        if understood { say(texts("player_understand_sound_note"), for: 8) }
+        guard automatic, sound == track else { return }
+        await choose(automaticSubtitleChoice())
+        automatic = true
+    }
 
     public var subtitles: [Track] {
         let embedded = descriptor["subtitleTracks"].items.enumerated().map { index, one in
@@ -1186,6 +1291,7 @@ public final class PlayerModel {
             if !isStream, index == sound || engine.takeSound(index) {
                 let other = index != sound
                 descriptor = descriptor.with("audioTrack", .number(Double(index)))
+                watchSoundOffer()
                 if other, isRead, case .addon(let id) = subtitle { measure(id) }
                 return
             }

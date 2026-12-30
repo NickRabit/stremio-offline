@@ -24,6 +24,9 @@ data class DescriptorTrack(
   val said: Boolean = false,
 )
 
+val DescriptorTrack.unnamed: Boolean
+  get() = normalizeLanguage(language).let { it == null || it == "und" }
+
 /** One track the player offers, in the player's own order. */
 data class PlayerTrack(
   val language: String? = null,

@@ -142,6 +142,8 @@
   <string name="player_play">Riproduci</string>
   <string name="player_seek_restored">Impossibile cambiare posizione. È stata mantenuta la posizione precedente.</string>
   <string name="player_track_kept">Impossibile cambiare traccia. È stata mantenuta quella attuale.</string>
+  <string name="player_understand_sound">Capisco questo audio</string>
+  <string name="player_understand_sound_note">Il file non indica la lingua. I sottotitoli non si attiveranno più da soli.</string>
   <string name="player_source_kept">Impossibile avviare la fonte. Continua quella originale.</string>
   <string name="player_source_replaced">La fonte originale non è più disponibile. È in riproduzione una versione simile.</string>
   <string name="favorite_add">Aggiungi ai preferiti</string>

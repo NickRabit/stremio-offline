@@ -40,7 +40,8 @@ private actor Waits {
     }
 
     private func player(_ made: JSON = direct, start: Double = 0, preferences: JSON = [:], place: PlayKeeper.Place = .title("movie:tt1234567", stableKey: "s", mediaSource: nil),
-                        subtitles: [JSON] = [], path: String? = nil, capabilities: JSON = ["h264": true], tracks: [String: JSON] = [:]) async -> PlayerModel {
+                        subtitles: [JSON] = [], path: String? = nil, capabilities: JSON = ["h264": true], tracks: [String: JSON] = [:],
+                        pacing: (@Sendable (Double) async -> Void)? = nil) async -> PlayerModel {
         for line in ["POST /api/progress", "POST /api/playback/p1/ping", "DELETE /api/playback/p1"] { server.on(line, ["ok": true]) }
         server.on("POST /api/playback", made)
         server.on("GET /api/subtitles/movie/tt1234567", .array(subtitles))
@@ -49,6 +50,7 @@ private actor Waits {
         let order = PlayOrder(source: source, start: start, name: "Film", line: "", poster: nil, key: "movie:tt1234567", kind: "movie", videoId: subtitles.isEmpty ? nil : "tt1234567", keeper: PlayKeeper(one, place, server: nil), episode: nil)
             .with(start: nil, tracks: tracks)
         let model = PlayerModel(one, engine, order, preferences: Preferences(preferences), english, capabilities: capabilities)
+        if let pacing { model.wait = pacing }
         await model.start()
         return model
     }
@@ -764,6 +766,164 @@ private actor Waits {
         engine.happened(.playing(true))
         engine.happened(.time(40))
         XCTAssertEqual(inside.position, 70, "a move over its beginning counts as coming to it")
+    }
+
+    // An unnamed sound asks once, and only when a subtitle came by itself.
+
+    private var unnamedSubtitle: JSON {
+        Self.direct.with("audioTracks", [["codec": "aac", "channels": 2]])
+            .with("subtitleTracks", [["language": "cs", "forced": false]])
+            .with("subtitleTrack", 0)
+    }
+
+    func testAnUnnamedSoundWithAnAutomaticSubtitleAsksAndTheOthersDoNot() async {
+        let automatic = await player(unnamedSubtitle, preferences: ["subtitleLanguage": "cs"])
+        XCTAssertTrue(automatic.offersSound)
+        XCTAssertTrue(automatic.canUnderstandSound)
+        XCTAssertFalse(automatic.understandsSound)
+
+        let named = await player(unnamedSubtitle.with("audioTracks", [["language": "en", "codec": "aac", "channels": 2]]), preferences: ["subtitleLanguage": "cs"])
+        XCTAssertFalse(named.offersSound)
+        let said = await player(unnamedSubtitle.with("audioTracks", [["codec": "aac", "channels": 2, "said": true]]), preferences: ["subtitleLanguage": "cs"])
+        XCTAssertFalse(said.offersSound)
+        let off = await player(unnamedSubtitle.with("subtitleTrack", .null), preferences: ["subtitleLanguage": "cs"])
+        XCTAssertFalse(off.offersSound)
+        let online = await player(unnamedSubtitle.with("mode", "online"), preferences: ["subtitleLanguage": "cs"])
+        XCTAssertFalse(online.offersSound)
+        XCTAssertFalse(online.canUnderstandSound)
+        let carried = await player(unnamedSubtitle, preferences: ["subtitleLanguage": "cs"], tracks: ["subtitleLanguage": "cs"])
+        XCTAssertFalse(carried.offersSound)
+
+        server.on("POST /api/playback/p1/track", unnamedSubtitle)
+        await automatic.choose(.embedded(0))
+        XCTAssertFalse(automatic.offersSound)
+    }
+
+    func testTheSoundOfferEndsAfterFifteenSecondsAndAReplacementKeepsItsOwnTime() async {
+        let time = ManualTime()
+        let player = await player(unnamedSubtitle, preferences: ["subtitleLanguage": "cs"], pacing: { try? await time.pace.wait($0) })
+        XCTAssertTrue(player.offersSound)
+        await time.pass(15)
+        XCTAssertFalse(player.offersSound)
+
+        server.on("POST /api/playback/p1/seek", unnamedSubtitle.with("url", "/api/media/2"))
+        player.seek(100)
+        await time.pass(15)
+        XCTAssertFalse(player.offersSound, "a seek must not start the question again")
+    }
+
+    func testAnotherUnnamedSoundAsksAnew() async {
+        let two = unnamedSubtitle.with("audioTracks", [["codec": "aac", "channels": 2], ["codec": "aac", "channels": 2]])
+        let time = ManualTime()
+        let player = await player(two, preferences: ["subtitleLanguage": "cs"], pacing: { try? await time.pace.wait($0) })
+        await time.pass(15)
+        XCTAssertFalse(player.offersSound)
+
+        engine.takesSound = true
+        await player.choose(.sound(1))
+        XCTAssertTrue(player.offersSound)
+        await player.choose(.sound(0))
+        XCTAssertFalse(player.offersSound)
+    }
+
+    func testSkipIntroComesBeforeTheSoundButTheSoundKeepsItsOwnTime() async {
+        server.on("GET /api/intro-segments", ["intro": ["start": 10, "end": 70]])
+        let time = ManualTime()
+        let player = await player(unnamedSubtitle, preferences: ["subtitleLanguage": "cs"], pacing: { try? await time.pace.wait($0) })
+        engine.happened(.time(12))
+        XCTAssertEqual(player.skip?.label, english("player_skip_intro"))
+        XCTAssertTrue(player.offersSound)
+        await time.pass(15)
+        XCTAssertFalse(player.offersSound)
+    }
+
+    func testSayingItPostsTheAnswerAndTurnsAnAutomaticSubtitleOff() async {
+        let off = unnamedSubtitle
+            .with("audioTracks", [["codec": "aac", "channels": 2, "said": true]])
+            .with("subtitleTrack", .null)
+        server.on("POST /api/playback/p1/track", off)
+        server.on("POST /api/playback/p1/understood", ["understood": true])
+        let player = await player(unnamedSubtitle, preferences: ["subtitleLanguage": "cs"])
+
+        await player.sayUnderstood(true)
+
+        XCTAssertEqual(server.bodies("POST /api/playback/p1/understood"), [["audioTrack": 0, "understood": true]])
+        XCTAssertTrue(player.descriptor["audioTracks"].items[0]["said"].isTrue)
+        XCTAssertTrue(player.understandsSound)
+        XCTAssertEqual(player.subtitle, .off)
+        XCTAssertEqual(player.notice, english("player_understand_sound_note"))
+        XCTAssertFalse(player.offersSound)
+    }
+
+    func testSayingItKeepsAForcedSubtitleAndOnePickedByTheViewer() async {
+        let forced = unnamedSubtitle.with("subtitleTracks", [["language": "cs", "forced": true]])
+        server.on("POST /api/playback/p1/understood", ["understood": true])
+        let forcedPlayer = await player(forced, preferences: ["subtitleLanguage": "cs"])
+        await forcedPlayer.sayUnderstood(true)
+        XCTAssertEqual(forcedPlayer.subtitle, .embedded(0))
+
+        let two = unnamedSubtitle.with("subtitleTracks", [["language": "cs"], ["language": "cs", "forced": true]])
+        server.on("POST /api/playback/p1/track", two)
+        server.on("POST /api/playback/p1/understood", ["understood": true])
+        let picked = await player(two, preferences: ["subtitleLanguage": "cs"])
+        await picked.choose(.embedded(0))
+        await picked.sayUnderstood(true)
+        XCTAssertEqual(picked.subtitle, .embedded(0), "the viewer's subtitle stays")
+    }
+
+    func testTakingItBackRestoresAnAutomaticSubtitleAndDoesNotAskAgain() async {
+        let said = unnamedSubtitle.with("audioTracks", [["codec": "aac", "channels": 2, "said": true]]).with("subtitleTrack", .null)
+        server.on("POST /api/playback/p1/track", unnamedSubtitle)
+        server.on("POST /api/playback/p1/understood", ["understood": false])
+        let time = ManualTime()
+        let player = await player(said, preferences: ["subtitleLanguage": "cs"], pacing: { try? await time.pace.wait($0) })
+
+        await player.sayUnderstood(false)
+
+        XCTAssertEqual(server.bodies("POST /api/playback/p1/understood"), [["audioTrack": 0, "understood": false]])
+        XCTAssertEqual(player.subtitle, .embedded(0))
+        XCTAssertFalse(player.understandsSound)
+        XCTAssertFalse(player.offersSound)
+        await time.pass(15)
+        XCTAssertFalse(player.offersSound)
+    }
+
+    func testTakingItBackBringsTheAddonSubtitleBack() async {
+        let addon: JSON = ["subtitleId": "a1", "lang": "cs", "addonName": "Subs"]
+        let said = unnamedSubtitle
+            .with("audioTracks", [["codec": "aac", "channels": 2, "said": true]])
+            .with("subtitleTracks", [])
+            .with("subtitleTrack", .null)
+        server.on("POST /api/playback/p1/understood", ["understood": false])
+        server.on("GET /api/subtitle/a1", { _ in Reply(body: Data("WEBVTT\n\n00:01.000 --> 00:02.000\nHello".utf8)) })
+        let player = await player(said, preferences: ["subtitleLanguage": "cs"], subtitles: [addon])
+
+        await player.sayUnderstood(false)
+
+        XCTAssertEqual(player.subtitle, .addon("a1"))
+        XCTAssertFalse(player.offersSound)
+    }
+
+    func testARefusedOrUnansweredAnswerLeavesTheSoundAndSubtitleAsTheyWere() async {
+        server.on("POST /api/playback/p1/understood", ["error": "no"], status: 500)
+        let refused = await player(unnamedSubtitle, preferences: ["subtitleLanguage": "cs"])
+        let before = refused.descriptor
+        await refused.sayUnderstood(true)
+        XCTAssertEqual(refused.descriptor, before)
+        XCTAssertEqual(refused.subtitle, .embedded(0))
+        XCTAssertEqual(refused.notice, english("player_track_kept"))
+
+        server.on("POST /api/playback/p1/understood", ["understood": true])
+        server.hold("POST /api/playback/p1/understood")
+        let waiting = await player(unnamedSubtitle, preferences: ["subtitleLanguage": "cs"])
+        let asking = Task { await waiting.sayUnderstood(true) }
+        await until("understood request sent") { self.server.bodies("POST /api/playback/p1/understood").count == 2 }
+        XCTAssertEqual(waiting.descriptor, unnamedSubtitle)
+        XCTAssertEqual(waiting.subtitle, .embedded(0))
+        XCTAssertNil(waiting.notice)
+        server.release("POST /api/playback/p1/understood")
+        await asking.value
+        XCTAssertTrue(waiting.understandsSound)
     }
 
     func testChangesSoundThroughTheServerOnlyWhenThePlayerCannot() async {

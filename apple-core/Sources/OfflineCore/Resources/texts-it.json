@@ -432,6 +432,8 @@
 "player_subtitles_more_languages": "Altre lingue…",
 "player_subtitles_off": "Spento",
 "player_track_kept": "Impossibile cambiare traccia. È stata mantenuta quella attuale.",
+"player_understand_sound": "Capisco questo audio",
+"player_understand_sound_note": "Il file non indica la lingua. I sottotitoli non si attiveranno più da soli.",
 "player_up_next": "A SEGUIRE",
 "player_up_next_countdown": "Inizia tra %1$s secondi",
 "player_zoom": "Zoom",

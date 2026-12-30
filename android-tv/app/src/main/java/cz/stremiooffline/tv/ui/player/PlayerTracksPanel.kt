@@ -62,6 +62,7 @@ fun embeddedRowTag(index: Int) = "tracks_sub_e$index"
 fun addonRowTag(index: Int) = "tracks_sub_a$index"
 const val TagSubtitleOffRow = "tracks_sub_off"
 const val TagSubtitleMoreRow = "tracks_sub_more"
+const val TagUnderstandSoundRow = "tracks_understand_sound"
 const val TagDialogueBoostRow = "tracks_dialogue_boost"
 const val TagLoudnessLevelRow = "tracks_loudness_level"
 
@@ -101,9 +102,9 @@ internal fun tracksEntry(
  * no audio, then the two sound switches), the subtitle section (Off, then embedded, then addon),
  * then the delay row.
  */
-internal fun tracksRowIndex(entry: TracksEntry, audioCount: Int, embeddedCount: Int): Int {
+internal fun tracksRowIndex(entry: TracksEntry, audioCount: Int, embeddedCount: Int, understandSound: Boolean = false): Int {
   val audioRows = if (audioCount == 0) 1 else audioCount
-  val offIndex = 4 + audioRows
+  val offIndex = 4 + audioRows + if (understandSound) 1 else 0
   val embeddedStart = offIndex + 1
   val addonStart = embeddedStart + embeddedCount
   return when (entry) {
@@ -206,6 +207,9 @@ fun PlayerTracksPanel(
   onDelay: (Double) -> Unit,
   onClose: () -> Unit,
   initialFocus: FocusRequester? = null,
+  soundUnnamed: Boolean = false,
+  soundUnderstood: Boolean = false,
+  onSoundUnderstood: (Boolean) -> Unit = {},
   dialogueBoost: Boolean = false,
   loudnessLevel: Boolean = false,
   /** The sound goes to the amplifier untouched, so the switches would change nothing: their rows say so. */
@@ -272,12 +276,12 @@ fun PlayerTracksPanel(
   }
 
   fun scrollIndex(target: TracksEntry): Int {
-    val embeddedStart = tracksRowIndex(TracksEntry.Off, audioTracks.size, embeddedRows.size) + 1
+    val embeddedStart = tracksRowIndex(TracksEntry.Off, audioTracks.size, embeddedRows.size, soundUnnamed) + 1
     val addonStart = embeddedStart + embeddedRows.size
     return when (target) {
       is TracksEntry.Embedded -> embeddedStart + embeddedRows.indexOfFirst { it.index == target.index }
       is TracksEntry.Addon -> addonStart + addonRows.indexOfFirst { it.index == target.index }
-      is TracksEntry.Audio, TracksEntry.Off -> tracksRowIndex(target, audioTracks.size, embeddedRows.size)
+      is TracksEntry.Audio, TracksEntry.Off -> tracksRowIndex(target, audioTracks.size, embeddedRows.size, soundUnnamed)
     }
   }
 
@@ -327,6 +331,19 @@ fun PlayerTracksPanel(
             modifier = Modifier
               .testTag(audioRowTag(index))
               .then(if (initialFocus != null && entry == TracksEntry.Audio(index)) Modifier.focusRequester(initialFocus) else Modifier),
+          )
+        }
+      }
+
+      if (soundUnnamed) {
+        item(key = "understand-sound") {
+          SoundSwitchRow(
+            text = stringResource(R.string.player_understand_sound),
+            note = stringResource(R.string.player_understand_sound_note),
+            on = soundUnderstood,
+            held = false,
+            onClick = { onSoundUnderstood(!soundUnderstood) },
+            modifier = Modifier.testTag(TagUnderstandSoundRow),
           )
         }
       }

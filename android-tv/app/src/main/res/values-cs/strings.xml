@@ -142,6 +142,8 @@
   <string name="player_play">Přehrát</string>
   <string name="player_seek_restored">Nepodařilo se přeskočit. Zůstává předchozí pozice.</string>
   <string name="player_track_kept">Stopu se nepodařilo přepnout. Zůstává původní.</string>
+  <string name="player_understand_sound">Tomuhle zvuku rozumím</string>
+  <string name="player_understand_sound_note">Soubor neuvádí, jakým jazykem se v něm mluví. Titulky se u něj nebudou zapínat samy.</string>
   <string name="player_source_kept">Zdroj se nepodařilo spustit. Hraje dál původní.</string>
   <string name="player_source_replaced">Původní zdroj už není k dispozici. Hraje podobná verze.</string>
   <string name="favorite_add">Přidat do oblíbených</string>

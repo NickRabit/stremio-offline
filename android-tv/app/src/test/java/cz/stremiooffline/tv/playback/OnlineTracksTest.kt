@@ -23,6 +23,13 @@ class OnlineTracksTest {
   }
 
   @Test
+  fun `a sound the viewer said they understand shows only the first language's forced subtitles`() {
+    val said = listOf(track("en"), track("cs").copy(said = true))
+    assertEquals(OnlineChoice(1, 1), pick(sounds = said, understood = null))
+    assertEquals(OnlineChoice(1, null), pick(sounds = said, understood = null, subtitles = listOf(track("en"))))
+  }
+
+  @Test
   fun `sound for the blind is found again among tracks in another order`() {
     val plain = track("cs")
     val described = track("cs").copy(roles = 512)

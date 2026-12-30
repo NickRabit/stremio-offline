@@ -450,6 +450,8 @@
 "player_subtitles_more_languages": "Další jazyky…",
 "player_subtitles_off": "Vypnuto",
 "player_track_kept": "Stopu se nepodařilo přepnout. Zůstává původní.",
+"player_understand_sound": "Tomuhle zvuku rozumím",
+"player_understand_sound_note": "Soubor neuvádí, jakým jazykem se v něm mluví. Titulky se u něj nebudou zapínat samy.",
 "player_up_next": "NÁSLEDUJE",
 "player_up_next_countdown": "Spustí se za %1$s s",
 "player_zoom": "Přiblížení",
