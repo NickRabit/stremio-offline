@@ -40,7 +40,7 @@ class OnlineControllerTest {
     var refusal: ApiError? = null
     override suspend fun startPlayback(
       sourceId: String, capabilities: ClientCapabilitiesDto, time: Double, subtitleIds: List<String>, audioLanguage: String?,
-      subtitleLanguage: String?, subtitleOff: Boolean, quality: Int?, addonSubtitleLanguages: List<String>,
+      subtitleLanguage: String?, subtitleOff: Boolean, subtitleForced: Boolean?, quality: Int?, addonSubtitleLanguages: List<String>,
     ): PlaybackDescriptorDto {
       starts++
       refusal?.let { throw it }
@@ -108,6 +108,66 @@ class OnlineControllerTest {
     controller.onOnlineTracks(listOf(en, cs), 0, listOf(en, cs))
     assertEquals(0, controller.state.value.audioTrackIndex)
     assertEquals(SubtitleChoice.Embedded(0), controller.state.value.subtitle)
+  }
+
+  @Test
+  fun `a forced subtitle stays forced in the playback that takes over`() = runTest {
+    val controller = started()
+    val full = cs
+    val forced = cs.copy(forced = true)
+    controller.onOnlineTracks(listOf(en, cs), 0, listOf(full, forced))
+    assertEquals(SubtitleChoice.Embedded(1), controller.state.value.subtitle)
+    controller.onPlayerReady()
+    controller.onPlaying()
+    controller.onPlayerPosition(600.0)
+
+    controller.onMediaLost()
+    runCurrent()
+    controller.onOnlineTracks(listOf(en, cs), 0, listOf(full, forced))
+
+    assertEquals(2, api.starts)
+    assertEquals(SubtitleChoice.Embedded(1), controller.state.value.subtitle)
+  }
+
+  @Test
+  fun `a full subtitle the next film does not have is filled in by an addon`() = runTest {
+    val controller = PlaybackController(api, backgroundScope, { 0L }, ClientCapabilitiesDto())
+    val offered = AddonSubtitleDto(subtitleId = "sid", lang = "cs", addonName = "Subs")
+    controller.start(
+      "online:s", "movie:tt1", "It", null, resume = false, subtitles = listOf(offered),
+      audioPreference = "cs", subtitlePreference = "cs",
+      trackChoice = TrackPreferences("en", "cs", subtitleOff = false, subtitleForced = false),
+    )
+    runCurrent()
+    controller.onOnlineTracks(listOf(en), 0, listOf(cs.copy(forced = true)))
+
+    assertEquals(SubtitleChoice.Addon("sid"), controller.state.value.subtitle)
+  }
+
+  @Test
+  fun `forced lines picked by hand give way to full ones when the sound changes its language`() = runTest {
+    val controller = started()
+    controller.onOnlineTracks(listOf(cs), 0, listOf(cs, cs.copy(forced = true)))
+    controller.selectSubtitle(SubtitleChoice.Embedded(1))
+    controller.onMediaLost()
+    runCurrent()
+    controller.onOnlineTracks(listOf(en), 0, listOf(cs, cs.copy(forced = true)))
+    assertEquals(SubtitleChoice.Embedded(0), controller.state.value.subtitle)
+  }
+
+  @Test
+  fun `forced lines are not replaced by a full addon when the sound only spells its language differently`() = runTest {
+    for (heard in listOf("en", null)) {
+      val controller = PlaybackController(api, backgroundScope, { 0L }, ClientCapabilitiesDto())
+      controller.start(
+        "online:s", "movie:tt1", "It", null, resume = false, subtitles = listOf(AddonSubtitleDto("sid", "cs")),
+        audioPreference = "en", subtitlePreference = "cs",
+        trackChoice = TrackPreferences(heard, "cs", subtitleOff = false, subtitleForced = true),
+      )
+      runCurrent()
+      controller.onOnlineTracks(listOf(en.copy(language = "en-US")), 0, emptyList())
+      assertEquals(SubtitleChoice.Off, controller.state.value.subtitle)
+    }
   }
 
   @Test

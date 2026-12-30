@@ -11,13 +11,15 @@ import XCTest
          "online": ["version": 1, "kind": "online-drm", "provider": "demo", "assetId": "a", "sourceId": "film", "drm": drm]]
     }
 
-    private func player(subtitles: [JSON] = [], preferences: JSON = ["audioLanguage": "cs", "subtitleLanguage": "cs", "secondSubtitleLanguage": "en"]) async -> PlayerModel {
+    private func player(subtitles: [JSON] = [], preferences: JSON = ["audioLanguage": "cs", "subtitleLanguage": "cs", "secondSubtitleLanguage": "en"],
+                        tracks: [String: JSON] = [:]) async -> PlayerModel {
         for line in ["POST /api/progress", "POST /api/online/p1/ping", "DELETE /api/online/p1"] { server.on(line, ["ok": true]) }
         server.on("POST /api/online", ["id": "p1", "manifestUrl": "/api/online/p1/manifest.m3u8", "licenseUrl": "/api/online/p1/license", "certificateUrl": "/api/online/p1/certificate", "drm": "fairplay", "protocol": "hls"])
         server.on("GET /api/subtitles/movie/tt1234567", .array(subtitles))
         let one = client(server), source = Source(Online.offer([Self.listed("s1", ["widevine", "fairplay"])], protected: true)[0])!
         let order = PlayOrder(source: source, start: 0, name: "Film", line: "", poster: nil, key: "movie:tt1234567", kind: "movie", videoId: "tt1234567",
                               keeper: PlayKeeper(one, .title("movie:tt1234567", stableKey: "s", mediaSource: nil), server: nil), episode: nil)
+            .with(start: nil, tracks: tracks)
         let model = PlayerModel(one, engine, order, preferences: Preferences(preferences), english, capabilities: ["h264": true])
         model.wait = { _ in }
         await model.start()
@@ -115,6 +117,45 @@ import XCTest
         await until("a new start") { self.engine.log.last == "online /api/online/p1/manifest.m3u8 600 true" }
         names([en], [cs])
         XCTAssertEqual(player.subtitle, .off)
+    }
+
+    func testACarriedForcedSubtitleStaysForcedOnAnOnlineRestart() async {
+        let player = await player(tracks: ["audioLanguage": "cs", "subtitleLanguage": "cs", "subtitleForced": true])
+        names([en, cs], [cs, forced])
+
+        XCTAssertEqual(player.subtitle, .embedded(1))
+    }
+
+    func testAFullSubtitleTheNextFilmDoesNotHaveIsFilledInByAnAddon() async {
+        let player = await player(subtitles: [["subtitleId": "a1", "lang": "cs", "addonName": "Subs"]])
+        names([en], [cs])
+        XCTAssertEqual(player.subtitle, .embedded(0))
+        await player.retry()
+        names([en], [forced])
+        XCTAssertEqual(player.subtitle, .addon("a1"))
+    }
+
+    func testForcedLinesGiveWayToFullOnesWhenTheSoundChangesItsLanguage() async {
+        let player = await player()
+        names([cs], [cs, forced])
+        XCTAssertEqual(player.subtitle, .embedded(1))
+        await player.retry()
+        names([en], [cs, forced])
+        XCTAssertEqual(player.subtitle, .embedded(0))
+    }
+
+    func testASubtitleOfAnOrdinaryFileIsFilledInByAnAddonOfTheProtectedOne() async {
+        let plain: JSON = ["id": "p0", "mode": "direct", "url": "/api/media/1", "duration": 5400, "audioTracks": [en], "audioTrack": 0, "subtitleTracks": [cs], "subtitleTrack": 0]
+        server.on("POST /api/playback", plain)
+        server.on("POST /api/playback/p0/track", plain)
+        let protected = await player(subtitles: [["subtitleId": "a1", "lang": "cs", "addonName": "Subs"]]).order, one = client(server)
+        let file = PlayOrder(source: Source(stream("s0"))!, start: 0, name: "Film", line: "", poster: nil, key: protected.key, kind: "movie", videoId: "tt1234567", keeper: PlayKeeper(one, .item, server: nil), episode: nil)
+        let player = PlayerModel(one, engine, file, preferences: Preferences(["audioLanguage": "en", "subtitleLanguage": "de"]), english, capabilities: [:])
+        await player.start()
+        await player.choose(.embedded(0))
+        _ = await player.change(to: protected)
+        names([en], [forced])
+        XCTAssertEqual(player.subtitle, .addon("a1"))
     }
 
     func testAnAddonFillsInOnlyTheLanguageTheFilmHasNoSubtitlesIn() async {
