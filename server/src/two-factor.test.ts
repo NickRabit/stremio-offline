@@ -61,6 +61,18 @@ test("an ambiguous TOTP code is refused without changing either replay guard", (
   assert.deepEqual(live.apps.map((entry) => entry.lastStep), [-1, -1, -1], "spending is pure");
 });
 
+test("a code that two neighbouring steps of one app share is refused, and the next one signs in", () => {
+  const step = 473_597;
+  const code = totpAt(SECRET_A, step);
+  assert.equal(totpAt(SECRET_A, step + 1), code);
+
+  const spent = record([app("tfa_00000001", SECRET_A, step)]);
+  assert.equal(matchFactor(spent, { code }, nowForStep(step + 1)), undefined, "the digits were already used once");
+  assert.equal(matchFactor(record([app("tfa_00000001", SECRET_A)]), { code }, nowForStep(step + 1)), undefined);
+  assert.deepEqual(matchFactor(spent, { code: totpAt(SECRET_A, step + 2) }, nowForStep(step + 2)),
+    { kind: "app", appId: "tfa_00000001", step: step + 2 });
+});
+
 test("a collision introduced between match and spend is refused", () => {
   const step = stepWithDifferentCode();
   const codeC = totpAt(SECRET_C, step);
