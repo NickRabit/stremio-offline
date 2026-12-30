@@ -477,6 +477,20 @@ private actor Waits {
         XCTAssertNil(server.bodies("POST /api/playback").last?.fields?["subtitleForced"])
     }
 
+    func testAnAddonThatComesLaterStillFillsInAfterAChangeOfSource() async {
+        let made = Self.direct.with("audioTracks", [["language": "en"]]).with("subtitleTracks", .array([])).with("subtitleTrack", .null)
+        let player = await player(made, preferences: ["audioLanguage": "cs", "subtitleLanguage": "cs"])
+        server.on("GET /api/subtitles/movie/tt1", [["subtitleId": "a1", "lang": "cs", "addonName": "Subs"]])
+        server.on("POST /api/playback", made.with("id", "p2"))
+        let library = PlayOrder(source: Source(OfflineCoreTests.stream("s2", kind: "library"))!, start: 700, name: "Film", line: "", poster: nil, key: player.order.key, kind: "movie", videoId: "tt1", keeper: PlayKeeper(client(server), .item, server: nil), episode: nil)
+            .with(start: 700, tracks: ["audioLanguage": "en", "subtitleLanguage": "cs"])
+        server.hold("GET /api/subtitles/movie/tt1")
+        await player.take(library)
+        XCTAssertEqual(player.subtitle, .off)
+        server.release("GET /api/subtitles/movie/tt1")
+        await until("the addon") { player.subtitle == .addon("a1") }
+    }
+
     func testAFilmWithoutForcedLinesDoesNotGetAFullAddonSubtitleOverSpeechTheViewerFollows() async {
         for (forced, shown) in [(true, PlayerModel.Track.Kind.off), (false, .addon("a1"))] {
             let made = Self.direct.with("audioTracks", [["language": "cs"]]).with("subtitleTracks", .array([])).with("subtitleTrack", .null)

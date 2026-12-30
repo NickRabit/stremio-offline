@@ -219,7 +219,6 @@ public final class PlayerModel {
                 clock: @escaping @Sendable () -> Double = { ProcessInfo.processInfo.systemUptime }) {
         (self.client, self.engine, self.order, self.preferences, self.texts, self.capabilities, self.clock, self.day) = (client, engine, order, preferences, texts, capabilities, clock, day)
         (position, carried) = (order.start, order.tracks)
-        automatic = carried["subtitleLanguage"] == nil && carried["subtitleTrack"] == nil && carried["subtitleForced"] == nil
         engine.happened = { [weak self] in self?.take($0) }
         ownSpeed = Self.speeds.first { String($0) == client.device[.playerSpeed] } ?? 1
         if ownSpeed != 1 { engine.setSpeed(ownSpeed) }
@@ -1040,8 +1039,7 @@ public final class PlayerModel {
         if keeping { if played { previous = replaced } } else {
             kept = (nil, nil)
             (advancing, next, previous) = (false, nil, nil)
-            let chosenSubtitle = order.tracks["subtitleLanguage"] != nil || order.tracks["subtitleTrack"] != nil || order.tracks["subtitleForced"] != nil
-            (wants, automatic, carried, skipped, segments, delay) = (!held && !parked, !chosenSubtitle, order.tracks, [], Segments(), 0)
+            (wants, automatic, carried, skipped, segments, delay) = (!held && !parked, true, order.tracks, [], Segments(), 0)
             if held { slept = true }
             (subtitle, descriptor, duration) = (.off, .null, 0)
         }
@@ -1131,8 +1129,10 @@ public final class PlayerModel {
         descriptor.isObject && !isOnline && !id.isEmpty && unnamedSound
     }
     public var understandsSound: Bool { playingSound["said"].isTrue }
+    /// Neither chosen here nor brought from the start before.
+    private var undecided: Bool { automatic && carried["subtitleLanguage"] == nil }
     public var offersSound: Bool {
-        canUnderstandSound && !understandsSound && automatic && subtitle != .off && trouble == nil && !starting && !closed
+        canUnderstandSound && !understandsSound && undecided && subtitle != .off && trouble == nil && !starting && !closed
             && soundOfferKey == soundKey()
     }
 
@@ -1143,7 +1143,7 @@ public final class PlayerModel {
     }
 
     private func watchSoundOffer() {
-        guard canUnderstandSound, !understandsSound, automatic, subtitle != .off, trouble == nil, !starting, !closed,
+        guard canUnderstandSound, !understandsSound, undecided, subtitle != .off, trouble == nil, !starting, !closed,
               let key = soundKey() else { return }
         if soundOfferKey == key { return }
         if soundOffersSeen.contains(key) { return }
@@ -1179,7 +1179,7 @@ public final class PlayerModel {
 
     public func sayUnderstood(_ understood: Bool) async {
         let track = sound, mine = turn
-        guard descriptor.isObject, !isOnline, !id.isEmpty, playingSound.isObject, unnamedSound, !understanding, !closed else { return }
+        guard canUnderstandSound, playingSound.isObject, !understanding, !closed else { return }
         understanding = true
         defer { understanding = false }
         do {
@@ -1207,7 +1207,7 @@ public final class PlayerModel {
         tracks[track] = .object(fields)
         descriptor = descriptor.with("audioTracks", .array(tracks))
         if understood { say(texts("player_understand_sound_note"), for: 8) }
-        guard automatic, sound == track else { return }
+        guard undecided, sound == track else { return }
         await choose(automaticSubtitleChoice())
         automatic = true
     }
