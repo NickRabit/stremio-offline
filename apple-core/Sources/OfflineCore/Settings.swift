@@ -6,7 +6,7 @@ import Observation
 public final class SettingsModel {
     public enum Section: String, CaseIterable, Sendable { case account, browsing, languages, playback, sources, device }
     /// Something that is not a panel.
-    public enum Door: Sendable { case avatar, profiles, signOut }
+    public enum Door: Sendable { case avatar, profiles, signOut, changeServer }
 
     public struct Row: Identifiable {
         public enum Kind { case opens, flips, tells, words }
@@ -191,7 +191,7 @@ public final class SettingsModel {
     }
 
     private var accountRows: [Row] {
-        var rows = [opens("server", "tv_server_address", client.address.base) { [self] in askSignOut() },
+        var rows = [opens("server", "tv_server_address", client.address.base) { [self] in askServer() },
                     opens("account", "tv_account", texts("auth_signed_in_as", account.name)) { [self] in askSignOut() },
                     opens("avatar", "avatar_title") { [self] in open(.avatar) }]
         if !trakt.hidden { rows.append(opens("trakt", "trakt_title", trakt.summary) { [self] in show(trakt) }) }
@@ -322,6 +322,8 @@ public final class SettingsModel {
     }
 
     private func askSignOut() { ask("auth_sign_out", "tv_sign_out_confirm", "auth_sign_out") { [self] in open(.signOut) } }
+
+    private func askServer() { ask("tv_change_server", "tv_change_server_text", "tv_change_server") { [self] in open(.changeServer) } }
 
     private func askForget() {
         ask("settings_search_history", "settings_search_history_confirm", "settings_clear_search_history") { [self] in

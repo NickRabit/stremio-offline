@@ -99,7 +99,7 @@ settings still apply.
 
 | Section | What is there |
 | --- | --- |
-| **Account** | Profile, its picture, Trakt, sign out |
+| **Account** | Profile, its picture, Trakt, the server address and changing it, sign out |
 | **Appearance and browsing** | Language, start page, Home screen, what a Continue watching card opens, **Blur unwatched episode images**, search history |
 | **Audio and subtitles** | Languages, how subtitles look, [automatic subtitle timing](playback.md#audio-tracks-and-subtitles) |
 | **Playback** | The next episode, **Still watching?**, skipping intros, server conversion |

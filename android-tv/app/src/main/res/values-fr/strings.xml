@@ -48,6 +48,8 @@
   <string name="tv_offline_text">%1$s ne répond plus.</string>
   <string name="tv_try_again">Réessayer</string>
   <string name="tv_change_server">Changer de serveur</string>
+  <string name="tv_change_server_text">Vous vous connectez séparément à l\'autre serveur. Le compte utilisé ici reste connecté et Retour y ramène.</string>
+  <string name="tv_same_server">Vous êtes déjà sur ce serveur. Saisissez une autre adresse.</string>
   <string name="tv_back_to_exit">Appuyez à nouveau sur Retour pour quitter</string>
   <string name="tv_placeholder_title">Disponible dans la prochaine version</string>
   <string name="tv_placeholder_action">Retour à l\'accueil</string>

@@ -4,7 +4,7 @@ import Observation
 /// Signing in: with a phone, or with a name and a password.
 @MainActor @Observable
 public final class SignInModel {
-    public enum Check: Equatable { case idle, checking, found(String), failed(String) }
+    public enum Check: Equatable { case idle, checking, found(String), same, failed(String) }
     public enum Field: Equatable, Sendable { case username, password }
     public enum Pairing: Equatable {
         case idle, starting
@@ -34,6 +34,11 @@ public final class SignInModel {
         goBack.map { back in { [weak self] in self?.cancelPairing(); back() } }
     }
     let goBack: (() -> Void)?
+    /// The server to be left for another; the account there stays signed in.
+    private let leaving: Address?
+    public var changesServer: Bool { leaving != nil }
+    /// The server the page was opened with.
+    private let known: Address?
     private let make: (Address) -> Client
     private let done: (Client, Account) -> Void
     private let finishes: Bool
@@ -45,9 +50,10 @@ public final class SignInModel {
     private var turn = 0
     private var polling: Task<Void, Never>?
 
-    public init(server: String, _ texts: Texts, error: String? = nil, leave: (() -> Void)? = nil, finishes: Bool = false, empty: ((Client) -> Void)? = nil,
+    public init(server: String, _ texts: Texts, error: String? = nil, leave: (() -> Void)? = nil, leaving: Address? = nil, finishes: Bool = false, empty: ((Client) -> Void)? = nil,
                 make: @escaping (Address) -> Client, now: @escaping @Sendable () -> Date = { Date() },
                 pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }, done: @escaping (Client, Account) -> Void) {
+        (known, self.leaving) = (Address(server), leaving)
         (self.server, self.texts, self.error, goBack, self.make, self.now, self.pause, self.done, self.finishes, self.empty) =
             (server.isEmpty ? "http://" : server, texts, error, leave, make, now, pause, done, finishes, empty)
     }
@@ -74,10 +80,17 @@ public final class SignInModel {
     /// An address was given beforehand, not only the start of one.
     public var knowsServer: Bool { Address(server) != nil }
 
+    /// Signing in again where the device already is would end the session it means to keep.
+    private func isSame(_ address: Address) -> Bool {
+        guard let leaving, address.isSame(leaving) else { return false }
+        check = .same
+        return true
+    }
+
     /// Whether our server answers there.
     public func look() async {
         if case .found = check { return }
-        guard let address = address() else { return }
+        guard let address = address(), !isSame(address) else { return }
         let mine = turn
         check = .checking
         do {
@@ -102,15 +115,18 @@ public final class SignInModel {
         cancelPairing()
         recoveryLeft = nil
         guard let address = address() else { error = texts("tv_err_unreachable"); return }
+        if isSame(address) { return }
         missing = nil
-        let mine = turn, client = make(address).staged(includeSession: leave == nil)
+        // A session kept on another server could be anybody's, behind a PIN there.
+        let resumes = leave == nil && known?.base == address.base
+        let mine = turn, client = make(address).staged(includeSession: resumes)
         await attempt(mine) {
             self.check = .checking
             let version = try await client.status()
             guard mine == self.turn else { return }
             self.check = .found(version)
             // An address alone lets in whoever is still signed in there; a name asks for that person.
-            if self.leave == nil, self.username.trimmed.isEmpty, client.signedIn, let answer = try? await client.me() {
+            if resumes, self.username.trimmed.isEmpty, client.signedIn, let answer = try? await client.me() {
                 guard mine == self.turn else { return }
                 let account = Account(answer)
                 if account.unfinished == "setup", let empty = self.empty {
@@ -208,7 +224,7 @@ public final class SignInModel {
     // With a phone
 
     public func startPairing() {
-        guard !busy, let address = address() else { return }
+        guard !busy, let address = address(), !isSame(address) else { return }
         cancelPairing()
         let mine = turn, client = make(address).staged(includeSession: false)
         (pairing, error) = (.starting, nil)

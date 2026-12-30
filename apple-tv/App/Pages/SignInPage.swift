@@ -13,7 +13,7 @@ struct SignInPage: View {
         VStack(alignment: .leading, spacing: 11.dp) {
             BrandMark(size: 38, corner: 10)
             Text(texts("auth_brand_eyebrow")).type(8, .bold, .accent, tracking: 1.5)
-            Text(texts(model.pairing != .idle ? "pair_phone" : model.leave == nil ? "tv_connect_title" : "auth_add_account")).type(23, .heavy, tracking: -0.6)
+            Text(texts(model.pairing != .idle ? "pair_phone" : model.leave == nil ? "tv_connect_title" : model.changesServer ? "tv_change_server" : "auth_add_account")).type(23, .heavy, tracking: -0.6)
             // The code takes the room of the form it stands in for.
             if model.pairing == .idle {
                 VStack(alignment: .leading, spacing: 4.dp) {
@@ -31,7 +31,10 @@ struct SignInPage: View {
         .onChange(of: model.asksCode) { _, asks in focus = asks ? .code : .username }
         .onAppear {
             // An address known from before is tried without being typed again.
-            if model.knowsServer { next = .signIn; Task { await model.look() } }
+            if model.knowsServer {
+                if !model.changesServer { next = .signIn }
+                Task { await model.look() }
+            }
         }
         .onChange(of: model.check) { _, now in
             guard !model.busy, case .found = now else { return }
@@ -69,6 +72,7 @@ struct SignInPage: View {
                 Circle().fill(Tone.green.color).frame(width: 6.dp, height: 6.dp)
                 Text(texts("tv_server_found", version)).type(9.5, .regular, .green)
             }
+        case .same: Text(texts("tv_same_server")).type(9.5, .regular, .muted)
         case .failed(let why): Text(why).type(9.5, .regular, .red)
         }
     }

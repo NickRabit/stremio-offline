@@ -3130,6 +3130,8 @@ export const en = {
   "tv.offlineText": "{server} stopped answering.",
   "tv.tryAgain": "Try again",
   "tv.changeServer": "Change server",
+  "tv.changeServerText": "You sign in on the other server separately. The account here stays signed in, and Back returns to it.",
+  "tv.sameServer": "You are on this server now. Enter another address.",
   "tv.backToExit": "Press Back again to leave",
   "tv.placeholderTitle": "Coming in the next release",
   "tv.placeholderAction": "Back to Home",

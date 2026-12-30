@@ -48,6 +48,8 @@
   <string name="tv_offline_text">%1$s ha smesso di rispondere.</string>
   <string name="tv_try_again">Riprova</string>
   <string name="tv_change_server">Cambia server</string>
+  <string name="tv_change_server_text">Sull\'altro server accedi separatamente. L\'account qui resta connesso e con Indietro ci ritorni.</string>
+  <string name="tv_same_server">Sei già su questo server. Inserisci un altro indirizzo.</string>
   <string name="tv_back_to_exit">Premi di nuovo Indietro per uscire</string>
   <string name="tv_placeholder_title">In arrivo nella prossima versione</string>
   <string name="tv_placeholder_action">Torna alla Home</string>

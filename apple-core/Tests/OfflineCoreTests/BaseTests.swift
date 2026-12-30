@@ -48,6 +48,9 @@ final class BaseTests: XCTestCase {
     func testReadsWhatThePersonTypedAsAnAddress() {
         XCTAssertEqual(Address(" 192.168.1.5:8080 ")?.base, "http://192.168.1.5:8080")
         XCTAssertEqual(Address("HTTPS://Films.example/app/")?.base, "https://Films.example/app")
+        let films = Address("http://nas/app")!
+        XCTAssertTrue(films.isSame(Address("HTTP://NAS:80/app/")!))
+        for other in ["https://nas/app", "http://nas:8090/app", "http://nas", "http://nas/App"] { XCTAssertFalse(films.isSame(Address(other)!), other) }
         for wrong in ["", "ftp://films.example", "http://", "http://me:secret@films.example"] { XCTAssertNil(Address(wrong), wrong) }
     }
 

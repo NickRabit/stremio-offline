@@ -7,7 +7,8 @@ struct OfflinePage: View {
     let texts: Texts
     let retry: () -> Void
     var watch: (() -> Void)?
-    let changeServer: () -> Void
+    /// Nothing for a child, who stays where it was put.
+    var changeServer: (() -> Void)?
 
     var body: some View {
         VStack(spacing: 14) {
@@ -27,8 +28,10 @@ struct OfflinePage: View {
                 LookButton(title: texts("pocket_watch_offline"), icon: .hardDrive, action: watch)
                     .frame(maxWidth: 320)
             }
-            LookButton(title: texts("tv_change_server"), action: changeServer)
-                .frame(maxWidth: 320)
+            if let changeServer {
+                LookButton(title: texts("tv_change_server"), action: changeServer)
+                    .frame(maxWidth: 320)
+            }
         }
         .padding(30)
         .frame(maxWidth: 460)

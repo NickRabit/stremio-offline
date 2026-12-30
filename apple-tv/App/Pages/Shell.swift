@@ -264,6 +264,7 @@ struct Shell: View {
                 case .avatar: cover = .avatar
                 case .profiles: cover = .profiles
                 case .signOut: Task { await entrance.signOut() }
+                case .changeServer: leave { entrance.changeServer() }
                 }
             }
         }

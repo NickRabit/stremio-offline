@@ -3036,6 +3036,8 @@ export const pl: Catalog = {
   "tv.offlineText": "{server} przestał odpowiadać.",
   "tv.tryAgain": "Spróbuj ponownie",
   "tv.changeServer": "Zmień serwer",
+  "tv.changeServerText": "Na drugim serwerze logujesz się osobno. Konto tutaj pozostanie zalogowane, a przycisk Wstecz do niego wraca.",
+  "tv.sameServer": "Jesteś teraz na tym serwerze. Wpisz inny adres.",
   "tv.backToExit": "Naciśnij ponownie Wstecz, aby wyjść",
   "tv.placeholderTitle": "Wkrótce w następnej wersji",
   "tv.placeholderAction": "Powrót do ekranu głównego",

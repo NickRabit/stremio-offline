@@ -115,7 +115,8 @@ sealed interface SessionState {
   data object Loading : SessionState
   data class SignedOut(val address: String, val error: ApiFailure?) : SessionState
   data class Chooser(val address: String) : SessionState
-  data class AddAccount(val address: String, val previous: SessionState) : SessionState
+  /** [elsewhere]: on another server than the one at [address]. */
+  data class AddAccount(val address: String, val previous: SessionState, val elsewhere: Boolean = false) : SessionState
   data class SignedIn(
     val username: String,
     val language: String?,
@@ -330,9 +331,17 @@ class SessionViewModel(
     state = SessionState.AddAccount(address, current)
   }
 
+  /** The account here stays signed in until another server lets somebody in. A child stays where it was put. */
+  fun leaveForServer() {
+    val current = state as? SessionState.SignedIn ?: return
+    if (!current.child) state = SessionState.AddAccount(current.api.serverAddress, current, elsewhere = true)
+  }
+
   fun cancelAddAccount() {
     val current = state as? SessionState.AddAccount ?: return
     state = current.previous
+    // Its rights may have changed, or its session ended, while the form was open.
+    if (current.elsewhere) refreshCanSwitch()
   }
 
   fun noRememberedAccounts() {
@@ -564,8 +573,8 @@ private fun AppContent() {
           deviceName = { signInPreferences.deviceName },
         ),
       )
-      LaunchedEffect(state.address, state.previous) {
-        signIn.reset(state.address, null, SignInMode.AddAccount)
+      LaunchedEffect(state.address, state.previous, state.elsewhere) {
+        signIn.reset(state.address, null, if (state.elsewhere) SignInMode.ChangeServer else SignInMode.AddAccount)
       }
       SignInScreen(signIn, prefillAddress = state.address, onBack = session::cancelAddAccount)
     }
@@ -702,6 +711,7 @@ private fun AppContent() {
           onSwitched = session::switchedProfile,
           onProfilesGone = session::refreshCanSwitch,
           onAddAccount = session::addAccount,
+          onChangeServer = session::leaveForServer,
           onSignOut = {
             watchNextClearScope.launch {
               WatchNextPublisher.clear(context.applicationContext)
@@ -755,6 +765,7 @@ fun SessionShell(
   onSwitched: () -> Unit = {},
   onProfilesGone: () -> Unit = {},
   onAddAccount: (() -> Unit)? = null,
+  onChangeServer: () -> Unit = {},
   onAvatarChanged: (AvatarDto?) -> Unit = {},
 ) {
   SessionContent(api) {
@@ -774,6 +785,7 @@ fun SessionShell(
       onSwitched = onSwitched,
       onProfilesGone = onProfilesGone,
       onAddAccount = onAddAccount,
+      onChangeServer = onChangeServer,
       onAvatarChanged = onAvatarChanged,
     )
   }

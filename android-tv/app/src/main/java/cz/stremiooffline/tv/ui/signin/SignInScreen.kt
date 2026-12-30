@@ -109,7 +109,7 @@ fun SignInScreen(
         pendingFocus.value = null
         target.requestFocus()
       }
-      is ServerCheck.Failed -> pendingFocus.value = null
+      is ServerCheck.Failed, ServerCheck.Same -> pendingFocus.value = null
       else -> Unit
     }
   }
@@ -138,10 +138,10 @@ fun SignInScreen(
   DisposableEffect(Unit) {
     onDispose { viewModel.onScreenLeave() }
   }
-  BackHandler(enabled = state.pairing !is PairingState.Idle || (state.mode == SignInMode.AddAccount && onBack != null)) {
+  BackHandler(enabled = state.pairing !is PairingState.Idle || (state.mode.returns && onBack != null)) {
     when {
-      state.mode == SignInMode.AddAccount && state.busy -> Unit
-      state.mode == SignInMode.AddAccount && onBack != null -> onBack()
+      state.mode.returns && state.busy -> Unit
+      state.mode.returns && onBack != null -> onBack()
       state.pairing !is PairingState.Idle -> viewModel.cancelPairing()
       state.challenge != null -> viewModel.cancelCode()
     }
@@ -169,6 +169,7 @@ fun SignInScreen(
           when {
             pairingShown -> R.string.pair_phone
             state.mode == SignInMode.AddAccount -> R.string.auth_add_account
+            state.mode == SignInMode.ChangeServer -> R.string.tv_change_server
             else -> R.string.tv_connect_title
           },
         ),
@@ -419,6 +420,12 @@ private fun ServerStatusLine(check: ServerCheck) {
       Box(Modifier.size(6.dp).clip(CircleShape).background(Tokens.Green))
       Text(stringResource(R.string.tv_server_found, check.version), color = Tokens.Muted, fontSize = 10.sp)
     }
+    ServerCheck.Same -> Text(
+      stringResource(R.string.tv_same_server),
+      color = Tokens.Muted,
+      fontSize = 10.sp,
+      lineHeight = 14.sp,
+    )
     is ServerCheck.Failed -> Text(
       stringResource(check.failure.messageRes()),
       color = Tokens.Red,

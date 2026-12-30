@@ -163,6 +163,10 @@ too. The session cookie is kept in the keychain of the device. A session that is
 its own cookie store and replaces the current one only after the confirmation, so an abandoned
 pairing changes nothing.
 
+*Settings → Account → Server address* opens the same page for another server. Nothing of the
+current one changes until somebody is signed in there, and Back returns to it. The address in use is
+refused, because a second sign-in would end the session it means to keep.
+
 The app allows plain HTTP, because most servers at home have no certificate. As on Android TV, it
 does not follow a redirect from HTTPS to HTTP.
 

@@ -3036,6 +3036,8 @@ export const ru: Catalog = {
   "tv.offlineText": "{server} перестал отвечать.",
   "tv.tryAgain": "Повторить",
   "tv.changeServer": "Сменить сервер",
+  "tv.changeServerText": "На другом сервере нужно войти отдельно. Аккаунт здесь останется в системе, кнопка «Назад» вернет к нему.",
+  "tv.sameServer": "Вы уже на этом сервере. Введите другой адрес.",
   "tv.backToExit": "Нажмите Назад еще раз, чтобы выйти",
   "tv.placeholderTitle": "Появится в следующей версии",
   "tv.placeholderAction": "На главную",

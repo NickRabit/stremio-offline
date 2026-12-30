@@ -617,6 +617,13 @@ off is a one-off and is not remembered.
 - **Add account** in the switcher opens the ordinary sign-in screen, with a
   back arrow that returns to the account that was active. On Android TV the
   pairing is approved on the phone of the person being added.
+- **Change server** (**Settings → Account → Server address**, in the apps for
+  phones and televisions) signs in on another server. It signs nobody out, and
+  going back before the sign-in is finished returns to the account that was
+  active. A browser shows the address only: open the other server's address there.
+  A child cannot do it. When the server does not answer at the start, the app
+  does not know who was signed in and offers it to everybody; the other server
+  still asks for an account of its own.
 - **Sign out** ends the active account and forgets it on this device. While
   other accounts remain, the device shows a full-screen *Who is watching?*
   chooser instead of the sign-in screen. **Sign out of all accounts on this

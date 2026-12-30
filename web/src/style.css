@@ -1104,6 +1104,7 @@ html.dialog-locked,html.dialog-locked body{overflow:hidden;overscroll-behavior-y
 .settings-page .credentials-row .setting-actions{border:0;padding:0;flex-shrink:0}
 .settings-page .setting-actions button{min-height:42px;font-size:12px}
 .settings-page .diagnostics-section .settings-section-head{margin:0}
+.settings-page .server-address-settings .settings-section-head:last-child{margin:0}
 .settings-layout{display:grid;grid-template-columns:260px minmax(0,1fr);gap:26px;align-items:start}
 .settings-layout [hidden]{display:none}
 .settings-index{position:sticky;top:94px;max-height:calc(calc(100dvh / var(--ui-scale, 1)) - 112px);overflow:auto}

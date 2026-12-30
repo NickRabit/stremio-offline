@@ -3036,6 +3036,8 @@ export const sk: Catalog = {
   "tv.offlineText": "{server} prestal odpovedať.",
   "tv.tryAgain": "Skúsiť znova",
   "tv.changeServer": "Zmeniť server",
+  "tv.changeServerText": "Na druhom serveri sa prihlásite zvlášť. Účet tu zostane prihlásený a tlačidlom Späť sa k nemu vrátite.",
+  "tv.sameServer": "Na tomto serveri teraz ste. Zadajte inú adresu.",
   "tv.backToExit": "Ďalším stlačením Späť aplikáciu opustíte",
   "tv.placeholderTitle": "Príde v ďalšej verzii",
   "tv.placeholderAction": "Späť domov",

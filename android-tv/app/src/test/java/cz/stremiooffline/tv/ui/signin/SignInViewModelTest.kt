@@ -32,6 +32,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import cz.stremiooffline.tv.data.PlainSessionStore
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -189,6 +190,91 @@ class SignInViewModelTest {
       assertEquals("/api/settings", server.takeRequest().path)
       assertEquals("new-session", store.loadSession(stored.origin))
       assertEquals("new-device", store.loadDevice(stored.origin))
+    } finally {
+      server.shutdown()
+      Dispatchers.setMain(dispatcher)
+    }
+  }
+
+  @Test
+  fun `changing the server asks nothing of the one being left`() {
+    Dispatchers.setMain(Dispatchers.Unconfined)
+    val server = MockWebServer()
+    server.start()
+    try {
+      val here = ServerAddress.parse(server.url("/").toString())!!
+      val store = MemoryStore(context).apply {
+        serverUrl = here.display
+        saveSession(here.origin, "current-session")
+      }
+      val viewModel = SignInViewModel(store, { _, _, _, _, _, _, _ -> error("signed in") }, deviceLabel = "Test TV")
+      viewModel.reset(here.display, null, SignInMode.ChangeServer)
+      viewModel.onServerChange(here.display + "/")
+      viewModel.onUsernameChange("other")
+      viewModel.onPasswordChange("secret")
+      viewModel.checkServer()
+      assertEquals(ServerCheck.Same, viewModel.state.check)
+      viewModel.signIn()
+      viewModel.startPairing()
+      settle(viewModel)
+
+      assertEquals(ServerCheck.Same, viewModel.state.check)
+      assertEquals(PairingState.Idle, viewModel.state.pairing)
+      assertEquals(0, server.requestCount)
+      assertEquals("current-session", store.loadSession(here.origin))
+    } finally {
+      server.shutdown()
+      Dispatchers.setMain(dispatcher)
+    }
+  }
+
+  @Test
+  fun `another server takes over only once it lets somebody in and the first keeps its accounts`() {
+    Dispatchers.setMain(Dispatchers.Unconfined)
+    val server = MockWebServer()
+    server.start()
+    try {
+      val home = ServerAddress.parse("http://home.test:8090")!!
+      val cabin = ServerAddress.parse(server.url("/").toString())!!
+      val store = PlainSessionStore(context).apply {
+        serverUrl = home.display
+        saveSession(home.origin, "home-session")
+        saveDevice(home.origin, "home-device")
+      }
+      var signedIn: String? = null
+      val viewModel = SignInViewModel(store, { username, _, _, _, _, _, _ -> signedIn = username }, deviceLabel = "Test TV")
+      viewModel.reset(home.display, null, SignInMode.ChangeServer)
+      viewModel.onServerChange(cabin.display)
+      viewModel.onUsernameChange("new")
+      viewModel.onPasswordChange("secret")
+
+      server.enqueue(MockResponse().setBody("""{"status":"ok","version":"0.9.67"}"""))
+      server.enqueue(MockResponse().setBody("""{"username":"new","role":"user","mustChangePassword":true}"""))
+      server.enqueue(MockResponse().setBody("""{"remaining":0}"""))
+      viewModel.signIn()
+      settle(viewModel)
+      assertEquals(ApiFailure.MustChangePassword, viewModel.state.error)
+      assertEquals(home.display, store.serverUrl)
+      assertEquals("home-session", store.loadSession(home.origin))
+
+      server.enqueue(MockResponse().setBody("""{"status":"ok","version":"0.9.67"}"""))
+      server.enqueue(
+        MockResponse()
+          .addHeader("Set-Cookie", "stremio_offline_session=cabin-session; Path=/; HttpOnly; Max-Age=3600")
+          .addHeader("Set-Cookie", "stremio_offline_device=cabin-device; Path=/api; HttpOnly; Max-Age=3600")
+          .setBody("""{"username":"new","role":"user","mustChangePassword":false}"""),
+      )
+      server.enqueue(MockResponse().setBody("""{"username":"new","language":"cs"}"""))
+      server.enqueue(MockResponse().setBody("""{"startView":"home"}"""))
+      viewModel.signIn()
+      settle(viewModel)
+
+      assertEquals("new", signedIn)
+      assertEquals(cabin.display, store.serverUrl)
+      assertEquals("cabin-session", store.loadSession(cabin.origin))
+      assertEquals("cabin-device", store.loadDevice(cabin.origin))
+      assertEquals("home-device", store.loadDevice(home.origin))
+      repeat(server.requestCount) { assertTrue(!server.takeRequest().getHeader("Cookie").orEmpty().contains("home-")) }
     } finally {
       server.shutdown()
       Dispatchers.setMain(dispatcher)

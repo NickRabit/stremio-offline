@@ -128,6 +128,9 @@ final class WebBrowser: NSObject, ObservableObject {
             shelfBridge = ShelfBridge(PocketShelf(device, base: PocketScheme.base), owner: self)
             configuration.userContentController.addScriptMessageHandler(shelfBridge!, contentWorld: .page, name: "stremioPocket")
         }
+        // The page offers another server only in an app that says it can go there.
+        configuration.userContentController.addUserScript(
+            WKUserScript(source: "window.stremioOfflineApp = { changesServer: true };", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         if let left = session.recoveryLeft, left <= 3,
            let words = try? JSONEncoder().encode(session.texts.count("auth_recovery_low", left)) {
             // The web shows this once after its own sign-in; here the app has signed in.
@@ -407,6 +410,8 @@ final class WebBrowser: NSObject, ObservableObject {
                         arguments: ["kept": kept], in: nil, in: .page, completionHandler: nil)
                 }
             } else { keeper.drop(ids, unfinished: body["unfinished"] as? Bool == true) }
+        case "changeServer":
+            if isShown, !foreign, !session.pocket { entrance.changeServer() }
         case "unreachable":
             Task { await session.pageFoundNoServer() }
         case "mobile":

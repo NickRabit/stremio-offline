@@ -114,6 +114,18 @@ class SignInScreenTest {
   }
 
   @Test
+  fun `changing the server says so, and an address already in use opens nothing`() {
+    var backs = 0
+    mount(FakeActions(Ready.copy(mode = SignInMode.ChangeServer, check = ServerCheck.Same)), onBack = { backs += 1 })
+
+    compose.onNodeWithText(compose.activity.getString(cz.stremiooffline.tv.R.string.tv_change_server)).assertExists()
+    compose.onNodeWithText(compose.activity.getString(cz.stremiooffline.tv.R.string.tv_same_server)).assertExists()
+    compose.onNodeWithTag(TagAddress).assertIsFocused()
+    compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+    assertEquals(1, backs)
+  }
+
+  @Test
   fun `add account ignores Back until the sign-in is no longer busy`() {
     var backs = 0
     val actions = FakeActions(Ready.copy(mode = SignInMode.AddAccount, busy = true))

@@ -141,6 +141,49 @@ import XCTest
         XCTAssertFalse(server.lines.contains("GET /api/auth/me"))
     }
 
+    func testASessionKeptOnAnotherServerDoesNotOpenByItself() async {
+        let store = MemoryStore()
+        store.kept["http://cabin.test:8090"] = ["stremio_offline_session": "admins", "stremio_offline_device": "d1"]
+        server.on("GET /api/status", ["status": "ok", "version": "0.9.2"])
+        server.on("GET /api/auth/me", ["username": "admin", "role": "admin"])
+        let page = SignInModel(server: "http://tv.test:8090", english, make: { Client($0, transport: self.server, store: store) }) { [weak self] in self?.entered.append($1.name) }
+        page.server = "http://cabin.test:8090"
+        await page.signIn()
+        XCTAssertEqual(page.missing, .username)
+        XCTAssertEqual(entered, [])
+        XCTAssertFalse(server.lines.contains("GET /api/auth/me"))
+        XCTAssertEqual(store.kept["http://cabin.test:8090"]?["stremio_offline_session"], "admins")
+    }
+
+    func testATypedAddressNeverOpensAKeptSessionByItself() async {
+        let store = MemoryStore()
+        store.kept["http://cabin.test:8090"] = ["stremio_offline_session": "admins"]
+        server.on("GET /api/status", ["status": "ok", "version": "0.9.2"])
+        server.on("GET /api/auth/me", ["username": "admin", "role": "admin"])
+        let page = SignInModel(server: "", english, make: { Client($0, transport: self.server, store: store) }) { [weak self] in self?.entered.append($1.name) }
+        page.server = "http://cabin.test:8090"
+        await page.signIn()
+        XCTAssertEqual(page.missing, .username)
+        XCTAssertEqual(entered, [])
+    }
+
+    func testChangingTheServerAsksNothingOfTheOneBeingLeft() async {
+        server.on("GET /api/status", ["status": "ok", "version": "0.9.2"])
+        let page = SignInModel(server: "http://tv.test:8090", english, leave: {}, leaving: Address("http://tv.test:8090"), make: { Client($0, transport: self.server) }) { [weak self] in self?.entered.append($1.name) }
+        await page.look()
+        XCTAssertEqual(page.check, .same)
+        page.server = "TV.test:8090/"
+        (page.username, page.password) = ("ben", "x")
+        await page.signIn()
+        page.startPairing()
+        XCTAssertEqual(page.check, .same)
+        XCTAssertEqual(page.pairing, .idle)
+        XCTAssertEqual(server.lines, [])
+        page.server = "http://cabin.test:8090"
+        await page.look()
+        XCTAssertEqual(page.check, .found("0.9.2"))
+    }
+
     func testOnlyAWholeAddressCountsAsKnown() {
         func page(_ server: String) -> SignInModel { SignInModel(server: server, english, make: { Client($0, transport: self.server) }) { _, _ in } }
         XCTAssertFalse(page("").knowsServer)

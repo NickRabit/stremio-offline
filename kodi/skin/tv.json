@@ -3674,6 +3674,16 @@
       "Press Back again to leave",
       "Dalším stiskem Zpět aplikaci opustíte"
     ],
+    "tv_change_server": [
+      33600,
+      "Change server",
+      "Změnit server"
+    ],
+    "tv_change_server_text": [
+      33601,
+      "You sign in on the other server separately. The account here stays signed in, and Back returns to it.",
+      "Na druhém serveru se přihlásíte zvlášť. Účet tady zůstane přihlášený a tlačítkem Zpět se k němu vrátíte."
+    ],
     "tv_code_or_recovery_hint": [
       33589,
       "Enter the six-digit code from your authenticator app, or a recovery code.",
@@ -4168,6 +4178,11 @@
       33088,
       "Resume",
       "Pokračovat"
+    ],
+    "tv_same_server": [
+      33602,
+      "You are on this server now. Enter another address.",
+      "Na tomto serveru teď jste. Zadejte jinou adresu."
     ],
     "tv_search_library_chip": [
       33491,

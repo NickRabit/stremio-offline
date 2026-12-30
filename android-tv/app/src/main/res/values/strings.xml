@@ -48,6 +48,8 @@
   <string name="tv_offline_text">%1$s stopped answering.</string>
   <string name="tv_try_again">Try again</string>
   <string name="tv_change_server">Change server</string>
+  <string name="tv_change_server_text">You sign in on the other server separately. The account here stays signed in, and Back returns to it.</string>
+  <string name="tv_same_server">You are on this server now. Enter another address.</string>
   <string name="tv_back_to_exit">Press Back again to leave</string>
   <string name="tv_placeholder_title">Coming in the next release</string>
   <string name="tv_placeholder_action">Back to Home</string>

@@ -3034,6 +3034,8 @@ export const ptBR: Catalog = {
   "tv.offlineText": "{server} parou de responder.",
   "tv.tryAgain": "Tentar novamente",
   "tv.changeServer": "Trocar de servidor",
+  "tv.changeServerText": "No outro servidor você entra separadamente. A conta daqui continua conectada, e Voltar retorna a ela.",
+  "tv.sameServer": "Você já está neste servidor. Digite outro endereço.",
   "tv.backToExit": "Pressione Voltar novamente para sair",
   "tv.placeholderTitle": "Chega na próxima versão",
   "tv.placeholderAction": "Voltar ao início",

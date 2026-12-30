@@ -293,10 +293,21 @@ private final class Notes: @unchecked Sendable {
         XCTAssertEqual(model.panel?.start, "no")
         pick(model, "no")
         XCTAssertNil(model.panel)
-        press(model, .account, "server")
+        press(model, .account, "account")
         pick(model, "yes")
         press(model, .account, "profiles")
         XCTAssertEqual(doors, [.signOut, .profiles])
+    }
+
+    func testTheServerAddressOffersAnotherServerAndSignsNobodyOut() async {
+        let model = await model()
+        press(model, .account, "server")
+        XCTAssertEqual(model.panel?.start, "no")
+        pick(model, "no")
+        XCTAssertEqual(doors, [])
+        press(model, .account, "server")
+        pick(model, "yes")
+        XCTAssertEqual(doors, [.changeServer])
     }
 
     // Home

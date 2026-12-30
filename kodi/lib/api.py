@@ -49,6 +49,11 @@ def origin(url):
     return parts.scheme, parts.hostname, parts.port or (443 if parts.scheme == "https" else 80)
 
 
+def same_server(one, other):
+    """Also when the host is written in capitals or the usual port is spelled out."""
+    return origin(one) == origin(other) and urlsplit(one).path.rstrip("/") == urlsplit(other).path.rstrip("/")
+
+
 def normalize_address(text):
     """A typed address as `scheme://host[:port][/path]`, or None when it is not one."""
     text = (text or "").strip()

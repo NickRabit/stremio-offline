@@ -115,7 +115,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
     icon: UserRound,
     title: "settings.section.account",
     text: "settings.section.accountText",
-    terms: ["auth.sectionTitle", "twoFactor.title", "desktopRecovery.title", "avatar.title", "profiles.ownPin", "tvAddon.title", "trakt.title"],
+    terms: ["tv.serverAddress", "auth.sectionTitle", "twoFactor.title", "desktopRecovery.title", "avatar.title", "profiles.ownPin", "tvAddon.title", "trakt.title"],
   },
   {
     id: "libraries",

@@ -47,6 +47,8 @@ tv.offlineTitle
 tv.offlineText
 tv.tryAgain
 tv.changeServer
+tv.changeServerText
+tv.sameServer
 tv.backToExit
 tv.placeholderTitle
 tv.placeholderAction

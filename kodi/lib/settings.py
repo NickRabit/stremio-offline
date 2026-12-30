@@ -266,7 +266,8 @@ class SettingsMixin:
     def _account_options(self, epoch, menu):
         name = self._account_name()
         options = [
-            option(tv("tv_server_address"), self._sign_out, under=self.client.base),
+            option(tv("tv_server_address"), under=self.client.base, off=True) if self._child()
+            else option(tv("tv_server_address"), self._ask_server, under=self.client.base),
             option(tv("tv_account"), self._sign_out, under=tv("auth_signed_in_as") % name if name else ""),
             option(tv("avatar_title"), do=lambda: self._open_avatar_picker(epoch, menu), keep=True),
         ]
@@ -377,6 +378,10 @@ class SettingsMixin:
     def _sign_out(self):
         self.ask(tv("auth_sign_out"), tv("tv_sign_out_confirm"), tv("auth_sign_out"),
                  lambda: self.session.leave("signout"))
+
+    def _ask_server(self):
+        self.ask(tv("tv_change_server"), tv("tv_change_server_text"), tv("tv_change_server"),
+                 lambda: self.session.leave("server"))
 
     def _open_device_name(self, epoch, section):
         menu = self.open_side(tv("settings_device_name"), None, note=tv("settings_device_name_hint"))

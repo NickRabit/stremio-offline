@@ -56,16 +56,16 @@ struct SignInPage: View {
 
     private var addingHeader: some View {
         HStack(spacing: 8) {
-            IconButton(icon: .chevronLeft, label: texts("profiles_back"),
+            IconButton(icon: .chevronLeft, label: texts(model.changesServer ? "auth_back" : "profiles_back"),
                        action: { if !model.busy { model.leave?() } })
-            Text(texts("auth_add_account"))
+            Text(texts(model.changesServer ? "tv_change_server" : "auth_add_account"))
                 .font(Look.font(18, .bold, relativeTo: .title3))
                 .foregroundStyle(Shade.text.color)
             Spacer(minLength: 0)
         }
     }
 
-    private var ready: Bool { model.knowsServer }
+    private var ready: Bool { model.knowsServer && model.check != .same }
 
     private var address: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -91,6 +91,10 @@ struct SignInPage: View {
                         .font(Look.font(11, relativeTo: .caption))
                         .foregroundStyle(Shade.green.color)
                 }
+            case .same:
+                Text(texts("tv_same_server"))
+                    .font(Look.font(11, relativeTo: .caption))
+                    .foregroundStyle(Shade.muted.color)
             case .failed(let message):
                 Text(message)
                     .font(Look.font(11, relativeTo: .caption))

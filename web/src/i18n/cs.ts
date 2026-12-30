@@ -3128,6 +3128,8 @@ export const cs: Catalog = {
   "tv.offlineText": "{server} přestal odpovídat.",
   "tv.tryAgain": "Zkusit znovu",
   "tv.changeServer": "Změnit server",
+  "tv.changeServerText": "Na druhém serveru se přihlásíte zvlášť. Účet tady zůstane přihlášený a tlačítkem Zpět se k němu vrátíte.",
+  "tv.sameServer": "Na tomto serveru teď jste. Zadejte jinou adresu.",
   "tv.backToExit": "Dalším stiskem Zpět aplikaci opustíte",
   "tv.placeholderTitle": "Přijde v příští verzi",
   "tv.placeholderAction": "Zpět domů",

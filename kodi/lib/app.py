@@ -1,22 +1,87 @@
 """Connects, signs in and opens Home."""
 
+import hashlib
+import json
 import os
 import shutil
 
 import xbmc
 import xbmcgui
 
-from .api import ApiError, Client, normalize_address
+from .api import ApiError, Client, normalize_address, same_server
 from .art import Artwork
 from .device import DevicePreferences
 from .home import Home
 from .pairing import Pairing
 from .sections import CATALOGUE, HOME, LIBRARIES, page_of
 from .session import Session
-from .shell import ADDON, ART, FOLDER, PROFILE, explain, monitor, say, text
+from .shell import ADDON, ART, FOLDER, PROFILE, explain, monitor, say, text, tv
 from .subtitles import FOLDER as SUBTITLES
 
 CHOOSER = "chooser"
+
+
+def cookie_file(address):
+    """Each server has its own; the first one keeps the name older versions used for the only one."""
+    first = os.path.join(PROFILE, "session.json")
+    own = os.path.join(PROFILE, "session-%s.json" % hashlib.sha256(address.encode()).hexdigest()[:16])
+    if os.path.exists(own):
+        return own
+    try:
+        with open(first, encoding="utf-8") as file:
+            return first if json.load(file).get("base") == address else own
+    except (OSError, ValueError, AttributeError):
+        return first
+
+
+def signed_in_at(address=None):
+    """The server somebody was signed in to last; an address given is stored as that one."""
+    path = os.path.join(PROFILE, "last-server")
+    try:
+        with open(path, encoding="utf-8") as file:
+            last = file.read()
+    except OSError:
+        last = ""
+    if address and address != last:
+        with open(path, "w", encoding="utf-8") as file:
+            file.write(address)
+    return address or last
+
+
+def client_of(address):
+    return Client(address, cookie_file(address),
+                  "Kodi (%s)" % (xbmc.getInfoLabel("System.FriendlyName") or "TV"),
+                  preferences=DevicePreferences(os.path.join(PROFILE, "device.json")))
+
+
+def other_server(client):
+    """A client of another server that answers, or None when the person stays."""
+    typed = client.base
+    while not monitor.abortRequested():
+        typed = xbmcgui.Dialog().input(tv("tv_change_server"), typed)
+        if not typed:
+            return None
+        address = normalize_address(typed)
+        if not address:
+            say(text(32005))
+            continue
+        if same_server(address, client.base):
+            say(tv("tv_same_server"))
+            continue
+        other = client_of(address)
+        try:
+            other.status()
+        except ApiError as error:
+            secure = other.secure_base() if error.key == "https" else None
+            if secure:
+                typed = secure
+            else:
+                say(explain(error))
+            continue
+        # Whoever was signed in there last may have a PIN, so the server asks who it is now.
+        other.forget_session()
+        return other
+    return None
 
 
 def connect():
@@ -31,11 +96,13 @@ def connect():
             if not address:
                 say(text(32005))
                 continue
-        client = Client(address, os.path.join(PROFILE, "session.json"),
-                        "Kodi (%s)" % (xbmc.getInfoLabel("System.FriendlyName") or "TV"),
-                        preferences=DevicePreferences(os.path.join(PROFILE, "device.json")))
+        client = client_of(address)
         try:
             client.status()
+            last = signed_in_at()
+            if last and not same_server(last, address):
+                # Typed in Kodi's own settings: the account kept there may have a PIN.
+                client.forget_session()
             ADDON.setSetting("server", address)
             return client
         except ApiError as error:
@@ -132,11 +199,20 @@ def main():
     os.makedirs(PROFILE, exist_ok=True)
     client = connect()
     profile_restart = False
+    before = None
     while client and not monitor.abortRequested():
         access = sign_in(client)
         if not access:
+            if before:
+                client, before = before, None
+                continue
             return
+        if access is True and before:
+            before = None
+            ADDON.setSetting("server", client.base)
+            clear_local_data()
         if access is True:
+            signed_in_at(client.base)
             try:
                 client.network()
             except ApiError:
@@ -163,10 +239,18 @@ def main():
             session.art.close()
         except Exception:
             pass
-        if session.result == "close":
+        if session.result == "back" and before:
+            client, before = before, None
+            continue
+        if session.result in ("close", "back"):
             return
         if session.result == "profile":
             profile_restart = True
+            continue
+        if session.result == "server":
+            other = other_server(client)
+            if other:
+                client, before = other, client
             continue
         if session.result == "signout":
             sign_out(client)

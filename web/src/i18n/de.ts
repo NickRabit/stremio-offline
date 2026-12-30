@@ -3034,6 +3034,8 @@ export const de: Catalog = {
   "tv.offlineText": "{server} antwortet nicht mehr.",
   "tv.tryAgain": "Erneut versuchen",
   "tv.changeServer": "Server wechseln",
+  "tv.changeServerText": "Auf dem anderen Server melden Sie sich separat an. Das Konto hier bleibt angemeldet, mit Zurück kehren Sie dorthin zurück.",
+  "tv.sameServer": "Sie sind bereits auf diesem Server. Geben Sie eine andere Adresse ein.",
   "tv.backToExit": "Zum Verlassen erneut Zurück drücken",
   "tv.placeholderTitle": "Kommt in der nächsten Version",
   "tv.placeholderAction": "Zurück zur Startseite",
