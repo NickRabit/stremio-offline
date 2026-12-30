@@ -55,6 +55,8 @@ final class Session {
 
     func take(avatar: JSON) { account = account.with(avatar: avatar) }
 
+    var pictures: PictureScope { PictureScope(client.address, account) }
+
     /// What the account may do can change while the app is open. Another kind of account starts over.
     func readAccount() async {
         do {

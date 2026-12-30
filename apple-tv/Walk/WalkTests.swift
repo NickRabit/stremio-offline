@@ -29,6 +29,20 @@ import XCTest
         XCTAssertTrue(focused(text).waitForExistence(timeout: 5), "not on \(text) among \(shown)", line: line)
     }
 
+    /// The player with its controls. Where nothing meets the rules, the first source is chosen by hand.
+    /// Goes on with whichever comes first, as the controls hide by themselves after five seconds.
+    private func playerOpens(line: UInt = #line) {
+        let list = says("Does not meet the rules"), pause = focused("Pause"), end = Date().addingTimeInterval(10)
+        while Date() < end, !pause.exists {
+            guard list.exists else { continue }
+            press(.select)
+            stands(on: "Play", line: line)
+            press(.select)
+            break
+        }
+        stands(on: "Pause", line: line)
+    }
+
     /// The card in focus; which one comes first depends on what has been watched.
     private func card(line: UInt = #line) -> String {
         let card = app.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true AND label != '' AND label != 'Home'")).firstMatch
@@ -184,13 +198,7 @@ import XCTest
         try open("series/tt7777100")
         see("To library")
         press(.select)
-        // Nothing meets the rules of this episode, so the first source is chosen by hand.
-        if says("Does not meet the rules").waitForExistence(timeout: 3) {
-            press(.select)
-            stands(on: "Play")
-            press(.select)
-        }
-        stands(on: "Pause")
+        playerOpens()
         XCTAssertTrue(says("Pause").waitForNonExistence(timeout: 12), "the controls hide by themselves")
         press(.down)
         stands(on: "Pause")
@@ -215,12 +223,7 @@ import XCTest
         try open("movie/tt1727587")
         see("Cast and crew")
         press(.select)
-        if says("Does not meet the rules").waitForExistence(timeout: 3) {
-            press(.select)
-            stands(on: "Play")
-            press(.select)
-        }
-        stands(on: "Pause")
+        playerOpens()
         // Paused, the controls stay and only the remote moves the film.
         press(.select)
         stands(on: "Play")
@@ -421,12 +424,7 @@ import XCTest
         try open("series/tt7777100")
         see("To library")
         press(.select)
-        if says("Does not meet the rules").waitForExistence(timeout: 3) {
-            press(.select)
-            stands(on: "Play")
-            press(.select)
-        }
-        stands(on: "Pause")
+        playerOpens()
         for _ in 0..<9 where !focused("Watch together").exists { press(.right) }
         stands(on: "Watch together")
         press(.select)
