@@ -3283,7 +3283,7 @@
 "sources_none_match_filter": "Aucune des sources %1$s ne correspond au filtre.",
 "sources_of_total": "%1$s sur %2$s",
 "sources_online_needs_https": "Pour le lire, ouvrez le serveur par son adresse HTTPS.",
-"sources_online_no_protection": "Ce navigateur ne peut pas lire les films protégés.",
+"sources_online_no_protection": "Ce navigateur ne prend pas en charge la protection de cette source. Essayez un autre navigateur ou appareil.",
 "sources_online_off": "Seule une source protégée est proposée. Un administrateur peut les autoriser dans les réglages : %1$s.",
 "sources_only_torrents_after": "ils ne peuvent être ni téléchargés ni lus.",
 "sources_only_torrents_before": "Seuls les torrents sont revenus. Sans jeton Real-Debrid dans",

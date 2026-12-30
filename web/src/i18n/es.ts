@@ -1125,7 +1125,7 @@ export const es: Catalog = {
   "sources.probing": "leyendo las pistas…",
   "sources.onlineOff": "Solo hay una fuente protegida. Un administrador puede permitirlas en los ajustes: {setting}.",
   "sources.onlineNeedsHttps": "Para reproducirlo hay que abrir el servidor por su dirección HTTPS.",
-  "sources.onlineNoProtection": "Este navegador no puede reproducir películas protegidas.",
+  "sources.onlineNoProtection": "Este navegador no admite la protección de esta fuente. Prueba con otro navegador o dispositivo.",
   "sources.localBadge": "Local",
   "sources.localHint": "Ya está en tu biblioteca — se reproduce desde el disco del servidor",
   "sources.localFilter": "Archivos locales",
