@@ -17,9 +17,9 @@ internal fun addonSubtitleLanguages(subtitles: List<AddonSubtitleDto>): List<Str
 
 /**
  * The addon subtitle an automatic choice should move to now that more addon subtitles answered,
- * or null to keep it: nothing shown takes the first language, then the second; the second
- * language, or only the forced lines of the first, give way to a full first-language one. Never
- * over dialogue the viewer already understands.
+ * or null to keep it: nothing shown, or only forced lines, takes the first language, then the
+ * second; the second language gives way to the first. Never over dialogue the viewer already
+ * understands.
  */
 internal fun upgradedAddon(
   current: SubtitleChoice,
@@ -36,13 +36,12 @@ internal fun upgradedAddon(
   fun inLanguage(items: List<AddonSubtitleDto>, language: String) =
     items.firstOrNull { normalizeLanguage(it.lang) == language }
 
-  if (current == SubtitleChoice.Off) {
+  if (current == SubtitleChoice.Off || currentForced) {
     for (language in languages) inLanguage(offered, language)?.let { return it }
     return null
   }
 
   val first = languages.firstOrNull() ?: return null
   val shown = normalizeLanguage(currentLanguage)
-  val worse = shown == languages.getOrNull(1) || (currentForced && shown == first)
-  return if (worse) inLanguage(offered, first) else null
+  return if (shown == languages.getOrNull(1)) inLanguage(offered, first) else null
 }

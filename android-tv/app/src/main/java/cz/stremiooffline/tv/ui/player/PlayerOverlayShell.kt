@@ -305,8 +305,9 @@ fun PlayerOverlayShell(
     if (soundNoticed > 0) {
       keptNotice = KeptNotice.Sound
       delay(SOURCE_REPLACED_MS)
-      if (keptNotice == KeptNotice.Sound) keptNotice = null
     }
+    // Another film counts from the beginning, and the notice belonged to the one before.
+    if (keptNotice == KeptNotice.Sound) keptNotice = null
   }
 
   // The hidden state needs a focus target of its own: the video is not focusable, so without this
@@ -328,10 +329,13 @@ fun PlayerOverlayShell(
   // Play has to take the remote or the D-pad would have nothing to move from.
   var sourcesFocused by remember { mutableStateOf(false) }
   var qualityFocused by remember { mutableStateOf(false) }
+  var soundFocused by remember { mutableStateOf(false) }
   // Read during composition, before Compose applies the removal and its focus event: a control
   // that leaves the row is still seen as focused here even though it is about to lose the remote.
   val sourcesHadFocus = sourcesFocused
   val qualityHadFocus = qualityFocused
+  val soundHadFocus = soundFocused
+  val soundShown = onSound != null && soundLabel != null && skipLabel == null && !modal
   LaunchedEffect(onSources != null) {
     if (onSources == null && sourcesHadFocus) {
       awaitFrame()
@@ -340,6 +344,12 @@ fun PlayerOverlayShell(
   }
   LaunchedEffect(onQuality != null) {
     if (onQuality == null && qualityHadFocus) {
+      awaitFrame()
+      runCatching { playFocus.requestFocus() }
+    }
+  }
+  LaunchedEffect(soundShown) {
+    if (!soundShown && !modal && soundHadFocus) {
       awaitFrame()
       runCatching { playFocus.requestFocus() }
     }
@@ -437,7 +447,8 @@ fun PlayerOverlayShell(
         nextLabel = nextLabel,
         onSkip = if (skipLabel != null) onSkip else null,
         skipLabel = skipLabel.orEmpty(),
-        onSound = if (!modal && skipLabel == null && soundLabel != null) onSound else null,
+        onSound = if (soundShown) onSound else null,
+        onSoundFocus = { soundFocused = it },
         soundLabel = soundLabel.orEmpty(),
         onDiagnostics = onDiagnostics,
         diagnosticsLabel = diagnosticsLabel,

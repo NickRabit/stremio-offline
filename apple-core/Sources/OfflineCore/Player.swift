@@ -134,7 +134,8 @@ public final class PlayerModel {
     private var soundOfferKey: String?
     private var soundOfferTask: Task<Void, Never>?
     private var soundOffersSeen: Set<String> = []
-    private var understanding = false
+    /// Sounds whose answer is on its way to the server.
+    private var understanding: Set<String> = []
     /// Languages and quality a new start of the same film goes on with.
     private var carried: [String: JSON] = [:]
     private var addonIds: JSON = .null
@@ -269,6 +270,8 @@ public final class PlayerModel {
         guard mine == turn, !closed else { return }
         pinged = clock()
         apply(made, at: place, fresh: true)
+        // Some may have come while the server was still preparing the film.
+        upgradeSubtitle()
         keepAlive()
         if let found = try? await client.segments(order.key), mine == turn { segments = Segments(found, duration: duration) }
     }
@@ -351,13 +354,17 @@ public final class PlayerModel {
     private func offer(_ found: [JSON]) {
         addonTracks += found.filter { one in !addonTracks.contains { $0["subtitleId"] == one["subtitleId"] } }
         if findAgain() { return starting || !descriptor.isObject ? () : readSubtitles() }
+        upgradeSubtitle()
+    }
+
+    private func upgradeSubtitle() {
         guard !starting, descriptor.isObject, !isOnline || isNamed, automatic, !understood, let wanted = wantedSubtitles else { return }
         var languages: [String]
         switch subtitle {
         case .off: languages = descriptor["sidecarUrl"].text == nil ? wanted : []
         case .embedded(let index):
             let track = descriptor["subtitleTracks"].items.dropFirst(index).first ?? .null, code = Words.code(track["language"].text)
-            languages = code == wanted.dropFirst().first && code != nil || track["forced"].isTrue && code == wanted[0] ? [wanted[0]] : []
+            languages = track["forced"].isTrue ? wanted : code == wanted.dropFirst().first && code != nil ? [wanted[0]] : []
         case .addon(let id): languages = Words.code(addonTracks.first { $0["subtitleId"].string == id }?["lang"].text) == wanted.dropFirst().first && wanted.count > 1 ? [wanted[0]] : []
         case .sound: languages = []
         }
@@ -1131,8 +1138,10 @@ public final class PlayerModel {
     }
     /// The route cannot name a protected film or a session the server did not issue.
     public var canUnderstandSound: Bool {
-        descriptor.isObject && !isOnline && !id.isEmpty && unnamedSound
+        descriptor.isObject && playingSound.isObject && !isOnline && !id.isEmpty && unnamedSound
     }
+    /// The sound that plays, in the session that plays it.
+    public var soundMark: String { "\(id):\(sound)" }
     public var understandsSound: Bool { playingSound["said"].isTrue }
     /// Neither chosen here nor brought from the start before.
     private var undecided: Bool { automatic && carried["subtitleLanguage"] == nil }
@@ -1182,11 +1191,10 @@ public final class PlayerModel {
         return wanted.lazy.compactMap { embedded($0, forced: true) }.first ?? .off
     }
 
-    public func sayUnderstood(_ understood: Bool) async {
-        let track = sound, mine = turn
-        guard canUnderstandSound, playingSound.isObject, !understanding, !closed else { return }
-        understanding = true
-        defer { understanding = false }
+    public func sayUnderstood(_ understood: Bool, about mark: String? = nil) async {
+        let track = sound, mine = turn, about = soundMark
+        guard canUnderstandSound, mark ?? about == about, !closed, understanding.insert(about).inserted else { return }
+        defer { understanding.remove(about) }
         do {
             try await client.understood(id, track, understood)
         } catch is CancellationError {
@@ -1213,8 +1221,7 @@ public final class PlayerModel {
         descriptor = descriptor.with("audioTracks", .array(tracks))
         if understood { say(texts("player_understand_sound_note"), for: 8) }
         guard undecided, sound == track else { return }
-        await choose(automaticSubtitleChoice())
-        automatic = true
+        await choose(automaticSubtitleChoice(), byItself: true)
     }
 
     public var subtitles: [Track] {
@@ -1290,7 +1297,9 @@ public final class PlayerModel {
         texts.name(ofLanguage: code)
     }
 
-    public func choose(_ track: Track.Kind) async {
+    public func choose(_ track: Track.Kind) async { await choose(track, byItself: false) }
+
+    private func choose(_ track: Track.Kind, byItself: Bool) async {
         switch track {
         case .sound(let index):
             if !isStream, index == sound || engine.takeSound(index) {
@@ -1304,7 +1313,7 @@ public final class PlayerModel {
             await change(["audio": .number(Double(index))]) { [self] in index != sound }
         case .off, .embedded:
             let before = (subtitle, cues, automatic), whole = isRead, tuned = timing
-            (subtitle, automatic) = (track, false)
+            (subtitle, automatic) = (track, byItself)
             (cues, cue, again, isRead) = (Cues(), "", nil, false)
             reading?.cancel()
             if isOnline {
@@ -1329,7 +1338,7 @@ public final class PlayerModel {
             if subtitle == before.0 { cues = before.1 }
             if subtitle == before.0, whole, tuned != .measuring { (isRead, timing) = (true, tuned) } else { readSubtitles() }
         case .addon(let id):
-            automatic = false
+            automatic = byItself
             await take(subtitle: id)
         }
     }

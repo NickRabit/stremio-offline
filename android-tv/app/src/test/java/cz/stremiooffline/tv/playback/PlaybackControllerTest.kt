@@ -3605,6 +3605,73 @@ class PlaybackControllerTest {
   }
 
   @Test
+  fun `an addon that answers while the film is being prepared replaces forced lines`() = runTest {
+    val api = FakeApi().also { it.startDelayMs = 1_000 }
+    api.descriptor = soundDescriptor(
+      audio = """[{"index":0,"language":"de","codec":"ac3","channels":2}]""",
+      subtitles = """[{"index":0,"language":"cs","codec":"subrip","forced":true}]""",
+    )
+    val controller = PlaybackController(api, backgroundScope, { 0L }, subtitlesCapabilities())
+    controller.start("src", "file:a", "A", "a", resume = false, audioPreference = "cs", subtitlePreference = "cs")
+    runCurrent()
+    controller.offerSubtitles("file:a", listOf(czechAddon))
+    advanceTimeBy(1_100)
+    runCurrent()
+    assertEquals(SubtitleChoice.Addon("sid"), controller.state.value.subtitle)
+  }
+
+  private val twoSounds = """[{"index":0,"codec":"ac3","channels":2},{"index":1,"codec":"ac3","channels":2}]"""
+
+  @Test
+  fun `an answer belongs to the sound it was given for`() = runTest {
+    val api = FakeApi().also { it.descriptor = soundDescriptor(audio = twoSounds) }
+    val controller = PlaybackController(api, backgroundScope, { 0L }, subtitlesCapabilities())
+    controller.start("src", "file:a", "A", "a", resume = false, subtitlePreference = "cs")
+    runCurrent()
+    val first = controller.state.value.soundMark
+    controller.selectAudio(1)
+    runCurrent()
+    controller.sayUnderstood(true, first)
+    runCurrent()
+    assertTrue(api.understood.isEmpty())
+  }
+
+  @Test
+  fun `a slow answer about one sound does not hold the next one`() = runTest {
+    val api = FakeApi().also { it.descriptor = soundDescriptor(audio = twoSounds); it.understoodGate = CompletableDeferred() }
+    val controller = PlaybackController(api, backgroundScope, { 0L }, subtitlesCapabilities())
+    controller.start("src", "file:a", "A", "a", resume = false, subtitlePreference = "cs")
+    runCurrent()
+    controller.sayUnderstood(true)
+    runCurrent()
+    controller.selectAudio(1)
+    runCurrent()
+    controller.sayUnderstood(true)
+    controller.sayUnderstood(true)
+    runCurrent()
+    assertEquals(listOf(0, 1), api.understood.map { it.second })
+  }
+
+  @Test
+  fun `a refused change of source leaves the question of the film that stays able to answer`() = runTest {
+    val api = FakeApi().also { it.descriptor = soundDescriptor() }
+    val controller = PlaybackController(api, backgroundScope, { 0L }, subtitlesCapabilities())
+    controller.start("src", "file:a", "A", "a", resume = false, subtitlePreference = "cs")
+    runCurrent()
+    controller.onPlayerReady()
+    controller.onPlaying()
+    controller.onPlayerPosition(5.0)
+    api.failStart = true
+    controller.switchSource("other")
+    runCurrent()
+    assertTrue(controller.state.value.switchKept != 0)
+    assertTrue(controller.state.value.offersSound)
+    controller.sayUnderstood(true)
+    runCurrent()
+    assertEquals(SubtitleChoice.Off, controller.state.value.subtitle)
+  }
+
+  @Test
   fun `saying it posts the sound and the answer, turns the automatic subtitle off and keeps a forced one`() = runTest {
     val plainApi = FakeApi().also { it.descriptor = soundDescriptor() }
     val plain = PlaybackController(plainApi, backgroundScope, { 0L }, subtitlesCapabilities())

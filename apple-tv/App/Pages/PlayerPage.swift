@@ -229,7 +229,7 @@ struct PlayerPage: View {
         case .click:
             if offersOther { panel = .sources }
             else if player.skip != nil { player.takeSkip() }
-            else if player.offersSound { Task { await player.sayUnderstood(true) } }
+            else if player.offersSound { player.tell(understood: true) }
             else { show() }
         }
     }
@@ -301,7 +301,7 @@ struct PlayerPage: View {
                     if let skip = player.skip { round(.skip, skip.label, skip.label) { player.takeSkip(); focus = .play; touched += 1 } }
                     else if player.offersSound, panel == nil {
                         round(.understand, texts("player_understand_sound"), texts("player_understand_sound")) {
-                            Task { await player.sayUnderstood(true) }
+                            player.tell(understood: true)
                         }
                     }
                     round(.facts, "i", texts("diag_title")) { panel = .facts }
@@ -548,6 +548,14 @@ struct PanelList<Place: Hashable, Inside: View>: View {
     }
 }
 
+private extension PlayerModel {
+    /// The answer is about the sound that played when the button was pressed.
+    func tell(understood: Bool) {
+        let mark = soundMark
+        Task { await sayUnderstood(understood, about: mark) }
+    }
+}
+
 private struct TracksPanel: View {
     enum Place: Hashable { case track(PlayerModel.Track.Kind), understand, more, timing, delay }
     let player: PlayerModel
@@ -566,7 +574,7 @@ private struct TracksPanel: View {
                         texts("player_understand_sound"),
                         under: "\(texts(player.understandsSound ? "tv_on" : "tv_off")) · \(texts("player_understand_sound_note"))",
                         selected: player.understandsSound,
-                    ) { Task { await player.sayUnderstood(!player.understandsSound) } }
+                    ) { player.tell(understood: !player.understandsSound) }
                         .focused(focus, equals: .understand)
                 }
                 Text(texts("player_subtitles")).type(12, .bold, .muted).padding(.top, 6.dp)
