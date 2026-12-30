@@ -1122,6 +1122,23 @@ describe("keeping the search text and scroll when the page changes", () => {
     await expect(leave()).resolves.toEqual({ busy: false, stand: { view: "search", query } });
   });
 
+  it("stays on Search while another field holds text nobody sent", async () => {
+    state.searchEverywhere = true;
+    phoneBridge();
+    await render("/?open=search");
+    await until(() => host.querySelector("[data-search-input]") !== null, "Search page");
+    await type(host.querySelector<HTMLInputElement>("[data-search-input]")!, "heat");
+    const other = document.createElement("div");
+    const { createRoot } = await import("react-dom/client");
+    const { useUnsavedDraft } = await import("./unsaved-drafts");
+    const Other = () => { useUnsavedDraft(true, "mine"); return null; };
+    const root = createRoot(other);
+    await act(async () => { root.render(<Other/>); });
+    await expect(leave()).resolves.toMatchObject({ busy: true });
+    await act(async () => { root.unmount(); });
+    await expect(leave()).resolves.toMatchObject({ busy: false });
+  });
+
   it.each([
     ["Favourites and its filter", "/?open=favorites&filter=series", { view: "favorites", filter: "series" }],
     ["Continue watching and its filter", "/?open=resume&filter=movies", { view: "resume", filter: "movies" }],

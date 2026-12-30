@@ -171,6 +171,7 @@ final class PocketSyncTests: XCTestCase {
         for (at, kept) in [("2026-01-03T00:00:00.000Z", 40.0), ("2026-01-01T00:00:00.000Z", 10.0)] {
             let server = FakeServer(), store = store()
             allowComparison(server)
+            store.write("asked", .null)
             try ready(store)
             var saved = store.titles[0]
             saved["about"] = [:]
@@ -187,6 +188,105 @@ final class PocketSyncTests: XCTestCase {
             XCTAssertTrue(store.read("progress")["file:Films/Film.mp4"].isNull)
             keeper.retire()
         }
+    }
+
+    private func readyUnknown(_ store: PocketStore) throws -> PocketTitle {
+        try ready(store)
+        var saved = store.titles[0]
+        saved["about"] = [:]
+        saved["identity"] = ["path": "Films/Film.mp4", "match": "none", "bound": .null]
+        store.put(saved)
+        return saved
+    }
+
+    private static let matched: JSON = ["path": "Films/Film.mp4", "match": "matched", "bound": ["type": "movie", "id": "tt1"]]
+
+    func testAPlaceStaysReachableWhenTheRecordOfAMatchedFilmCannotBeWritten() async throws {
+        let server = FakeServer(), store = store()
+        allowComparison(server)
+        let saved = try readyUnknown(store), folder = store.file(saved).deletingLastPathComponent().path(percentEncoded: false)
+        store.write("progress", ["file:Films/Film.mp4": ["position": 40, "duration": 100, "updatedAt": "2026-01-02T00:00:00.000Z"]])
+        server.on("GET /api/library/identity", Self.matched)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder) }
+        let keeper = keeper(store, server, clock: Clock())
+
+        _ = await keeper.meet()
+        keeper.retire()
+
+        for one in [store, PocketStore(root, server: "http://tv.test:8090", account: "ada-1")] {
+            let key = try XCTUnwrap(one.titles.first).progressKey
+            XCTAssertEqual(one.read("progress")[key]["position"], 40, key)
+        }
+    }
+
+    func testAPlaceAskedForUnderTheFormerNameIsKeptUnderTheNewOne() async throws {
+        let server = FakeServer(), store = store()
+        allowComparison(server)
+        var saved = try readyUnknown(store)
+        let row: JSON = ["position": 40, "duration": 100, "updatedAt": "2026-01-02T00:00:00.000Z"], line = "GET /api/progress/file:Films/Film.mp4"
+        server.on(line, row)
+        server.on("GET /api/progress/movie:tt1", .null)
+        server.hold(line)
+        let keeper = keeper(store, server, clock: Clock())
+
+        async let read: Void = keeper.refreshPlace("file:Films/Film.mp4")
+        while !server.lines.contains(line) { await Task.yield() }
+        saved["identity"] = Self.matched
+        store.put(saved)
+        server.release(line)
+        await read
+
+        XCTAssertEqual(store.read("progress").fields?.keys.sorted(), ["movie:tt1"])
+        XCTAssertEqual(store.read("progress")["movie:tt1"]["position"], 40)
+        keeper.retire()
+    }
+
+    func testAPlaceGoesAlongWhenOnlyTheLibraryTellsTheName() async throws {
+        let server = FakeServer(), store = store()
+        allowComparison(server)
+        var saved = try readyUnknown(store)
+        saved["about"] = .null
+        store.put(saved)
+        store.write("progress", ["file:Films/Film.mp4": ["position": 40, "duration": 100, "updatedAt": "2026-01-02T00:00:00.000Z"]])
+        server.on("GET /api/library/browse") { request in
+            let row: JSON = request.url!.absoluteString.contains("path=")
+                ? ["kind": "file", "path": "Films/Film.mp4", "label": "Film", "titleType": "movie", "titleId": "tt1"] : ["kind": "folder", "path": "Films", "name": "Films"]
+            return Reply(status: 200, body: JSON.object(["items": [row], "total": 1]).data)
+        }
+        let keeper = keeper(store, server, clock: Clock())
+
+        _ = await keeper.meet()
+
+        XCTAssertEqual(store.titles.first?.progressKey, "movie:tt1")
+        XCTAssertEqual(store.read("progress").fields?.keys.sorted(), ["movie:tt1"])
+        keeper.retire()
+    }
+
+    func testEveryUnknownFilmHasItsTurnAlsoAfterTheAppStartsAgain() async throws {
+        let server = FakeServer(), store = store(), clock = Clock()
+        allowComparison(server)
+        for number in 0..<25 {
+            var title = PocketTitle(path: "Films/\(number).mp4", addedAt: "2026-01-01T00:00:\(10 + number).000Z")
+            title["trail"] = [["kind": "file", "path": .string(title.path), "label": "Film"]]
+            title["about"] = [:]
+            title.state = .ready
+            _ = try store.prepare(title.id)
+            try Data(count: 1).write(to: store.file(title))
+            store.put(title)
+        }
+        let asked = Box<Set<String>>([])
+        server.on("GET /api/library/identity") { request in
+            asked.value.insert(request.url!.absoluteString)
+            return Reply(status: 200, body: JSON.object(["match": "none", "bound": .null]).data)
+        }
+        for _ in 0..<2 {
+            let keeper = keeper(store, server, clock: clock)
+            _ = await keeper.meet()
+            keeper.retire()
+            clock.now += 3600
+        }
+        XCTAssertEqual(asked.value.count, 25)
     }
 
     func testAFilmTheServerCannotTellAboutIsNotAskedForAtEveryComparison() async throws {

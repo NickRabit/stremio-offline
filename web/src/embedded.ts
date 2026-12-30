@@ -275,6 +275,7 @@ function followScroll(
   let stopped = false;
   let frame: number | null = null;
   let timer = 0;
+  let asked = 0;
   const events = ["touchstart", "wheel", "scroll", "keydown"];
   const stop = () => {
     if (stopped) return;
@@ -283,6 +284,10 @@ function followScroll(
     window.clearTimeout(timer);
     for (const event of events) window.removeEventListener(event, stop);
   };
+  const wait = () => {
+    window.clearTimeout(timer);
+    timer = window.setTimeout(stop, 3_000);
+  };
   const check = () => {
     if (stopped) return;
     const now = currentPlace();
@@ -290,15 +295,22 @@ function followScroll(
       stop();
       return;
     }
-    if (document.documentElement.scrollHeight - window.innerHeight >= top) {
+    const height = document.documentElement.scrollHeight;
+    if (height - window.innerHeight >= top) {
       stop();
       window.scrollTo(0, top);
       return;
     }
+    const more = document.querySelector<HTMLButtonElement>(".load-more button");
+    if (more && asked !== height) {
+      asked = height;
+      wait();
+      more.click();
+    }
     frame = requestAnimationFrame(check);
   };
   for (const event of events) window.addEventListener(event, stop, { passive: true });
-  timer = window.setTimeout(stop, 3_000);
+  wait();
   check();
   return stop;
 }
@@ -311,6 +323,7 @@ export function useAppStand(options: AppStandOptions): void {
   const list = options.place?.list;
   const filter = options.place?.filter;
   useEffect(() => {
+    if (!insideApp()) return;
     let used = false;
     let typedHere = false;
     let moved = false;

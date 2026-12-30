@@ -2060,7 +2060,7 @@ export function App() {
   leaveBusy.current = () => {
     const interactions = blockingInteractions();
     return interactions.player || interactions.dialog
-      || (interactions.drafts && !(view === "search" && !catalogueDetail));
+      || hasUnsavedDrafts(view === "search" && !catalogueDetail ? searchEverywhere.draftId : undefined);
   };
   const hasNewInteraction = (before: ReturnType<typeof blockingInteractions>) => {
     const now = blockingInteractions();

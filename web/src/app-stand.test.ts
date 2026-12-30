@@ -38,6 +38,7 @@ const advance = async (milliseconds: number) => {
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.useFakeTimers();
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue("StremioOfflinePhone/0.9.44");
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
     setTimeout(() => callback(performance.now()), 16));
   vi.stubGlobal("cancelAnimationFrame", (handle: number) => clearTimeout(handle));
@@ -148,6 +149,30 @@ describe("taking the page stand", () => {
     height = 900;
     await advance(100);
     expect(scrollTo).not.toHaveBeenCalled();
+  });
+
+  it("asks for more of the list until the place is there, once for every length", async () => {
+    let height = 600;
+    viewport(() => height);
+    await mount({ view: "favorites" });
+    const more = document.createElement("div");
+    more.className = "load-more";
+    const button = more.appendChild(document.createElement("button"));
+    const load = vi.fn();
+    button.onclick = load;
+    host.after(more);
+    take({ view: "favorites", top: 1_000 });
+    await advance(2_000);
+    expect(load).toHaveBeenCalledTimes(1);
+    height = 1_200;
+    await advance(100);
+    expect(load).toHaveBeenCalledTimes(2);
+    await advance(1_500);
+    height = 1_800;
+    await advance(100);
+    more.remove();
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(scrollTo.mock.calls).toEqual([[0, 1_000]]);
   });
 
   it("gives up after three seconds", async () => {
