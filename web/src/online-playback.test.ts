@@ -72,7 +72,21 @@ describe("offering online films", () => {
     vi.stubGlobal("isSecureContext", true);
     expect(noticeText(online())).toBe(en["sources.onlineNoProtection"]);
     vi.stubGlobal("isSecureContext", false);
+    vi.stubGlobal("navigator", {});
     expect(noticeText(online())).toBe(en["sources.onlineNeedsHttps"]);
+  });
+
+  it("sends to HTTPS only where that would help", async () => {
+    vi.stubGlobal("isSecureContext", false);
+    const only = (drm: OnlineDrm) => online({ online: { ...online().online!, drm: [drm] } });
+    // Safari keeps its protection on plain HTTP, and has no Widevine at any address.
+    supports("com.apple.fps");
+    const [refused] = await offerOnline([only("widevine")]);
+    expect(noticeText(refused!)).toBe(en["sources.onlineNoProtection"]);
+    // Chrome hides Widevine there, and has no FairPlay at any address.
+    vi.stubGlobal("navigator", {});
+    expect(noticeText(only("widevine"))).toBe(en["sources.onlineNeedsHttps"]);
+    expect(noticeText(only("fairplay"))).toBe(en["sources.onlineNoProtection"]);
   });
 
   it("names the switch, not the browser, while the server plays no such films", async () => {

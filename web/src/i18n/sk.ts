@@ -1127,7 +1127,7 @@ export const sk: Catalog = {
   "sources.probing": "čítanie stôp…",
   "sources.onlineOff": "Ponúka len chránený zdroj. Správca ich povolí v nastaveniach: {setting}.",
   "sources.onlineNeedsHttps": "Na prehranie treba otvoriť server cez adresu HTTPS.",
-  "sources.onlineNoProtection": "Tento prehliadač nevie prehrať chránené filmy.",
+  "sources.onlineNoProtection": "Tento prehliadač nepodporuje ochranu tohto zdroja. Skúste iný prehliadač alebo zariadenie.",
   "sources.localBadge": "Lokálne",
   "sources.localHint": "Už je vo vašej knižnici — prehráva sa z disku servera",
   "sources.localFilter": "Lokálne súbory",

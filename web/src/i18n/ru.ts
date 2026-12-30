@@ -1127,7 +1127,7 @@ export const ru: Catalog = {
   "sources.probing": "чтение дорожек…",
   "sources.onlineOff": "Доступен только защищённый источник. Администратор может разрешить их в настройках: {setting}.",
   "sources.onlineNeedsHttps": "Для просмотра откройте сервер по адресу HTTPS.",
-  "sources.onlineNoProtection": "Этот браузер не воспроизводит защищённые фильмы.",
+  "sources.onlineNoProtection": "Этот браузер не поддерживает защиту этого источника. Попробуйте другой браузер или устройство.",
   "sources.localBadge": "Локальный",
   "sources.localHint": "Уже в вашей библиотеке — воспроизводится с диска сервера",
   "sources.localFilter": "Локальные файлы",
