@@ -226,12 +226,19 @@ Chromium for the Mac. The app would carry two FFmpegs, and security fixes of bot
 
 ### Signing and notarising
 
-A Developer ID certificate exists since 2026-12-29. The workflow `desktop-release.yml` signs and notarises the
-Electron app by hand and has never run. It waits for the certificate as a repository secret and for the API key under the
-names it expects.
+A Developer ID certificate exists since 2026-12-29. **The app for distribution is built, signed and notarised on the
+owner's Mac with one command**, as the owner decided the same day:
+
+- The certificate stays in the keychain of that Mac. GitHub does not get it.
+- GitHub often has no Mac free, so a release does not wait for one.
+- There is no runner of our own, because the repository is public.
+- Notarising needs an API key of its own, not the one for TestFlight.
+
+The workflow `desktop-release.yml` was written for signing on GitHub and has never run. It does not fit this decision
+as it stands.
 
 **This does not have to wait for the native app.** Signing today's Electron app removes the detour through *System
-Settings* on first launch now, and tries the certificate, the key and the runner before the new app needs them.
+Settings* on first launch now, and tries the certificate, the key and the command before the new app needs them.
 
 For the native app every program inside is signed from the inside out with the hardened runtime and a timestamp: Node, FFmpeg,
 FFprobe, the updater, the frameworks, then the app.
@@ -297,8 +304,8 @@ Every slice ends in something that can be used or decided. Electron ships until 
 1. **The server inside:** start, stop, crash, restart, sharing, sleep, quit with a question, login item, choosing
    folders, setup and settings with the shell's own pages, ten languages, **Reset this Mac**, **Recover an account**.
 2. **Servers elsewhere:** saved servers, the Server menu, saving a file, sign-in through Cloudflare Access.
-3. **Moving over and updating:** taking over the Electron folder, the copy aside, Sparkle, signing in the release
-   workflow. The first version for others, a preview beside the Electron app and on a copy of its data.
+3. **Moving over and updating:** taking over the Electron folder, the copy aside, Sparkle, building and signing with
+   one command on the owner's Mac. The first version for others, a preview beside the Electron app and on a copy of its data.
 4. **Films for a trip** from another server: the pocket, transfers, *In this Mac*, moving to it when the server is away.
    This is what the owner asked for. It comes fourth because it needs the second and is worth little in an app nobody can
    install. If the trip is urgent, it can go before the third for the owner's own Mac.
@@ -317,7 +324,7 @@ On 2026-12-30:
 | Films kept from the NAS and the Mac's own library | Apart; one is chosen in the Server menu |
 | The NAS does not answer | The kept films open instead of the Mac's own server, when something is kept |
 | Updates | Installed after a click, never during a film or a download |
-| Signing today's Electron app | Now, as a task of its own |
+| Signing today's Electron app | Now, as a task of its own, on the owner's Mac |
 
 These follow from the approved direction and were not asked one by one. The owner may still change them:
 
