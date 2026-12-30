@@ -1721,6 +1721,8 @@ export const cs: Catalog = {
   "pocket.asOf": "Stav k {when}",
   "pocket.notCopied": "Tahle stránka se ze serveru zkopíruje, až bude aplikace příště připojená.",
   "pocket.notSaved": "Není uloženo v tomto zařízení",
+  "pocket.pickEpisode": "Vybrat díl",
+  "pocket.cachedEpisodes": "Zobrazují se jen známé díly, které ještě nemáte v zařízení ani ve frontě. Po připojení se stáhne jen vybraný díl.",
   "pocket.later": "Stáhnout, až bude server",
   "pocket.waitsForServer": "Čeká na server",
   "pocket.episodesHere": { one: "{count} díl tady", few: "{count} díly tady", other: "{count} dílů tady" },

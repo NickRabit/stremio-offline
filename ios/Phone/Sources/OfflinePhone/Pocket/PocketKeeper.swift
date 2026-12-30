@@ -799,6 +799,11 @@ public enum PocketNews: Sendable {
                 known[path] = [title]
                 fresh.append(title)
             case "catalogue":
+                if request["later"].isTrue, request["type"].text == "series" {
+                    guard let id = request["id"].text, let part = PocketRule.Part(request),
+                          let video = request["videoId"].text, request["sourceId"].isNull, request["remote"].isNull,
+                          store.episodeChoices(id).contains(part.json.with("videoId", .string(video))) else { continue }
+                }
                 let request = apart(request, from: &held)
                 var title = catalogueWaiting(request, at: at)
                 title["wish"] = request
@@ -1237,6 +1242,18 @@ public enum PocketNews: Sendable {
     private func prepared(_ asked: PocketTitle) async throws -> PocketTitle? {
         var title = asked
         var supplied: (source: JSON, subtitles: [JSON])?
+        var verifiedMeta: JSON?
+        let wish = title["wish"]
+        if wish["later"].isTrue, wish["type"].text == "series" {
+            let meta = try await catalogueMeta(wish)
+            guard alive(title.id) else { throw Gone() }
+            guard let id = wish["id"].text, let part = PocketRule.Part(wish),
+                  let choices = PocketStore.episodeChoices(in: meta, of: id, at: PocketServer.stamp(now())),
+                  choices.contains(part.json.with("videoId", wish["videoId"])) else {
+                throw ApiError(404, "err.noMatchingSource")
+            }
+            verifiedMeta = meta
+        }
         if isCatalogue(title), !title["wish"]["remote"].isNull, title["wish"]["sourceId"].text == nil {
             let source = try await ownVersion(title["wish"]["remote"])
             guard alive(title.id) else { throw Gone() }
@@ -1280,7 +1297,7 @@ public enum PocketNews: Sendable {
             stream = stream.with("sourceId", .string(stream["sourceId"].text ?? title["wish"]["sourceId"].words))
             supplied = (stream, answer["subtitles"].items)
         }
-        let draft = try await draft(title, supplied: supplied)
+        let draft = try await draft(title, supplied: supplied, verifiedMeta: verifiedMeta)
         guard alive(title.id) else { throw Gone() }
         let sourceId = draft.source["sourceId"].words
         let name = draft.trail.last?["label"].text ?? draft.title.name
@@ -1305,10 +1322,11 @@ public enum PocketNews: Sendable {
         }
     }
 
-    private func draft(_ title: PocketTitle, supplied: (source: JSON, subtitles: [JSON])?) async throws -> Draft {
+    private func draft(_ title: PocketTitle, supplied: (source: JSON, subtitles: [JSON])?, verifiedMeta: JSON?) async throws -> Draft {
         if isCatalogue(title) {
             let request = title["wish"]
-            let meta = try await catalogueMeta(request)
+            let meta: JSON
+            if let verifiedMeta { meta = verifiedMeta } else { meta = try await catalogueMeta(request) }
             let trail = syntheticTrail(request, meta: meta)
             let source: JSON, inputs: [JSON]
             if let supplied {
@@ -1473,6 +1491,7 @@ public enum PocketNews: Sendable {
         }
         var meta = known.isNull || !language.isEmpty ? try await asked("/api/meta" + Self.parts(type, id)) : known
         if meta.isNull { meta = known }
+        if !retired, type == "series" { store.rememberEpisodes(meta, of: id, at: PocketServer.stamp(now())) }
         let extras = try await asked("/api/meta" + Self.parts(type, id) + "/extras")
         var about: [String: JSON] = [:]
         if case .object(let fields) = meta {

@@ -1,6 +1,6 @@
 import type { KeepRequest } from "./embedded";
 import { isComing, pocketTitleOf, pocketTitlesUnder, type PocketTarget, type PocketTitle } from "./pocket";
-import type { FavoriteItem, ListItemView, PocketHere } from "./types";
+import type { FavoriteItem, ListItemView, PocketEpisode, PocketHere } from "./types";
 
 const catalogueFilm = (id: string, title: string, year?: string): KeepRequest => {
   const parsed = year && /^\d{4}/.test(year) ? Number(year.slice(0, 4)) : undefined;
@@ -40,6 +40,26 @@ export function pocketLaterTarget(request: KeepRequest): PocketTarget | undefine
   if (request.type !== "movie") return undefined;
   if ("remote" in request && request.remote) return { type: "movie", remote: `${request.remote.libraryId}/${request.remote.itemId}` };
   return request.id ? { type: "movie", id: request.id } : undefined;
+}
+
+export interface LaterShow { id: string; name: string; episodes: PocketEpisode[] }
+
+export function laterShow(titles: readonly PocketTitle[] | null, item: FavoriteItem | ListItemView): LaterShow | undefined {
+  if ("kind" in item && item.kind !== "catalog") return;
+  if (item.type !== "series" || !item.episodeChoices?.length) return;
+  const kept = new Set((titles ?? []).filter((row) => row.titleType === "series" && row.titleId === item.id && row.state !== "failed")
+    .map((row) => `${row.season}:${row.episode}`));
+  const episodes = item.episodeChoices.filter(({ season, episode, videoId }) => Number.isSafeInteger(season) && season >= 0
+    && Number.isSafeInteger(episode) && episode > 0 && videoId?.trim() && !kept.has(`${season}:${episode}`))
+    .sort((a, b) => a.season - b.season || a.episode - b.episode);
+  return episodes.length ? { id: item.id, name: item.name, episodes } : undefined;
+}
+
+export function laterEpisode(show: LaterShow, videoId: string): KeepRequest | undefined {
+  const part = show.episodes.find((row) => row.videoId === videoId);
+  if (!part) return;
+  return { kind: "catalogue", type: "series", id: show.id, title: show.name, season: part.season,
+    episode: part.episode, videoId: part.videoId, later: true };
 }
 
 export interface PocketLaterState {

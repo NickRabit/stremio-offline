@@ -1652,6 +1652,8 @@ export const pl: Catalog = {
   "pocket.asOf": "Stan na {when}",
   "pocket.notCopied": "Ta strona zostanie skopiowana z serwera przy następnym połączeniu aplikacji.",
   "pocket.notSaved": "Nie zapisano na tym urządzeniu",
+  "pocket.pickEpisode": "Wybierz odcinek",
+  "pocket.cachedEpisodes": "Widać tylko znane odcinki, których nie ma na urządzeniu ani w kolejce. Po połączeniu zostanie pobrany tylko wybrany odcinek.",
   "pocket.later": "Pobierz, gdy serwer wróci",
   "pocket.waitsForServer": "Czeka na serwer",
   "pocket.episodesHere": { one: "{count} odcinek tutaj", few: "{count} odcinki tutaj", many: "{count} odcinków tutaj", other: "{count} odcinka tutaj" },

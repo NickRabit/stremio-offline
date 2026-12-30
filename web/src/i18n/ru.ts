@@ -1652,6 +1652,8 @@ export const ru: Catalog = {
   "pocket.asOf": "Состояние на {when}",
   "pocket.notCopied": "Эта страница скопируется с сервера при следующем подключении приложения.",
   "pocket.notSaved": "Не сохранено на этом устройстве",
+  "pocket.pickEpisode": "Выбрать серию",
+  "pocket.cachedEpisodes": "Показаны только известные серии, которых нет на устройстве и в очереди. После подключения загрузится только выбранная серия.",
   "pocket.later": "Скачать, когда сервер вернётся",
   "pocket.waitsForServer": "В ожидании сервера",
   "pocket.episodesHere": { one: "{count} эпизод здесь", few: "{count} эпизода здесь", many: "{count} эпизодов здесь", other: "{count} эпизода здесь" },

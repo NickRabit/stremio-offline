@@ -1722,6 +1722,8 @@ export const en = {
   "pocket.asOf": "As of {when}",
   "pocket.notCopied": "This page is copied from the server the next time the app is connected.",
   "pocket.notSaved": "Not saved in this device",
+  "pocket.pickEpisode": "Choose episode",
+  "pocket.cachedEpisodes": "Only known episodes missing from this device and its queue are shown. Only the episode you choose will download when the server returns.",
   "pocket.later": "Download when the server is back",
   "pocket.waitsForServer": "Waits for the server",
   "pocket.episodesHere": { one: "{count} episode here", other: "{count} episodes here" },
