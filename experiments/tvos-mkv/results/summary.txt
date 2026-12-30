@@ -1,0 +1,40 @@
+
+usual     Clocked/hd-aac.mp4   usual direct  null
+  first frame ms: median 52  p95 398  max 398  n 5  missing 0  started elsewhere than at 0: none
+  move ms:        median 106  p95 154  max 170  n 20  missing 0
+
+usual     Clocked/hd-aac.mkv   usual remux  {"audio":true,"video":true}
+  first frame ms: median 269  p95 386  max 386  n 6  missing 0  started elsewhere than at 0: 22 s, 2 s, 24 s, 6 s, 14 s
+  move ms:        median 722  p95 812  max 911  n 20  missing 0
+  watched 60 s: frames 1441, missed 0, longest pause 66 ms, client cpu 4.4 s, client peak 127 MB
+    server cpu 3.4 s + video copy, audio copy: 1x 1.5 s, wrote 271 MB; folder peak 273 MB, left 0 MB; sent to the player 170 MB
+
+candidate Clocked/hd-aac.mkv   candidate direct loopback/sdr/streamCopy null
+  first frame ms: median 136  p95 476  max 476  n 6  missing 0  started elsewhere than at 0: none
+  move ms:        median 86  p95 188  max 249  n 20  missing 0
+  watched 60 s: frames 1441, missed 0, longest pause 52 ms, client cpu 4.4 s, client peak 110 MB
+    server cpu 2.1 s + no FFmpeg; folder peak 0 MB, left 0 MB; sent to the player 229 MB
+
+usual     Clocked/uhd-eac3.mkv   usual remux  {"audio":true,"video":true}
+  first frame ms: median 206  p95 515  max 515  n 6  missing 0  started elsewhere than at 0: 2 s, 4 s
+  move ms:        median 684  p95 901  max 909  n 20  missing 0
+  watched 60 s: frames 1441, missed 0, longest pause 50 ms, client cpu 4.7 s, client peak 304 MB
+    server cpu 7.0 s + video copy, audio copy: 1x 7.5 s, wrote 1028 MB; folder peak 1030 MB, left 0 MB; sent to the player 642 MB
+
+candidate Clocked/uhd-eac3.mkv   candidate direct loopback/hdr10/streamCopy null
+  first frame ms: median 77  p95 416  max 416  n 6  missing 0  started elsewhere than at 0: none
+  move ms:        median 147  p95 368  max 478  n 20  missing 0
+  watched 60 s: frames 1441, missed 0, longest pause 52 ms, client cpu 5.8 s, client peak 203 MB
+    server cpu 3.0 s + no FFmpeg; folder peak 0 MB, left 0 MB; sent to the player 721 MB
+
+usual     Clocked/uhd-dts.mkv   usual remux  {"audio":false,"video":true}
+  first frame ms: median 262  p95 430  max 430  n 6  missing 0  started elsewhere than at 0: none
+  move ms:        median 716  p95 860  max 942  n 20  missing 0
+  watched 60 s: frames 1441, missed 0, longest pause 55 ms, client cpu 5.3 s, client peak 302 MB
+    server cpu 9.1 s + video copy, audio aac: 1x 20.2 s, wrote 1012 MB; folder peak 1023 MB, left 0 MB; sent to the player 638 MB
+
+candidate Clocked/uhd-dts.mkv   candidate direct loopback/hdr10/bridged null
+  first frame ms: median 89  p95 546  max 546  n 6  missing 0  started elsewhere than at 0: none
+  move ms:        median 155  p95 389  max 402  n 20  missing 0
+  watched 60 s: frames 1441, missed 0, longest pause 52 ms, client cpu 6.9 s, client peak 204 MB
+    server cpu 3.6 s + no FFmpeg; folder peak 0 MB, left 0 MB; sent to the player 728 MB

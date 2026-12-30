@@ -1,0 +1,5 @@
+redirect-host: plays on candidate at 2.521021125
+  tells: The candidate gave up unreadable
+  tells: Usual engine triedBefore
+  left the candidate after 0.2723349166335538 s, picture after 0.35690420831087977 s at 118.0 s (asked 120), on usual, mode remux, trouble none, candidate state idle, its player gone
+  then picture/player at ["120.00/120.02", "120.50/120.52", "121.00/121.02"]  while in trouble {"mode":"redirect-host","hits":1,"open":0,"foreign":[{"host":"127.0.0.1:28449","headers":["accept","accept-encoding","accept-language","cache-control","connection","host","range","user-agent"],"cookie":false,"range":"bytes=176268135-209822566"}]}

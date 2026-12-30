@@ -1,0 +1,5 @@
+busy: plays on candidate at 2.521019168
+  tells: The candidate gave up stalled
+  tells: Usual engine triedBefore
+  left the candidate after 15.23438295838423 s, picture after 15.312183833331801 s at 118.0 s (asked 120), on usual, mode remux, trouble none, candidate state idle, its player gone
+  then picture/player at ["120.00/120.02", "120.50/120.52", "121.00/121.02", "121.50/121.52"]  while in trouble {"mode":"busy","hits":3,"open":0,"foreign":[]}

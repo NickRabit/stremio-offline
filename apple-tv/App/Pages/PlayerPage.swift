@@ -3,11 +3,17 @@ import OfflineCore
 import OfflineEngine
 import SwiftUI
 import UIKit
+#if MKV_TRIAL
+import MkvTrial
+#endif
 
 struct PlayerPage: View {
     @Environment(Session.self) private var session
     @Environment(\.dismiss) private var dismiss
     @State private var engine: SystemEngine
+    #if MKV_TRIAL
+    @State private var trial: Trial
+    #endif
     @State private var player: PlayerModel
     @State private var title: TitleModel
     private let run: Shuffle?
@@ -39,16 +45,36 @@ struct PlayerPage: View {
         _fills = State(initialValue: session.client.device[.pictureFill] == "1")
         _zoom = State(initialValue: min(150, max(100, session.client.device[.pictureZoom].flatMap(Int.init) ?? 100)))
         _engine = State(initialValue: engine)
-        _player = State(initialValue: PlayerModel(session.client, engine, order, preferences: session.preferences, session.texts,
-                                                  capabilities: SystemEngine.capabilities(prefersConversion: session.client.device[.serverConversion] == "1")))
+        #if MKV_TRIAL
+        let trial = Trial(engine, session.client)
+        _trial = State(initialValue: trial)
+        let door: Engine = trial.door
+        #else
+        let door: Engine = engine
+        #endif
+        let player = PlayerModel(session.client, door, order, preferences: session.preferences, session.texts,
+                                 capabilities: SystemEngine.capabilities(prefersConversion: session.client.device[.serverConversion] == "1"))
+        #if MKV_TRIAL
+        player.detour = trial.door
+        #endif
+        _player = State(initialValue: player)
     }
 
     private var texts: Texts { session.texts }
+    private var engineFacts: [PlayerModel.Fact] {
+        #if MKV_TRIAL
+        if trial.isOnCandidate { return trial.facts }
+        #endif
+        return engine.facts
+    }
 
     var body: some View {
         ZStack {
             Color.black
             Picture(player: engine.player, fills: fills).scaleEffect(Double(zoom) / 100)
+            #if MKV_TRIAL
+            if trial.isOnCandidate, let candidate = trial.candidate { TrialPicture(candidate: candidate, fills: fills).scaleEffect(Double(zoom) / 100) }
+            #endif
             if player.trouble == nil, !controls, !asking {
                 // With the controls hidden the whole screen takes the remote.
                 RemoteCatcher(vertical: true) { press($0) }.focused($focus, equals: .picture).onAppear { Task { focus = .picture } }
@@ -357,7 +383,7 @@ struct PlayerPage: View {
             SidePanel(title: texts("diag_title")) {
                 TimelineView(.periodic(from: .now, by: 1)) { _ in
                     VStack(alignment: .leading, spacing: 0) {
-                    ForEach(player.facts + engine.facts + device) { one in
+                    ForEach(player.facts + engineFacts + device) { one in
                         HStack(alignment: .firstTextBaseline) {
                             Text(texts("tv_diag_" + one.id)).type(12, .semibold, .muted)
                             Spacer()

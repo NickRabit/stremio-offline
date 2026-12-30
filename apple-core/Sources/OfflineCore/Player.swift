@@ -33,6 +33,17 @@ extension Engine {
     func takeSubtitle(_ index: Int?) {}
 }
 
+/// Another way to play some films, tried in an experiment. The shipping apps never set one.
+@MainActor
+public protocol Detour: AnyObject {
+    /// What to ask the server with for this film; nothing when it goes the usual way.
+    func capabilities(for order: PlayOrder, asked: [String: JSON]) -> JSON?
+    /// The server's answer, before the engine opens it.
+    func answered(_ made: JSON, for order: PlayOrder)
+    /// The player could not go on, or the server has to convert. True when the film was on the detour; it then starts again the usual way.
+    func gaveUp() -> Bool
+}
+
 public enum EngineEvent: Equatable, Sendable {
     /// Where the stream stands. Comes only once it has really reached the place it was opened at.
     case time(Double)
@@ -106,6 +117,7 @@ public final class PlayerModel {
     private var ownNext: EpisodeInfo?
     /// The place in a party, when somebody watches along.
     public internal(set) var seat: PartySeat?
+    @ObservationIgnored public var detour: Detour?
     @ObservationIgnored public var goOn: () -> Void = {}
     /// Nothing follows: the player closes.
     @ObservationIgnored public var leave: () -> Void = {}
@@ -249,7 +261,8 @@ public final class PlayerModel {
         var left = waits[...], made = prepared
         while made == nil {
             do {
-                let answer = try await client.play(order.source.id, capabilities, at: place, subtitles: addonTracks.map { $0["subtitleId"].words }, asked(addonTracks))
+                let asked = asked(addonTracks)
+                let answer = try await client.play(order.source.id, detour?.capabilities(for: order, asked: asked) ?? capabilities, at: place, subtitles: addonTracks.map { $0["subtitleId"].words }, asked)
                 guard mine == turn, !closed else { try? await client.stop(answer["id"].words); return }
                 made = answer
             } catch {
@@ -441,6 +454,7 @@ public final class PlayerModel {
         // The time line starts it, or the viewer who paused only here.
         if seat?.party != nil { wants = false }
         seat?.opened()
+        detour?.answered(made, for: order)
         if isOnline { engine.open(online: url, cookies: client.playerCookies, client.licence(made), at: max(0, place), playing: wants) } else {
             engine.open(url, cookies: client.playerCookies, at: max(0, place - streamStart), sound: !isStream && descriptor["audioTracks"].items.count > 1 ? sound : nil, playing: wants, picture: hasPicture)
         }
@@ -597,6 +611,7 @@ public final class PlayerModel {
 
     private func convert() async {
         guard !closed, trouble == nil else { return }
+        if detour?.gaveUp() == true { return await leaveDetour() }
         let direct = descriptor["mode"].string == "direct"
         if converted || isOnline || !descriptor.isObject { return fail(.unreadable) }
         let copy = direct && !repacked
@@ -611,6 +626,20 @@ public final class PlayerModel {
         } catch {
             if mine == turn { await recover() }
         }
+    }
+
+    /// The server learned what the other engine can do, so the usual one needs a playback of its own.
+    private func leaveDetour() async {
+        guard !starting else { return }
+        let place = moving ?? position
+        (starting, loading) = (true, true)
+        carry()
+        carried["audioTrack"] = .number(Double(sound))
+        let mine = turn
+        await order.keeper.drop()
+        guard mine == turn, !closed else { return }
+        await begin(at: place, waits: Self.lostWaits)
+        carried["audioTrack"] = nil
     }
 
     /// The tracks of a file the player reads itself; the server does not know what was chosen.
@@ -781,6 +810,8 @@ public final class PlayerModel {
         guard wanted != quality, trouble == nil, descriptor.isObject, !isOnline else { return }
         switch wanted {
         case .forced:
+            if detour?.gaveUp() == true { await leaveDetour() }
+            guard !closed, trouble == nil else { return }
             (forced, converted) = (true, true)
             let mine = turn
             await inTurn { [self] in
@@ -1379,6 +1410,11 @@ public final class PlayerModel {
         do {
             let made = try await client.track(id, body.with("time", .number(place)))
             guard mine == turn, !closed else { return true }
+            // The server would convert by what the other engine can do, so it is asked again for the usual one.
+            if made["url"] != url, detour?.gaveUp() == true {
+                await leaveDetour()
+                return closed ? true : await send(body, turn)
+            }
             if made["url"] == url {
                 if taken, wished == wishes { seek(place) }
                 // Only a subtitle changed; the picture goes on.

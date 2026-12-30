@@ -1,0 +1,5 @@
+cut: plays on candidate at 2.521037709
+  tells: The candidate gave up stalled
+  tells: Usual engine triedBefore
+  left the candidate after 15.229136666632257 s, picture after 15.307313958299346 s at 120.0 s (asked 120), on usual, mode remux, trouble none, candidate state idle, its player gone
+  then picture/player at ["120.00/120.00", "120.50/120.27", "121.00/121.02", "121.50/121.52"]  while in trouble {"mode":"cut","hits":12,"open":0,"foreign":[]}

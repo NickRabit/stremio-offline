@@ -1,0 +1,9 @@
+2026-12-30 16:29:25.247ndation) TRIAL The candidate gave up ["why": "unreadable"]
+2026-12-30 16:29:25.303ndation) TRIAL owner none
+2026-12-30 16:29:25.313ndation) TRIAL Usual engine ["why": "triedBefore"]
+2026-12-30 16:29:25.539ndation) TRIAL owner usual
+2026-12-30 16:29:54.200ndation) TRIAL owner none
+2026-12-30 16:30:12.214ndation) TRIAL owner usual
+2026-12-30 16:30:43.686ndation) TRIAL owner none
+2026-12-30 16:31:01.613ndation) TRIAL owner candidate
+2026-12-30 16:31:33.341ndation) TRIAL owner none
