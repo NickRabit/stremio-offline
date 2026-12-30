@@ -1014,8 +1014,8 @@ only after direct playback is finished and proven on Apple TV, iPhone and iPad. 
 - Then the server inside, servers elsewhere, moving over from Electron with updates, films
   for a trip, AetherEngine, and only then the end of Electron on the Mac.
 - Windows and Linux stay on Electron.
-- Independent of all that, today's Mac app is to be signed and notarised now. A Developer ID
-  certificate exists since 2026-12-29; its secrets are not in the repository yet.
+- Independent of all that, today's Mac app is to be signed and notarised now, with
+  one command on the owner's Mac. The Developer ID certificate stays there and not on GitHub.
 
 ## Ideas from comparable apps
 
