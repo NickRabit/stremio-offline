@@ -1122,6 +1122,28 @@ test("a host that names a later time than the wait is not asked again", async (t
   assert.ok(Date.now() - started < 2_000);
 });
 
+test("the time a host names in its first answer holds, as a date too", async (t) => {
+  const asked = sourceAnswers(t, () => new Response(null, { status: 503, headers: { "retry-after": new Date(Date.now() + 90_000).toUTCString() } }));
+  const { manager } = lateManager("test-later-link");
+  assert.deepEqual(await manager.inspectPatiently(lateFilm), { lost: true });
+  assert.equal(asked.length, 1);
+});
+
+test("a link that was waited for is not checked again, until that is old", async (t) => {
+  const ranges = sourceAnswers(t, 504, 206, 503);
+  const { manager, looks } = lateManager("test-old-link");
+  assert.equal((await manager.inspectPatiently(lateFilm)).info, lateInfo);
+  // Another reader takes the look over, as when the page that began it closes.
+  assert.equal(await manager.inspect(lateFilm), lateInfo);
+  manager.inspected.clear();
+  assert.equal(await manager.inspect(lateFilm), lateInfo);
+  assert.deepEqual([ranges.length, looks()], [2, 2]);
+  manager.inspected.clear();
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 61_000 });
+  assert.equal(await manager.inspect(lateFilm), undefined);
+  assert.equal(ranges.length, 3);
+});
+
 test("a film whose link comes late is looked into and handed over whole", async (t) => {
   const ranges = sourceAnswers(t, 504, 206, 503);
   const { manager, looks } = lateManager("test-late-link");

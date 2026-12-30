@@ -31,6 +31,8 @@ const REACHABILITY_TIMEOUT_MS = 8_000;
 const LINK_WAIT_MS = 30_000;
 const LINK_PAUSE_MS = 1_000;
 const LINK_PAUSE_MAX_MS = 8_000;
+/** How long a link that was just there needs no other check. */
+const LINK_READY_MS = 60_000;
 /** What a host says while the link is not ready yet. */
 const NOT_READY = new Set([502, 503, 504]);
 /** The whole layout check, all its header reads together. */
@@ -46,7 +48,7 @@ export async function sourceReachable(stream: StreamItem, timeoutMs = REACHABILI
   return (await askSource(stream, timeoutMs, signal)).state === "ready";
 }
 
-type SourceAnswer = { state: "ready" | "slow" | "refused"; retryAfterMs?: number };
+type SourceAnswer = { state: "ready" | "slow" | "refused"; retryAt?: number };
 
 async function askSource(stream: StreamItem, timeoutMs: number, signal?: AbortSignal, range = "bytes=0-0"): Promise<SourceAnswer> {
   signal?.throwIfAborted();
@@ -61,8 +63,9 @@ async function askSource(stream: StreamItem, timeoutMs: number, signal?: AbortSi
     signal?.throwIfAborted();
     if (response.ok) return { state: "ready" };
     if (!NOT_READY.has(response.status)) return { state: "refused" };
-    const seconds = Number(response.headers.get("retry-after") ?? "");
-    return { state: "slow", ...(seconds > 0 ? { retryAfterMs: seconds * 1000 } : {}) };
+    const later = response.headers.get("retry-after") ?? "";
+    const retryAt = /^\d+$/.test(later) ? Date.now() + Number(later) * 1000 : Date.parse(later);
+    return { state: "slow", ...(retryAt > Date.now() ? { retryAt } : {}) };
   } catch (error) {
     if (signal?.aborted) throw signal.reason ?? error;
     return { state: deadline.aborted ? "slow" : "refused" };
@@ -71,16 +74,14 @@ async function askSource(stream: StreamItem, timeoutMs: number, signal?: AbortSi
 
 /** Asks for a link the host is still preparing until it is there. The request stays open, because some hosts start over
  *  when it is dropped. It asks for the whole file, as FFmpeg does: a host can be silent about a single byte only. */
-export async function linkPrepared(stream: StreamItem, waitMs = LINK_WAIT_MS, pauseMs = LINK_PAUSE_MS): Promise<boolean> {
+export async function linkPrepared(stream: StreamItem, waitMs = LINK_WAIT_MS, pauseMs = LINK_PAUSE_MS, notBefore = 0): Promise<boolean> {
   const until = Date.now() + waitMs;
-  for (let pause = pauseMs; ; pause = Math.min(pause * 2, LINK_PAUSE_MAX_MS)) {
-    const left = until - Date.now();
-    if (left <= 0) return false;
-    const answer = await askSource(stream, left, undefined, "bytes=0-");
+  for (let pause = pauseMs, next = notBefore; ; pause = Math.min(pause * 2, LINK_PAUSE_MAX_MS)) {
+    if (next >= until || Date.now() >= until) return false;
+    if (next > Date.now()) await sleep(next - Date.now());
+    const answer = await askSource(stream, Math.max(1, until - Date.now()), undefined, "bytes=0-");
     if (answer.state !== "slow") return answer.state === "ready";
-    const rest = Math.max(pause, answer.retryAfterMs ?? 0);
-    if (Date.now() + rest >= until) return false;
-    await sleep(rest);
+    next = Math.max(Date.now() + pause, answer.retryAt ?? 0);
   }
 }
 
@@ -600,8 +601,10 @@ function overlaps(a: string, b: string): boolean {
 export class PlaybackManager {
   private previews = new PlayerPreviews();
   private sessions = new Map<string, Session>();
-  /** What the last check of a source's link found, for the look inside that follows it. */
-  private links = new Map<string, "slow" | "ready">();
+  /** Sources whose last check found the host still preparing the link, and when it wants to be asked again. */
+  private slowLinks = new Map<string, number>();
+  /** Until when a link that had to be waited for counts as there. */
+  private readyLinks = new Map<string, number>();
   /** Links being waited for. A wait runs to its end without its viewer too: they often come back, and it is one request. */
   private preparing = new Map<string, Promise<boolean>>();
   private linkWaitMs = LINK_WAIT_MS;
@@ -896,7 +899,7 @@ export class PlaybackManager {
     const key = this.inspectionKey(stream);
     if (!this.preparing.has(key)) {
       const info = await this.inspect(stream, signal);
-      if (info || (this.links.get(key) !== "slow" && !this.preparing.has(key))) return { info };
+      if (info || (!this.slowLinks.has(key) && !this.preparing.has(key))) return { info };
     }
     if (!await unlessAborted(this.prepared(stream, key), signal)) return { lost: true };
     return { info: await this.inspect(stream, signal) };
@@ -906,8 +909,10 @@ export class PlaybackManager {
     const waiting = this.preparing.get(key);
     if (waiting) return waiting;
     const started = Date.now();
-    const pending = linkPrepared(stream, this.linkWaitMs).then((ready) => {
-      if (ready) this.links.set(key, "ready"); else this.links.delete(key);
+    const pending = linkPrepared(stream, this.linkWaitMs, LINK_PAUSE_MS, this.slowLinks.get(key)).then((ready) => {
+      this.slowLinks.delete(key);
+      if (this.readyLinks.size > 200) this.readyLinks.clear();
+      if (ready) this.readyLinks.set(key, Date.now() + LINK_READY_MS);
       log(ready ? "INFO" : "WARN", ready ? "The source prepared its link" : "The source did not prepare its link", { host: this.hostOf(stream.url), ms: Date.now() - started });
       return ready;
     }).finally(() => this.preparing.delete(key));
@@ -1087,12 +1092,12 @@ export class PlaybackManager {
   private async probeSource(stream: StreamItem, signal?: AbortSignal) {
     signal?.throwIfAborted();
     const key = this.inspectionKey(stream);
-    const known = this.links.get(key);
-    this.links.delete(key);
-    const { state } = known === "ready" ? { state: known } : await askSource(stream, REACHABILITY_TIMEOUT_MS, signal);
+    this.slowLinks.delete(key);
+    const { state, retryAt }: SourceAnswer = (this.readyLinks.get(key) ?? 0) > Date.now()
+      ? { state: "ready" } : await askSource(stream, REACHABILITY_TIMEOUT_MS, signal);
     if (state !== "ready") {
-      if (this.links.size > 200) this.links.clear();
-      if (state === "slow") this.links.set(key, state);
+      if (this.slowLinks.size > 200) this.slowLinks.clear();
+      if (state === "slow") this.slowLinks.set(key, retryAt ?? 0);
       log("INFO", "Source unreachable, ffprobe was skipped", { host: this.hostOf(stream.url), state });
       return undefined;
     }
