@@ -33,13 +33,13 @@ public enum Online {
     static let kind = "online", prefix = "online:", drm = "fairplay"
     static let unavailable = "err.onlineUnavailable"
     /// Why the service, the server or the protection refused, and the words for it.
-    static let refusals = ["err.onlineDisabled": "err_online_disabled", "err.onlineSignIn": "err_online_sign_in", "err.onlineNotEntitled": "err_online_not_entitled",
+    static let refusals = ["err.notAllowed": "err_not_allowed", "err.onlineDisabled": "err_online_disabled", "err.onlineSignIn": "err_online_sign_in", "err.onlineNotEntitled": "err_online_not_entitled",
                            "err.onlineNotAvailable": "err_online_not_available", unavailable: "err_online_unavailable", "err.onlineLicenseRefused": "err_online_license_refused",
                            "err.onlineNotSupported": "err_online_not_supported"]
     public static func words(_ key: String) -> String { refusals[key] ?? "tv_player_error" }
     /// The refusal in an error of ours; nothing for an outage, which may be over in a moment.
     public static func refusal(_ error: Error) -> String? {
-        guard let key = (error as? ApiError)?.key, key.hasPrefix("err.online"), key != unavailable else { return nil }
+        guard let key = (error as? ApiError)?.key, key.hasPrefix("err.online") || key == "err.notAllowed", key != unavailable else { return nil }
         return key
     }
 

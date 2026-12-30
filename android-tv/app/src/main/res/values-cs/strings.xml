@@ -1001,6 +1001,7 @@
   <string name="err_party_full">Víc zařízení se už nepřipojí.</string>
   <string name="err_party_busy">Společných sledování je teď příliš mnoho. Zkuste to později.</string>
   <string name="player_mode_online">ONLINE</string>
+  <string name="err_not_allowed">Tento účet na to nemá oprávnění.</string>
   <string name="err_online_disabled">Přehrávání chráněných zdrojů je na tomto serveru vypnuté.</string>
   <string name="err_online_sign_in">Online služba odmítla přihlášení. Zkontrolujte účet v doplňku.</string>
   <string name="err_online_not_entitled">Účet nastavený v doplňku nemá na tento titul nárok.</string>

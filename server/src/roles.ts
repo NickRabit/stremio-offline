@@ -267,7 +267,7 @@ export const USER_ALLOWED: Rule[] = [
   { method: "GET", pattern: /^\/playback\/[^/]+\/[^/]+\/[^/]+$/ },
   { method: "DELETE", pattern: /^\/playback\/[^/]+$/ },
   { method: "POST", pattern: /^\/online$/ },
-  { method: "GET", pattern: /^\/online\/[^/]+\/(manifest\.(mpd|m3u8)|playlist\/[^/]+\.m3u8|certificate)$/ },
+  { method: "GET", pattern: /^\/online\/[^/]+\/(dash\/film\/manifest\.mpd|manifest\.m3u8|playlist\/[^/]+\.m3u8|certificate)$/ },
   { method: "GET", pattern: /^\/online\/[^/]+\/media\/[^/]+\/.+$/ },
   { method: "POST", pattern: /^\/online\/[^/]+\/(license|ping)$/ },
   { method: "DELETE", pattern: /^\/online\/[^/]+$/ },
@@ -452,7 +452,7 @@ export const CHILD_CATALOGUE_ALLOWED: Rule[] = [
     ["GET", "/addons"],
     // An online source comes from an addon only, so it goes with the catalogue.
     ["POST", "/online"],
-    ["GET", "/online/abc/manifest.mpd"],
+    ["GET", "/online/abc/dash/film/manifest.mpd"],
     ["GET", "/online/abc/manifest.m3u8"],
     ["GET", "/online/abc/playlist/0.m3u8"],
     ["GET", "/online/abc/certificate"],

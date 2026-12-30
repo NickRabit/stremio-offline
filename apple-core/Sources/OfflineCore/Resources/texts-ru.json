@@ -129,6 +129,7 @@
 "err_media_server_unavailable": "Медиасервер недоступен.",
 "err_no_matching_source": "Подходящий источник не найден.",
 "err_no_space": "На диске не осталось места.",
+"err_not_allowed": "Эта учётная запись не может этого делать.",
 "err_online_disabled": "Воспроизведение защищённых источников на этом сервере выключено.",
 "err_online_license_refused": "Онлайн-сервис не выдал лицензию.",
 "err_online_not_available": "Это больше не доступно онлайн.",

@@ -203,6 +203,8 @@ import XCTest
         engine.happened(.refused("err.onlineLicenseRefused"))
         XCTAssertEqual(player.trouble, .online("err.onlineLicenseRefused"))
         XCTAssertEqual(english(Online.words("err.onlineLicenseRefused")), "The online service did not issue a licence for this title.")
+        XCTAssertEqual(english(Online.words("err.notAllowed")), "This account may not do that.")
+        XCTAssertEqual(Online.refusal(ApiError(403, "err.notAllowed")), "err.notAllowed")
         XCTAssertNil(Online.refusal(ApiError(502, "err.onlineUnavailable")), "an outage may be over in a moment")
         server.on("POST /api/online", ["messageKey": "err.onlineNotEntitled"], status: 409)
         await player.retry()

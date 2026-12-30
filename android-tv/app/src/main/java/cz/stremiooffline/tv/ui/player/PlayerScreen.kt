@@ -2204,6 +2204,7 @@ internal fun mediaKey(key: Key, player: ExoPlayer, playing: Boolean, onPlay: () 
 
 /** The words of an error with none of its own state in the player. */
 internal fun playbackErrorText(error: PlaybackError): Int = when ((error as? PlaybackError.Online)?.messageKey) {
+  "err.notAllowed" -> R.string.err_not_allowed
   "err.onlineDisabled" -> R.string.err_online_disabled
   "err.onlineSignIn" -> R.string.err_online_sign_in
   "err.onlineNotEntitled" -> R.string.err_online_not_entitled

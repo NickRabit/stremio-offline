@@ -223,6 +223,15 @@ class OnlineControllerTest {
   }
 
   @Test
+  fun `an account that may not play the film is told so instead of a lost connection`() = runTest {
+    val controller = started()
+    assertTrue(controller.onOnlineError(failure(answer(403, "err.notAllowed"), PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS), emptyMap()))
+    runCurrent()
+    assertEquals(PlaybackError.Online("err.notAllowed"), controller.state.value.error)
+    assertEquals(1, api.starts)
+  }
+
+  @Test
   fun `a protection that fails by itself is not tried again, lost pieces follow the common rules`() = runTest {
     val controller = started()
     assertFalse(controller.onOnlineError(failure(answer(404, null), PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS), emptyMap()))
