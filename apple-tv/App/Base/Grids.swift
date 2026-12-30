@@ -1,5 +1,6 @@
 import OfflineCore
 import SwiftUI
+import UIKit
 
 /// Where the focus stands on a page of cards.
 enum GridSpot: Hashable { case button(String), waiting, card(String), retry, more, moreRetry }
@@ -35,6 +36,40 @@ struct PageHead<Buttons: View>: View {
     }
 }
 
+struct EmptyCatalogue: View {
+    let text: String
+    var offers = true
+    @FocusState.Binding var focus: GridSpot?
+    @Environment(Session.self) private var session
+    @Environment(\.openCatalogue) private var openCatalogue
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10.dp) {
+            Text(text).type(12, .regular, .muted)
+            if offers, let openCatalogue {
+                FocusButton(session.texts("nav_catalog"), .primary, act: openCatalogue)
+                    .focused($focus, equals: .button("open-catalogue"))
+                    .accessibilityLabel(session.texts("nav_catalog"))
+            }
+        }
+        .focusSection()
+    }
+}
+
+private final class GridPaging {
+    var landing: Card.ID?
+    var running = false
+    var turn = 0
+    var task: Task<Void, Never>?
+
+    func cancel() {
+        turn += 1
+        task?.cancel()
+        task = nil
+        running = false
+    }
+}
+
 /// A page with a heading and cards under it. The focus goes to the cards when they come, unless it is on a button.
 struct GridPage<Buttons: View, Empty: View>: View {
     enum Shape { case poster, wide }
@@ -53,6 +88,8 @@ struct GridPage<Buttons: View, Empty: View>: View {
     var startsAbove: String?
     /// Keeps the page's own heading while it sits under the section's outer padding.
     var keepsTitle = false
+    /// Whether the channel keys move within the grid.
+    var pageKeys = true
     @FocusState.Binding var focus: GridSpot?
     var hold: ((Card) -> Void)?
     let open: (Card) -> Void
@@ -61,9 +98,13 @@ struct GridPage<Buttons: View, Empty: View>: View {
     @Environment(Session.self) private var session
     @Environment(\.deeper) private var deeper
     @Environment(\.isOnScreen) private var isOnScreen
+    @Environment(\.isRailFocused) private var isRailFocused
+    @Environment(\.isTopLevel) private var isTopLevel
     @Uncovered private var isUncovered
     @Environment(\.scenePhase) private var scene
     @State private var outage = ServerReturn()
+    @State private var paging = GridPaging()
+    @State private var lastFocus: GridSpot?
 
     private var phase: CardGrid.Phase {
         if let before, before != .ready { return before }
@@ -97,7 +138,26 @@ struct GridPage<Buttons: View, Empty: View>: View {
         .padding(.top, deeper == nil ? Look.topEdge : 0).padding(.horizontal, deeper == nil ? Look.sideEdge : 0)
         .arrives(phase, $focus) { startsAbove.map { .button($0) } ?? grid.cards.first.map { .card($0.id) } }
         .keepsPlace(grid.cards.map(\.id), $focus)
+        .onChange(of: focus, initial: true) { _, now in
+            if let now, now != .waiting, now != .retry { lastFocus = now }
+            if paging.running {
+                if case .card(let id)? = now, id == paging.landing {
+                } else if now != nil {
+                    paging.cancel()
+                }
+            }
+            if case .card(let id)? = now { grid.reached(id) }
+        }
         .onChange(of: phase) { _, now in if now == .ready { outage.read() } }
+        .onChange(of: isRailFocused) { _, now in if now { paging.cancel() } }
+        .onChange(of: isTopLevel) { _, now in if !now { paging.cancel() } }
+        .onChange(of: isOnScreen) { _, now in if !now { paging.cancel() } }
+        .onDisappear { paging.cancel() }
+        .onChange(of: grid.cards.map(\.id)) { _, now in
+            guard isOnScreen, !now.isEmpty, lastFocus == .button("open-catalogue"),
+                  focus == nil || focus == .button("open-catalogue") else { return }
+            Task { await claim($focus, .card(now[0])) }
+        }
         .task(id: grid.moreFailed && !grid.loadMoreCard && isOnScreen && isUncovered && scene == .active) {
             // The next cards are asked for again by themselves while somebody looks at them.
             guard isOnScreen, isUncovered, scene == .active, !grid.loadMoreCard else { return }
@@ -124,23 +184,25 @@ struct GridPage<Buttons: View, Empty: View>: View {
                 }
                 .padding(.horizontal, 24.dp).padding(.top, 10.dp).focusSection()
             }
-            ScrollView(.vertical) {
-                VStack(alignment: .leading, spacing: 9.dp) {
-                    if grid.partial { Text(texts("media_server_personal_partial")).type(11, .regular, .red) }
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 18.dp, alignment: .topLeading), count: grid.columns), alignment: .leading, spacing: 18.dp) {
-                        ForEach(grid.cards) { card in
-                            GridCard(card: card, wide: shape == .wide, hold: hold) { open(card) }.focused($focus, equals: .card(card.id))
+            ScrollViewReader { reader in
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: 9.dp) {
+                        if grid.partial { Text(texts("media_server_personal_partial")).type(11, .regular, .red) }
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 18.dp, alignment: .topLeading), count: grid.columns), alignment: .leading, spacing: 18.dp) {
+                            ForEach(grid.cards) { card in
+                                GridCard(card: card, wide: shape == .wide, hold: hold) { open(card) }.focused($focus, equals: .card(card.id))
+                            }
+                        }
+                        if grid.loadMoreCard, grid.hasMore {
+                            FocusButton(texts("media_server_load_more"), busy: grid.loadingMore) { grid.more() }
+                                .focused($focus, equals: .more)
                         }
                     }
-                    if grid.loadMoreCard, grid.hasMore {
-                        FocusButton(texts("media_server_load_more"), busy: grid.loadingMore) { grid.more() }
-                            .focused($focus, equals: .more)
-                    }
+                    .padding(.horizontal, 24.dp).padding(.top, 10.dp).padding(.bottom, 40.dp)
                 }
-                .padding(.horizontal, 24.dp).padding(.top, 10.dp).padding(.bottom, 40.dp)
+                .scrollIndicators(.hidden).scrollClipDisabled().mask { Rectangle().padding(.horizontal, -24.dp) }.focusSection()
+                .background { PageKeyCapture { page($0, in: reader) } }
             }
-            .scrollIndicators(.hidden).scrollClipDisabled().mask { Rectangle().padding(.horizontal, -24.dp) }.focusSection()
-            .onChange(of: focus) { _, now in if case .card(let id)? = now { grid.reached(id) } }
         }
         .overlay(alignment: .bottom) {
             if !grid.loadMoreCard, grid.moreFailed {
@@ -154,6 +216,40 @@ struct GridPage<Buttons: View, Empty: View>: View {
             } else {
                 focus = .waiting
             }
+        }
+    }
+
+    private func page(_ direction: CardGrid.PageDirection, in reader: ScrollViewProxy) {
+        guard pageKeys, isOnScreen, isUncovered, isTopLevel, !isRailFocused, phase == .ready else { return }
+        let cards = grid.cards.map(\.id)
+        if paging.running {
+            guard let target = CardGrid.pageTarget(cards, columns: grid.columns, from: paging.landing, direction: direction) else { return }
+            return land(on: target, in: reader)
+        }
+        switch focus {
+        case .button?:
+            guard direction == .down, let first = cards.first else { return }
+            land(on: first, in: reader)
+        case .card(let from)?:
+            guard let target = CardGrid.pageTarget(cards, columns: grid.columns, from: from, direction: direction) else { return }
+            land(on: target, in: reader)
+        default:
+            return
+        }
+    }
+
+    private func land(on target: Card.ID, in reader: ScrollViewProxy) {
+        paging.task?.cancel()
+        paging.turn += 1
+        let turn = paging.turn, grid = grid
+        paging.landing = target
+        paging.running = true
+        reader.scrollTo(target, anchor: .center)
+        paging.task = Task {
+            let landed = await claim($focus, .card(target))
+            guard !Task.isCancelled, paging.turn == turn else { return }
+            if landed { grid.reached(target) }
+            paging.running = false
         }
     }
 }
@@ -197,12 +293,67 @@ extension View {
 }
 
 /// Sends the focus to something that may only just be coming on screen.
-@MainActor func claim<Place: Hashable>(_ focus: FocusState<Place?>.Binding, _ spot: Place) async {
+@MainActor @discardableResult func claim<Place: Hashable>(_ focus: FocusState<Place?>.Binding, _ spot: Place) async -> Bool {
     for _ in 0..<20 where !Task.isCancelled {
         focus.wrappedValue = spot
         try? await Task.sleep(for: .milliseconds(40))
-        if focus.wrappedValue == spot { return }
+        if !Task.isCancelled, focus.wrappedValue == spot { return true }
     }
+    return false
+}
+
+private final class PageKeyRecognizer: UIGestureRecognizer {
+    var pressed: (CardGrid.PageDirection) -> Void = { _ in }
+
+    init() {
+        super.init(target: nil, action: nil)
+        (cancelsTouchesInView, delaysTouchesBegan, delaysTouchesEnded) = (false, false, false)
+        allowedPressTypes = [UIPress.PressType.pageUp, .pageDown].map { NSNumber(value: $0.rawValue) }
+    }
+
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent) {
+        for press in presses {
+            if press.type == .pageUp { pressed(.up) }
+            if press.type == .pageDown { pressed(.down) }
+        }
+        state = .failed
+    }
+}
+
+private final class PageKeyView: UIView {
+    let recognizer = PageKeyRecognizer()
+    private weak var attached: UIWindow?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        attached?.removeGestureRecognizer(recognizer)
+        attached = nil
+        if let window {
+            window.addGestureRecognizer(recognizer)
+            attached = window
+        }
+    }
+
+    deinit { attached?.removeGestureRecognizer(recognizer) }
+}
+
+private struct PageKeyCapture: UIViewRepresentable {
+    let pressed: (CardGrid.PageDirection) -> Void
+
+    func makeUIView(context: Context) -> PageKeyView {
+        let view = PageKeyView()
+        view.recognizer.pressed = pressed
+        return view
+    }
+
+    func updateUIView(_ view: PageKeyView, context: Context) { view.recognizer.pressed = pressed }
 }
 
 private struct Arrival: ViewModifier {

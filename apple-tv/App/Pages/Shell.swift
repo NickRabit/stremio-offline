@@ -49,7 +49,8 @@ extension View {
     @ViewBuilder func covering(_ whole: Bool) -> some View { if whole { page() } else { self } }
     /// Keeps a page alive behind the one on screen.
     /// Moved aside, not made transparent: a page that was transparent once never takes the focus by itself again.
-    func shown(_ now: Bool) -> some View { offset(x: now ? 0 : 5000).disabled(!now).accessibilityHidden(!now) }
+    /// A container of its own, or a page hidden once stays silent for VoiceOver.
+    func shown(_ now: Bool) -> some View { offset(x: now ? 0 : 5000).disabled(!now).accessibilityElement(children: .contain).accessibilityHidden(!now) }
 }
 
 extension EnvironmentValues {
@@ -57,6 +58,7 @@ extension EnvironmentValues {
     @Entry var entered = 0
     /// Opens a level inside the library section; nothing for a page that covers the whole screen.
     @Entry var deeper: ((Opening) -> Void)?
+    @Entry var openCatalogue: (() -> Void)?
 }
 
 /// The rail with the pages of the app beside it.
@@ -78,6 +80,7 @@ struct Shell: View {
     /// The title the pictures of the idle screen led to.
     @State private var chosen: Opening?
     @State private var railLocked: Bool
+    @State private var returnFromCatalogue: Account.Section?
 
     enum Item: Hashable { case section(Account.Section), account }
 
@@ -99,12 +102,20 @@ struct Shell: View {
             menu.zIndex(1)
             ZStack {
                 ForEach((session.account.sections + [.account]).filter(visited.contains), id: \.self) { one in
-                    page(one).environment(\.entered, one == section ? entries : 0).environment(\.isOnScreen, one == section).environment(\.isRailFocused, rail != nil).shown(one == section)
+                    page(one).environment(\.entered, one == section ? entries : 0).environment(\.isOnScreen, one == section).environment(\.isRailFocused, rail != nil)
+                        .environment(\.openCatalogue, session.account.sections.contains(.catalog) ? { openCatalogue(from: one) } : nil).shown(one == section)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .focusSection()
-            .onBack { rail = current }
+            .onBack {
+                if section == .catalog, rail == nil, let origin = returnFromCatalogue {
+                    returnFromCatalogue = nil
+                    enter(origin)
+                } else {
+                    rail = current
+                }
+            }
         }
         .frame(width: 1920, height: 1080).ignoresSafeArea().appBackground()
         .over($cover) { one in
@@ -188,10 +199,20 @@ struct Shell: View {
     }
 
     private func go(to one: Account.Section) {
+        returnFromCatalogue = nil
+        enter(one)
+    }
+
+    private func enter(_ one: Account.Section) {
         // A search begins anew every time it is entered.
         if section == .search, one != .search { visited.remove(.search) }
         (section, visited) = (one, visited.union([one]))
         entries += 1
+    }
+
+    private func openCatalogue(from one: Account.Section) {
+        returnFromCatalogue = one
+        enter(.catalog)
     }
 
     private func showAll(_ whole: HomeModel.Whole) {
@@ -213,7 +234,7 @@ struct Shell: View {
                                     Circle().fill(Tone.accent2.color).padding(2.dp).background(Tone.bg.color, in: Circle()).frame(width: 8.dp, height: 8.dp)
                                 }
                             }
-                    } else { Face(name: session.account.name, avatar: session.account.avatar, client: session.client) }
+                    } else { Face(name: session.account.name, avatar: session.account.avatar, client: session.client, scope: session.pictures) }
                 }
                 .frame(width: 38.dp, height: 36.dp).background(focused ? Tone.panel2.color : .clear, in: shape)
                 .overlay { if focused { shape.strokeBorder(Tone.accent2.color, lineWidth: 3) } }
