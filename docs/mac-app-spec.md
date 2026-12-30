@@ -229,8 +229,8 @@ Chromium for the Mac. The app would carry two FFmpegs, and security fixes of bot
 A Developer ID certificate exists since 2026-12-29. **The app for distribution is built, signed and notarised on the
 owner's Mac with one command**, as the owner decided the same day:
 
+- The main reason: GitHub often has no Mac free, about a quarter of the jobs that need one do not get it.
 - The certificate stays in the keychain of that Mac. GitHub does not get it.
-- GitHub often has no Mac free, so a release does not wait for one.
 - There is no runner of our own, because the repository is public.
 - Notarising needs an API key of its own, not the one for TestFlight.
 
