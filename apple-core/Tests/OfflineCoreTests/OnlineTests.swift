@@ -36,6 +36,24 @@ import XCTest
         XCTAssertFalse(SavingModel.canSave(one.raw, debrid: true), "there is no file to save")
     }
 
+    func testAFilmTheServiceDescribesInDashIsOfferedBecauseTheServerListsItAnew() {
+        let one = Self.listed("s1", []), handle = one["online"]
+        func offered(_ variant: JSON) -> [String] { Sources.arrange(Online.offer([one.with("online", handle.with("variants", .array([variant])))], protected: true), .addon).map(\.id) }
+        XCTAssertEqual(offered(["drm": "fairplay", "protocol": "dash"]), ["online:s1"])
+        XCTAssertEqual(offered(["drm": "widevine", "protocol": "dash"]), [])
+    }
+
+    func testTheLicenceIsAskedForWithTheKeyTheListNames() async throws {
+        let id = "0123456789abcdef0123456789abcdef"
+        XCTAssertEqual(OnlineLicence.key("skd://" + id.uppercased()), id)
+        XCTAssertNil(OnlineLicence.key("skd://film-1"))
+        XCTAssertNil(OnlineLicence.key("skd://\(id)&more=1"))
+        _ = await player()
+        server.on("POST /api/online/p1/license", "key")
+        _ = try await engine.licence!.ask(Data("question".utf8), id)
+        XCTAssertTrue(server.lines.contains { $0.hasPrefix("POST /api/online/p1/license") }, server.lines.joined(separator: "\n"))
+    }
+
     func testAnOnlineFilmNeitherStandsInForALostSourceNorGetsOne() {
         let online = Source(Online.offer([Self.listed("s1", ["fairplay"])], protected: true)[0])!
         let file = Source(["sourceId": "a", "kind": "remote", "playable": true, "title": "1080p CZ", "addonKey": "x"])!
@@ -47,11 +65,11 @@ import XCTest
 
     func testAnOnlineFilmIsStartedKeptAliveAndEndedInItsOwnPlaceOnTheServer() async throws {
         let player = await player()
-        XCTAssertEqual(server.bodies("POST /api/online").first, ["sourceId": "s1", "drm": "fairplay"])
+        XCTAssertEqual(server.bodies("POST /api/online").first, ["sourceId": "s1", "drm": "fairplay", "protocol": "hls"])
         XCTAssertEqual(engine.log, ["online /api/online/p1/manifest.m3u8 0 true"])
         server.on("GET /api/online/p1/certificate", "certificate")
         server.on("POST /api/online/p1/license", "key")
-        let certificate = try await engine.licence!.certificate(), key = try await engine.licence!.ask(Data("question".utf8))
+        let certificate = try await engine.licence!.certificate(), key = try await engine.licence!.ask(Data("question".utf8), nil)
         XCTAssertFalse(certificate.isEmpty || key.isEmpty)
         engine.happened(.time(5))
         engine.happened(.playing(true))

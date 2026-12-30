@@ -454,7 +454,7 @@ public final class TitleModel {
     public var everySource: [Source] { Sources.arrange(raws, filter.sort ?? order, titleLanguage: titleLanguage, torrents: torrents) }
     /// The server can turn a torrent into a file of the library, so those who may save see them too.
     private var torrents: Bool { inCatalogue && account.savesToLibrary && preferences.raw["realDebridConfigured"].isTrue }
-    public var notices: [String] { Sources.notices(raws) }
+    public var notices: [String] { Sources.notices(raws) + Online.missing(raws).map { texts($0) } }
     public var rule: String? { (filter.sort ?? order).rule }
     public var menus: [SourceFilter.Menu] { filter.menus(everySource, order: order, profiles: profiles, texts) }
 

@@ -1,6 +1,6 @@
 import AVFoundation
 import XCTest
-import OfflineCore
+@testable import OfflineCore
 @testable import OfflineEngine
 
 /// Plays real files from a running server through the whole chain. Runs only when it is told where:
@@ -41,6 +41,34 @@ import OfflineCore
         let player = PlayerModel(client, engine, try XCTUnwrap(order, path), preferences: Preferences(), Texts("en"), capabilities: SystemEngine.capabilities())
         await player.start()
         return (page, player, engine)
+    }
+
+    /// A film under FairPlay, which only a real device or a Mac can show: `ATV_ONLINE=<kind>/<id>?addon=<key>` names one a service offers.
+    func testAProtectedFilmPlaysMovesAndGoesOnFromItsPlace() async throws {
+        guard let listed = ProcessInfo.processInfo.environment["ATV_ONLINE"] else { throw XCTSkip("no protected film given") }
+        let client = try client()
+        let raws = try await client.json("/api/streams/" + listed).items
+        let source = try XCTUnwrap(Online.offer(raws, protected: true).compactMap { Source($0) }.first { $0.raw["kind"].string == "online" }, "nothing on offer")
+        var place = 0.0
+        for start in [0.0, 600] {
+            let engine = SystemEngine()
+            engine.player.isMuted = true
+            let order = PlayOrder(source: source, start: start, name: "Film", line: "", poster: nil, key: "live:online", kind: "movie", videoId: "live",
+                                  keeper: PlayKeeper(client, .title("live:online", stableKey: "live", mediaSource: nil), server: nil), episode: nil)
+            let player = PlayerModel(client, engine, order, preferences: Preferences(["audioLanguage": "cs", "subtitleLanguage": "cs"]), Texts("en"), capabilities: SystemEngine.capabilities())
+            await player.start()
+            await until("starts at \(start)", player) { player.position > start + 3 && !player.loading }
+            XCTAssertGreaterThan(engine.player.currentItem?.presentationSize.width ?? 0, 0)
+            XCTAssertLessThan(player.position, start + 12)
+            print("online:", engine.player.currentItem?.presentationSize ?? .zero, "of", player.duration, "sounds", player.descriptor["audioTracks"].items.map { $0["language"].words },
+                  "subtitles", player.descriptor["subtitleTracks"].items.map { "\($0["language"].words)\($0["forced"].isTrue ? " forced" : "")" }, "key", engine.player.currentItem?.accessLog()?.events.last?.indicatedBitrate ?? 0)
+            player.seek(start + 900)
+            await until("moves from \(start)", player) { player.position > start + 902 && !player.loading }
+            XCTAssertLessThan(player.position, start + 912)
+            place = player.position
+            await player.close()
+        }
+        XCTAssertGreaterThan(place, 1500)
     }
 
     /// Starts, plays, moves, closes, and goes on from the same place.

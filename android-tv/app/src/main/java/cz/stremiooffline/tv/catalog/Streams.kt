@@ -1,5 +1,7 @@
 package cz.stremiooffline.tv.catalog
 
+import androidx.annotation.StringRes
+import cz.stremiooffline.tv.R
 import cz.stremiooffline.tv.data.ONLINE_KIND
 import cz.stremiooffline.tv.data.RemoteItemContext
 import cz.stremiooffline.tv.data.StreamDto
@@ -581,7 +583,21 @@ object Streams {
   }
 
   /** An addon that cannot be played through the server is talking to the viewer, not offering. */
-  fun isAddonNotice(stream: StreamDto): Boolean = stream.kind == "unsupported" && !stream.onlineOnly
+  fun isAddonNotice(stream: StreamDto): Boolean = stream.kind == "unsupported"
+
+  /**
+   * Why a protected source is not on offer; null for any other row. Without its handle the server has
+   * playing them switched off, and saying nothing reads as the addon having no source.
+   */
+  @StringRes
+  fun onlineRefusal(stream: StreamDto): Int? = when {
+    stream.kind != "unsupported" || !stream.onlineOnly -> null
+    stream.online == null -> R.string.err_online_disabled
+    else -> R.string.err_online_not_supported
+  }
+
+  /** What makes two notices the same message. */
+  fun noticeKey(stream: StreamDto): String = onlineRefusal(stream)?.let { "online:$it" } ?: noticeText(stream)
 
   fun noticeText(stream: StreamDto): String =
     listOf(stream.title, stream.description, stream.name).firstOrNull { !it.isNullOrBlank() }
@@ -719,7 +735,7 @@ object Streams {
     val seen = LinkedHashSet<String>()
     return streams.filter { stream ->
       if (!isAddonNotice(stream)) return@filter false
-      val text = noticeText(stream)
+      val text = noticeKey(stream)
       if (text.isEmpty() || seen.contains(text)) return@filter false
       seen.add(text)
       true

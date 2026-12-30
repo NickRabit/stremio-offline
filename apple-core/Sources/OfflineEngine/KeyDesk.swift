@@ -41,7 +41,7 @@ final class KeyDesk: NSObject, AVContentKeySessionDelegate, @unchecked Sendable 
                 guard let name = request.identifier as? String else { throw CocoaError(.coderInvalidValue) }
                 let asked = try await request.makeStreamingContentKeyRequestData(forApp: licence.certificate(), contentIdentifier: Data(name.utf8))
                 try Task.checkCancellation()
-                let answer = try await licence.ask(asked)
+                let answer = try await licence.ask(asked, OnlineLicence.key(name))
                 try Task.checkCancellation()
                 request.processContentKeyResponse(AVContentKeyResponse(fairPlayStreamingKeyResponseData: answer))
             } catch {

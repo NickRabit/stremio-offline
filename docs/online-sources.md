@@ -51,7 +51,8 @@ asks the browser what it has and requests that one; it never tries the other aft
 a refusal.
 
 The Android TV app plays them with the Widevine of the television, in DASH. A television
-without it does not offer them. The Apple TV app plays them with FairPlay, in HLS. Neither
+without it says so in the list of sources. The Apple TV app plays them with FairPlay, in
+HLS, and says the same about a film the service has under another protection only. Neither
 needs HTTPS. The Kodi add-on [does not](tv-clients.md#reasons).
 
 The film plays in the ordinary player with the same controls. Subtitles follow the
@@ -125,8 +126,15 @@ named by `"exchange": "json"` in `license`, for FairPlay over DASH only: the ser
 FairPlay may also come as `"protocol": "dash"`, when the description is encrypted with
 `cbcs` and the source lists `{"drm": "fairplay", "protocol": "dash"}` among its
 `variants`. Safari plays it through the same engine as other browsers. The Apple TV app
-plays HLS only and does not offer such a source: in what the server passes on, `drm` names
-only the protections that come in their usual format.
+plays HLS only, so the server lists the same encrypted pieces as HLS for it: the film
+alone, without what comes before it, with the sounds and the WebVTT subtitles it has. The
+addon is asked for `"protocol": "dash"` and does nothing more. The film has to lie in one
+period, its description has to name the key ids, and a file has to be cut either by a
+template or by an index in front of the pieces (`sidx`).
+
+Apple TV apps older than 0.9.63 cannot ask for a licence of such a film. In what the server
+passes on, `drm` therefore names only the protections that come in their usual format;
+newer apps look at `variants`.
 
 Playlists have to be of a finished
 film, and their keys FairPlay ones (`skd://`). The name of such a key reaches the
@@ -147,10 +155,10 @@ Anything else counts as an outage.
 
 | Address | Purpose |
 | --- | --- |
-| `POST /api/online` | starts a playback from `sourceId` of a listed source; `drm` is `widevine` (default) or `fairplay` |
+| `POST /api/online` | starts a playback from `sourceId` of a listed source; `drm` is `widevine` (default) or `fairplay`, `protocol` is `dash` or `hls` |
 | `GET /api/online/:id/manifest.mpd` | the DASH manifest, rewritten |
 | `GET /api/online/:id/manifest.m3u8` | the HLS master playlist, rewritten |
-| `GET /api/online/:id/playlist/:n.m3u8` | the playlists it names, rewritten |
+| `GET /api/online/:id/playlist/:n.m3u8` | the playlists it names, rewritten or made from a DASH manifest |
 | `GET /api/online/:id/certificate` | the FairPlay certificate |
 | `GET /api/online/:id/media/...` | encrypted segments named by the manifest or a playlist |
 | `POST /api/online/:id/license` | the licence exchange, the raw bytes of the protection module |

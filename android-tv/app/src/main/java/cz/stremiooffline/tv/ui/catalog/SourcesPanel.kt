@@ -307,7 +307,7 @@ fun SourcesPanel(
         }
       }
       if (notices.isNotEmpty()) {
-        items(notices) { notice -> Text(Streams.noticeText(notice), color = Tokens.Muted, fontSize = 10.5.sp, lineHeight = 15.sp) }
+        items(notices) { notice -> Text(Streams.onlineRefusal(notice)?.let { stringResource(it) } ?: Streams.noticeText(notice), color = Tokens.Muted, fontSize = 10.5.sp, lineHeight = 15.sp) }
       }
       // A remote group failure with rows on screen is a retryable note; when the panel is already
       // showing its own failure block, that block carries the text and the Retry instead.

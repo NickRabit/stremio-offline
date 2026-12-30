@@ -345,7 +345,7 @@ class NativeSources(
   private fun mergedNotices(): List<StreamDto> {
     val seen = LinkedHashSet<String>()
     return providerList.flatMap { providerNotices[it.key].orEmpty() }
-      .filter { seen.add(Streams.noticeText(it)) }
+      .filter { seen.add(Streams.noticeKey(it)) }
   }
 
   /** Every loaded provider's rows in the order the providers were named, one row per source id. */
@@ -531,7 +531,7 @@ fun NativeSourcesPanel(
   // The addons' own messages: the ones the coordinator kept beside the rows, plus any the shared
   // list found in its own input. Each is drawn once, and none of them is a row.
   val notices = remember(state.notices, lists.notices) {
-    (state.notices + lists.notices).distinctBy { Streams.noticeText(it) }
+    (state.notices + lists.notices).distinctBy { Streams.noticeKey(it) }
   }
   val failedLabels = state.failedLabels
   val failureText = if (failedLabels.isEmpty()) {

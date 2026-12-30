@@ -133,7 +133,7 @@ says. It gets a column of its own once its pages are native. Until then these ar
 12. Apple allows it only through the App Store or TestFlight. The app is built from the source.
 13. The television plays them with its own protection: Widevine on Android TV, FairPlay on Apple
     TV. They cannot be saved, the player picks their quality and the screen does not switch to
-    their frame rate. A television without that protection does not offer them.
+    their frame rate. A television that cannot play one says so in the list of sources.
 14. Kodi plays them only through an extra component with a separately downloaded Widevine
     library, which nobody has tried with this add-on.
 15. Kodi does not ask itself. The web, Android TV and Apple TV keep the answer on the server, for

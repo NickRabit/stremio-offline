@@ -2,7 +2,9 @@ package cz.stremiooffline.tv.catalog
 
 import cz.stremiooffline.tv.catalog.Streams.StreamFilters
 import cz.stremiooffline.tv.catalog.Streams.StreamSort
+import cz.stremiooffline.tv.R
 import cz.stremiooffline.tv.data.BehaviorHintsDto
+import cz.stremiooffline.tv.data.OnlineHandleDto
 import cz.stremiooffline.tv.data.RemoteCapabilitiesDto
 import cz.stremiooffline.tv.data.RemoteItemContext
 import cz.stremiooffline.tv.data.SourceRuleVerdictDto
@@ -486,10 +488,17 @@ class StreamsTest {
   }
 
   @Test
-  fun `a source that plays online only is neither a message nor an offer`() {
-    val online = stream(sourceId = "o1", kind = "unsupported", playable = false, title = "1080p").copy(onlineOnly = true)
-    assertEquals(emptyList<StreamDto>(), Streams.addonNotices(listOf(online)))
-    assertEquals(emptyList<StreamDto>(), Streams.offeredStreams(listOf(online)))
+  fun `a protected source that cannot play here is no offer but says why, once for each reason`() {
+    val foreign = stream(sourceId = "o1", kind = "unsupported", playable = false, title = "1080p")
+      .copy(onlineOnly = true, online = OnlineHandleDto(kind = "online-drm", drm = listOf("fairplay")))
+    val off = foreign.copy(sourceId = "o3", online = null)
+    val listed = listOf(foreign, foreign.copy(sourceId = "o2", title = "720p"), off)
+    assertEquals(emptyList<StreamDto>(), Streams.offeredStreams(listed))
+    assertEquals(listOf("o1", "o3"), Streams.addonNotices(listed).map { it.sourceId })
+    assertEquals(
+      listOf(R.string.err_online_not_supported, R.string.err_online_disabled),
+      Streams.addonNotices(listed).map { Streams.onlineRefusal(it) },
+    )
   }
 
   @Test
