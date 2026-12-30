@@ -32,7 +32,7 @@ const NUMBERS = new Set(["EXT-X-VERSION", "EXT-X-TARGETDURATION", "EXT-X-MEDIA-S
 const FLAGS = new Set(["EXT-X-ENDLIST", "EXT-X-DISCONTINUITY", "EXT-X-GAP", "EXT-X-INDEPENDENT-SEGMENTS"]);
 /** The codecs that make a variant one with a picture. */
 const PICTURE = /(?:^|,)\s*(?:avc|hvc|hev|dva|dvh|av01|vp0?[89])/i;
-const ENDING = /\.(ts|m4s|mp4|m4v|m4a|m4f|cmf[vatm]|aac|ac3|ec3|vtt|webvtt)$/i;
+const ENDING = /\.(ts|m4s|mp4|mp4a|mp4v|m4v|m4a|m4f|cmf[vatm]|aac|ac3|ec3|vtt|webvtt)$/i;
 
 interface Address { reference: string; base: string }
 interface Piece extends Address { name: string }
@@ -70,7 +70,9 @@ export class HlsFilm {
     const known = named.get(address);
     if (known) return known;
     if (this.pieces.length >= MAX_PIECES) throw new ManifestRefused("The list is too long.");
-    const name = `f${ENDING.exec(new URL(address).pathname)?.[0].toLowerCase() ?? ""}`;
+    // By the ending the player tells what a piece is; the old spelling of two of them it does not know.
+    const ending = ENDING.exec(new URL(address).pathname)?.[0].toLowerCase().replace(/^\.mp4(?=[av]$)/, ".m4") ?? "";
+    const name = `f${ending}`;
     const path = `${this.prefix}/media/${this.pieces.push({ reference, base, name }) - 1}/${name}`;
     named.set(address, path);
     return path;

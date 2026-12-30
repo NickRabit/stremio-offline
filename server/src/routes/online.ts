@@ -108,7 +108,9 @@ export function registerOnlineRoutes(app: express.Application, deps: OnlineDeps)
       }
       const type = upstream.headers.get("content-type")?.split(";")[0].trim() ?? "";
       res.status(upstream.status);
-      res.setHeader("content-type", MEDIA_TYPE.test(type) ? type : "application/octet-stream");
+      // Some services name MP4 sound the old way, which a browser's player does not accept.
+      const known = type.toLowerCase() === "audio/x-m4a" ? "audio/mp4" : type;
+      res.setHeader("content-type", MEDIA_TYPE.test(known) ? known : "application/octet-stream");
       for (const name of ["content-range", "accept-ranges", ...(upstream.headers.has("content-encoding") ? [] : ["content-length"])]) {
         const value = upstream.headers.get(name);
         if (value) res.setHeader(name, value);

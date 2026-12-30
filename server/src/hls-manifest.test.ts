@@ -57,6 +57,13 @@ test("the lists lead back here and keep what the player chooses by", async () =>
   for (const text of [one.text, list]) assert.doesNotMatch(text!, /example|secret|edef8ba9|trick/);
 });
 
+test("sound keeps an ending the player knows, whatever the service calls it", () => {
+  for (const [ending, name] of [["mp4a", "f.m4a"], ["mp4v", "f.m4v"], ["M4A", "f.m4a"], ["cmfa", "f.cmfa"], ["xyz", "f"]]) {
+    const one = film(`#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI="skd://k",KEYFORMAT="com.apple.streamingkeydelivery"\n#EXTINF:4,\nsound.${ending}?signed=secret\n#EXT-X-ENDLIST\n`);
+    assert.ok(one.addressOf("0", [name]), ending);
+  }
+});
+
 test("a list is read once, however many ask, and again only after a failure", async () => {
   const one = film();
   let asked = 0;

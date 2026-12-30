@@ -190,6 +190,10 @@ test("Safari gets FairPlay: its own lists, the certificate and the licence, all 
   assert.ok((await list.text()).includes(`#EXTINF:6,\n../media/0/f.m4s\n`));
   assert.equal(await (await h.call("ada-phone", "GET", `${base}/media/0/f.m4s`)).text(), "encrypted");
   assert.equal(h.asked.at(-1)!.url, "https://cdn.example/one/1080/1.m4s");
+  const served = h.upstream.public;
+  h.upstream.public = () => new Response("sound", { headers: { "content-type": "audio/x-m4a" } });
+  assert.equal((await h.call("ada-phone", "GET", `${base}/media/0/f.m4s`)).headers.get("content-type"), "audio/mp4", "the old name of the type is one no browser plays");
+  h.upstream.public = served;
   assert.equal(await (await h.call("ada-phone", "GET", rest.certificateUrl)).text(), "certificate");
   assert.equal(await (await h.license("ada-phone", id)).text(), "licence-bytes");
   assert.equal(h.asked.at(-1)!.url, "https://licence.example/fairplay");
