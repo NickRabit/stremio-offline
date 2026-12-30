@@ -5,6 +5,9 @@ import SwiftUI
 struct Spot: Hashable {
     let row: String
     let card: String
+    static let waiting = Spot(row: "", card: "")
+    /// The retry button of a Home that failed.
+    static let again = Spot(row: "", card: "again")
 }
 
 struct CardFrame<Inside: View>: View {
