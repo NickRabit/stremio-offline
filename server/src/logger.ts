@@ -149,6 +149,7 @@ export function startLogMaintenance() {
 }
 
 export async function readLog(options: { tail?: number; level?: LogLevel; hours?: number; search?: string } = {}) {
+  await flushLog();
   const previous = await readFile(`${filename}.1`, "utf8").catch(() => "");
   const current = await readFile(filename, "utf8").catch(() => "");
   let lines = `${previous}${current}`.split("\n").filter(Boolean);
