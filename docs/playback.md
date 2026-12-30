@@ -553,7 +553,7 @@ that audio track, so next time it starts without subtitles. Kodi shows subtitles
 by its own settings and does not ask. Protected online films do not offer the
 answer. Another source of the same film, or the next episode, is another file,
 and the player asks again; so it does when an addon gives the same file a new
-address each time. Subtitles you picked yourself are left alone. New in 0.9.48.
+address each time. Subtitles you picked yourself are left alone. New in 0.9.54.
 
 In the source list, language is guessed from the title the addon sent. The
 selected source also shows the real languages found by probing the file.
