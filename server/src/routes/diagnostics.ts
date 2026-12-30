@@ -13,6 +13,7 @@ import type { AddonPlaybacks } from "../addon-playback.js";
 import { sourceTitle, type PlaybackManager } from "../playback.js";
 import type { ImageStats } from "../image-stats.js";
 import type { ProviderStats } from "../provider-stats.js";
+import type { SourcePauses } from "../source-pauses.js";
 import type { StatsLog, TrafficMeta } from "../stats.js";
 import type { Throughput } from "../throughput.js";
 import type { StreamItem } from "../types.js";
@@ -38,6 +39,7 @@ export interface DiagnosticsDeps extends RouteContext {
   /** The bundles clients uploaded, one JSON file each under the data directory. */
   clientLogs: ClientLogStore;
   dataDir: string;
+  sourcePauses?: Pick<SourcePauses, "diagnostics">;
   /** How late timers fire; one per server. Route tests leave it out and get their own. */
   eventLoop?: EventLoopDelay;
 }
@@ -86,7 +88,7 @@ const bundleLine = (raw: unknown): ClientLogLine | undefined => {
 };
 
 export function registerDiagnosticsRoutes(app: express.Application, deps: DiagnosticsDeps): void {
-  const { store, currentUser, stats, imageStats, providerStats, playback, addonPlaybacks, throughput, queue, libraryScan, playbackMeta, freeSpace, clientLogs, dataDir } = deps;
+  const { store, currentUser, stats, imageStats, providerStats, playback, addonPlaybacks, throughput, queue, libraryScan, playbackMeta, freeSpace, clientLogs, dataDir, sourcePauses } = deps;
   const eventLoop = deps.eventLoop ?? new EventLoopDelay();
 
   app.get("/api/stats/activity", (req, res) => {
@@ -262,6 +264,7 @@ export function registerDiagnosticsRoutes(app: express.Application, deps: Diagno
       addons: store.addons().map((addon) => ({ name: addon.manifest.name, role: addon.role, enabled: addon.enabled })),
       outbound: outbound.diagnostics(),
       metadataOutbound: metadataOutbound.diagnostics(),
+      pausedSources: sourcePauses?.diagnostics() ?? [],
       libraryScan: libraryScan.snapshot(),
       storage: [await freeSpace(dataDir), ...await Promise.all(store.libraries().map((library) => freeSpace(library.root)))],
     });

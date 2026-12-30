@@ -123,6 +123,7 @@
 "err_media_server_unavailable": "Il server multimediale non è disponibile.",
 "err_no_matching_source": "Non è stata trovata alcuna fonte corrispondente.",
 "err_no_space": "Nessuno spazio rimasto sul disco.",
+"err_not_allowed": "Questo account non può farlo.",
 "err_online_disabled": "La riproduzione delle fonti protette è disattivata su questo server.",
 "err_online_license_refused": "Il servizio online non ha rilasciato una licenza per questo titolo.",
 "err_online_not_available": "Questo titolo non è più disponibile online.",

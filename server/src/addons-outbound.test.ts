@@ -267,11 +267,11 @@ test("oversized and malformed non-search bodies count as failures and release th
   ], "movie", "tt0241527"), []);
 
   assert.deepEqual(hostDiagnostics("oversized.example"), {
-    host: "oversized.example", state: "closed", active: 0, queued: 0, failures: 1, rejected: 0, opened: 0,
+    host: "oversized.example", addon: "oversized.example", addonKey: "oversized.example", state: "closed", active: 0, queued: 0, failures: 1, rejected: 0, opened: 0,
     opensInSeconds: undefined,
   });
   assert.deepEqual(hostDiagnostics("malformed.example"), {
-    host: "malformed.example", state: "closed", active: 0, queued: 0, failures: 1, rejected: 0, opened: 0,
+    host: "malformed.example", addon: "malformed.example", addonKey: "malformed.example", state: "closed", active: 0, queued: 0, failures: 1, rejected: 0, opened: 0,
     opensInSeconds: undefined,
   });
 });
@@ -295,7 +295,7 @@ test("a stalled non-search body reaches its deadline and releases the host", asy
 
   assert.equal(cancelled, true);
   assert.deepEqual(hostDiagnostics("stalled.example"), {
-    host: "stalled.example", state: "closed", active: 0, queued: 0, failures: 1, rejected: 0, opened: 0,
+    host: "stalled.example", addon: "stalled.example", addonKey: "stalled.example", state: "closed", active: 0, queued: 0, failures: 1, rejected: 0, opened: 0,
     opensInSeconds: undefined,
   });
 });

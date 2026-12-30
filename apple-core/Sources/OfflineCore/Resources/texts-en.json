@@ -123,6 +123,7 @@
 "err_media_server_unavailable": "The media server is unavailable.",
 "err_no_matching_source": "No matching source was found.",
 "err_no_space": "No space left on the disk.",
+"err_not_allowed": "This account may not do that.",
 "err_online_disabled": "Playing protected sources is switched off on this server.",
 "err_online_license_refused": "The online service did not issue a licence for this title.",
 "err_online_not_available": "This title is no longer available online.",

@@ -529,6 +529,7 @@
 "diag_show_log": "Show detailed log",
 "diag_since_count": "%1$s× since %2$s",
 "diag_software": "in software",
+"diag_sources_paused": "files do not come, its sources are not listed; next attempt after %1$s s",
 "diag_subtitle": "Server state and recent trouble",
 "diag_title": "Diagnostics",
 "diag_uptime": "Server up",
