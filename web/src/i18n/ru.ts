@@ -1588,6 +1588,8 @@ export const ru: Catalog = {
   "downloads.emptyTitle": "Очередь пуста",
   "downloads.emptyText": "Выберите источник HTTP или торрент с Real-Debrid и выберите «В библиотеку».",
   "downloads.pocket.empty": "Всё, что вы сохраните через «{save}», загружается здесь. Готовое находится в Библиотеке и воспроизводится даже без сервера.",
+  "downloads.pocket.playable": "Время просмотра офлайн: {time}",
+  "downloads.pocket.unknown": "Неизвестная длительность: {count}",
   "downloads.pocket.stored": "Сохранено: {count} ({size})",
   "downloads.pocket.open": "Открыть в Библиотеке",
   "downloads.pocket.free": "Свободно для фильмов: {size}",

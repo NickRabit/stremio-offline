@@ -1586,6 +1586,8 @@ export const ptBR: Catalog = {
   "downloads.emptyTitle": "A fila está vazia",
   "downloads.emptyText": "Escolha uma fonte HTTP ou um torrent com Real-Debrid e escolha Para a biblioteca.",
   "downloads.pocket.empty": "O que você salvar com “{save}” é baixado aqui. Os títulos prontos ficam na Biblioteca e podem ser reproduzidos mesmo sem o servidor.",
+  "downloads.pocket.playable": "Tempo de reprodução offline: {time}",
+  "downloads.pocket.unknown": "Duração desconhecida: {count}",
   "downloads.pocket.stored": "Títulos salvos: {count} ({size})",
   "downloads.pocket.open": "Abrir na Biblioteca",
   "downloads.pocket.free": "Espaço livre para filmes: {size}",

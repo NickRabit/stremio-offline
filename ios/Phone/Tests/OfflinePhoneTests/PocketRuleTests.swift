@@ -413,6 +413,21 @@ final class PocketRuleTests: XCTestCase {
         XCTAssertFalse(store.titles.contains { $0.path == both })
     }
 
+    func testViewingTimeCountsAPlayableFileWithTwoEpisodesOnce() async throws {
+        let both = "lib/Show/1-2.mkv"
+        answers([row(1, path: both), row(2, path: both)])
+        await follow()
+        finish()
+        var title = try XCTUnwrap(store.titles.first)
+        XCTAssertEqual(title.rule?.parts.count, 2)
+        title["duration"] = 100
+        store.put(title)
+        open()
+        XCTAssertEqual(keeper.listed.items.map { $0["playableSeconds"] }, [100])
+        try FileManager.default.removeItem(at: store.file(title))
+        XCTAssertTrue(keeper.listed.items[0]["playableSeconds"].isNull)
+    }
+
     func testAFileWithTwoEpisodesStaysUntilBothAreWatched() async {
         let both = "lib/Show/1-2.mkv"
         answers([row(1, path: both), row(2, path: both)])

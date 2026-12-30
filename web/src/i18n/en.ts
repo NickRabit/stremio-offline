@@ -1658,6 +1658,8 @@ export const en = {
   "downloads.emptyTitle": "The queue is empty",
   "downloads.emptyText": "Pick an HTTP source, or a torrent with Real-Debrid, and choose To library.",
   "downloads.pocket.empty": "What you save with “{save}” is downloaded here. Finished titles are in the Library and play even without the server.",
+  "downloads.pocket.playable": "Offline viewing: {time}",
+  "downloads.pocket.unknown": "Unknown duration: {count}",
   "downloads.pocket.stored": "Saved titles: {count} ({size})",
   "downloads.pocket.open": "Open in the Library",
   "downloads.pocket.free": "Free for films: {size}",

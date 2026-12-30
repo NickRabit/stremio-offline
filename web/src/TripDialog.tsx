@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { CalendarDays, ListFilter, ListVideo, Luggage, X } from "lucide-react";
 import { api, describeError } from "./api";
 import { useDialogFocus } from "./dialog-focus";
@@ -10,6 +10,13 @@ import { resolveSourceProfile, usableDeviceProfile } from "./SeriesDownloadDialo
 import { profileSummary, sourceProfileName } from "./source-profile-copy";
 import { chosenUnits, fillTrip, gigabytes, rowKey, tripRows, tripSum, tripTimeOf, type Trip, type TripChoice, type TripOffer } from "./trip";
 import type { SourceProfile } from "./types";
+
+export interface TripLimits { hours: string; limit: string; until: string; chosen?: string }
+export const TripNavigation = createContext<{
+  limits?: TripLimits;
+  browse: (limits: TripLimits) => void;
+  clear: () => void;
+} | null>(null);
 
 const HOURS = 8;
 const LIMIT = 40;
@@ -25,14 +32,17 @@ export function TripDialog({ trip, profiles, preferredProfileId, onClose }: {
   useI18n();
   const overlay = useRef<HTMLDivElement>(null);
   useDialogViewport(overlay);
-  useDialogFocus(overlay, onClose);
+  const navigation = useContext(TripNavigation);
+  const draft = trip ? undefined : navigation?.limits;
+  const close = () => { navigation?.clear(); onClose(); };
+  useDialogFocus(overlay, close);
   const titles = usePocket(), free = usePocketNetwork()?.free;
   const [packed] = useState(() => tripSum(trip));
   const room = free === undefined ? undefined : Math.floor((free + packed.bytes) / gigabytes(1));
-  const [hours, setHours] = useState(() => String(trip ? Math.floor(packed.minutes / 60) : HOURS));
-  const [limit, setLimit] = useState(() => String(trip ? Math.round(trip.bytes / gigabytes(1)) : Math.max(1, Math.min(LIMIT, room ?? LIMIT))));
-  const [until, setUntil] = useState(trip?.until ?? "");
-  const [chosen, setChosen] = useState<string>();
+  const [hours, setHours] = useState(() => draft?.hours ?? String(trip ? Math.floor(packed.minutes / 60) : HOURS));
+  const [limit, setLimit] = useState(() => draft?.limit ?? String(trip ? Math.round(trip.bytes / gigabytes(1)) : Math.max(1, Math.min(LIMIT, room ?? LIMIT))));
+  const [until, setUntil] = useState(draft?.until ?? trip?.until ?? "");
+  const [chosen, setChosen] = useState(draft?.chosen);
   const [answer, setAnswer] = useState<{ profileId: string | undefined; offer: TripOffer }>();
   const [error, setError] = useState("");
   const [asked, setAsked] = useState(0);
@@ -68,16 +78,16 @@ export function TripDialog({ trip, profiles, preferredProfileId, onClose }: {
   const title = t(trip ? "trip.change" : "trip.pack");
   const save = () => {
     packTrip({ bytes: wantedBytes, ...(until ? { until } : {}), items: units.map((unit) => unit.request) });
-    onClose();
+    close();
   };
   const today = new Date();
   const first = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
   return <div ref={overlay} tabIndex={-1} className="identify-overlay" role="dialog" aria-modal="true" aria-label={title}
-    onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
     <div className="panel identify-card dialog-split trip-card">
       <div className="identify-head">
         <h2>{title}</h2>
-        <button type="button" className="icon-button" aria-label={t("common.close")} title={t("common.close")} onClick={onClose}><X/></button>
+        <button type="button" className="icon-button" aria-label={t("common.close")} title={t("common.close")} onClick={close}><X/></button>
       </div>
       <div className="dialog-body">
         <p className="identify-hint">{t("trip.hint")}</p>
@@ -104,7 +114,12 @@ export function TripDialog({ trip, profiles, preferredProfileId, onClose }: {
           {offer?.partial && <p className="identify-hint">{t("trip.partial")}</p>}
           {error ? <p className="login-error" role="alert">{error} <button type="button" className="link-button" onClick={() => setAsked((count) => count + 1)}>{t("common.retry")}</button></p>
             : !offer ? <p className="identify-hint" role="status">{t("trip.looking")}</p>
-              : !rows.length && <p className="identify-hint">{t("trip.nothing")}</p>}
+              : !rows.length && <p className="identify-hint">{t("trip.nothing")}{" "}
+                {!trip && navigation && !offer.partial && <button type="button" className="link-button" onClick={() => {
+                  onClose();
+                  navigation.browse({ hours, limit, until, chosen });
+                }}>{t("nav.catalog")}</button>}
+              </p>}
           <ul className="trip-titles">{rows.map((row) => {
             const key = rowKey(row), count = choice.get(key) ?? 0, taken = row.units.slice(0, Math.max(1, count));
             const cost = taken.reduce((sum, unit) => sum + unit.bytes, 0), about = taken.some((unit) => unit.guessed);
@@ -126,7 +141,7 @@ export function TripDialog({ trip, profiles, preferredProfileId, onClose }: {
       <footer className="dialog-foot">
         <p className={`identify-hint${size > wantedBytes ? " warn" : ""}`} aria-live="polite">
           <strong>{sum[0]!.toUpperCase() + sum.slice(1)}</strong> {t(size > wantedBytes ? "trip.tooMuch" : short ? "trip.short" : "trip.foot")}</p>
-        <button type="button" onClick={onClose}>{t("common.cancel")}</button>
+        <button type="button" onClick={close}>{t("common.cancel")}</button>
         <button type="button" className="primary" disabled={!units.length && !trip || !wantedBytes} onClick={save}>{t(trip ? "common.save" : "trip.start")}</button>
       </footer>
     </div>

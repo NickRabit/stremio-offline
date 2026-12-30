@@ -1,7 +1,8 @@
 import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { savedText, saveToDevice } from "./api";
+import { TripDialog, TripNavigation } from "./TripDialog";
+import { api, savedText, saveToDevice } from "./api";
 import { HereMark, hereOf, type HereSubject } from "./HereMark";
 import { PocketSection } from "./PocketSection";
 import { dropFromPocket, isKept, keepInPocket, listenToPocket, pocketSaveAction, pocketTitleOf, pocketTitles, pocketTitlesUnder, runPocketAction, type PocketTitle } from "./pocket";
@@ -228,6 +229,38 @@ it("calls off everything unfinished after one confirmation and leaves what is he
   expect(sure).toHaveBeenCalledTimes(1);
   expect(sure.mock.calls[0]![0]).toContain("Remove 2 downloads");
   expect(postMessage).toHaveBeenLastCalledWith({ type: "drop", ids: ["3", "4"], unfinished: true });
+});
+
+it("keeps the trip limits for a visit to the catalog and disables empty packing", async () => {
+  const offer = vi.spyOn(api, "deviceTrip").mockResolvedValue({ titles: [] });
+  const browse = vi.fn(), clear = vi.fn(), close = vi.fn();
+  const limits = { hours: "13", limit: "23", until: "2030-01-03" };
+  const dialog = <TripNavigation.Provider value={{ limits, browse, clear }}>
+    <TripDialog profiles={[]} trip={null} onClose={close}/>
+  </TripNavigation.Provider>;
+  try {
+    await render(dialog);
+    expect([...host.querySelectorAll<HTMLInputElement>(".trip-fields input")].map((input) => input.value)).toEqual(["13", "23", "2030-01-03"]);
+    expect(host.querySelector<HTMLButtonElement>("footer .primary")?.disabled).toBe(true);
+    await act(async () => host.querySelector<HTMLButtonElement>(".identify-hint .link-button")!.click());
+    expect(browse).toHaveBeenCalledWith(limits);
+    expect(close).toHaveBeenCalledOnce();
+    expect(clear).not.toHaveBeenCalled();
+    await render(<></>);
+    offer.mockResolvedValue({ titles: [], partial: true });
+    await render(dialog);
+    expect(host.querySelector(".identify-hint .link-button")).toBeNull();
+  } finally { offer.mockRestore(); }
+});
+
+it("adds playable time once per ready file and separates unknown lengths", async () => {
+  await render(<PocketSection onOpen={() => undefined} titles={[
+    film({ playableSeconds: 3600 }), episode({ playableSeconds: 1800 }),
+    film({ id: "missing" }), film({ id: "unknown", playableSeconds: 0 }),
+    film({ id: "failed", state: "failed", playableSeconds: 800 }),
+  ]}/>);
+  const saved = host.querySelector(".dl-pocket-stored")!;
+  expect(saved.textContent).toContain("Offline viewing: 1 h 30 min · Unknown duration: 1");
 });
 
 it("frees the place of what was watched after one question", async () => {

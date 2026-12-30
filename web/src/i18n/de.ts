@@ -1586,6 +1586,8 @@ export const de: Catalog = {
   "downloads.emptyTitle": "Die Warteschlange ist leer",
   "downloads.emptyText": "Wählen Sie eine HTTP-Quelle oder einen Torrent mit Real-Debrid und wählen Sie „Zur Bibliothek“.",
   "downloads.pocket.empty": "Was du mit „{save}“ speicherst, wird hier geladen. Fertige Titel findest du in der Bibliothek und kannst sie auch ohne den Server abspielen.",
+  "downloads.pocket.playable": "Offline-Spielzeit: {time}",
+  "downloads.pocket.unknown": "Unbekannte Dauer: {count}",
   "downloads.pocket.stored": "Gespeicherte Titel: {count} ({size})",
   "downloads.pocket.open": "In der Bibliothek öffnen",
   "downloads.pocket.free": "Frei für Filme: {size}",

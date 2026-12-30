@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChevronRight, CircleCheck, Luggage, RefreshCw, Trash2, TriangleAlert } from "lucide-react";
 import { withoutServer } from "./device-library";
@@ -6,7 +6,7 @@ import { bytes } from "./download-format";
 import { localeTag, serverText, t, useI18n } from "./i18n";
 import { cancelPocketTitles, endTrip, pocketTitles, removePocketTitles, retryInPocket, usePocketTrip } from "./pocket";
 import { tripStanding, tripSum, tripTime, type TripItem } from "./trip";
-import { TripDialog } from "./TripDialog";
+import { TripDialog, TripNavigation } from "./TripDialog";
 import type { SourceProfile } from "./types";
 
 const WORDS = { waiting: "trip.state.waiting", loading: "downloads.device.state.running", checking: "downloads.status.checking", ready: "downloads.pocket.ready", failed: "downloads.status.failed" } as const;
@@ -20,7 +20,8 @@ const day = (words: string) => new Date(words.length === 10 ? `${words}T12:00:00
 export function TripCard({ profiles, preferredProfileId }: { profiles: readonly SourceProfile[] | null; preferredProfileId?: string }) {
   useI18n();
   const trip = usePocketTrip();
-  const [packing, setPacking] = useState(false), [open, setOpen] = useState(false);
+  const navigation = useContext(TripNavigation);
+  const [packing, setPacking] = useState(() => Boolean(navigation?.limits)), [open, setOpen] = useState(false);
   const offline = withoutServer();
   if (trip === undefined || !trip && offline) return null;
   const dialog = packing && createPortal(<TripDialog trip={trip} profiles={profiles} preferredProfileId={preferredProfileId} onClose={() => setPacking(false)}/>, document.body);

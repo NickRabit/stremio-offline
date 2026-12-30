@@ -1588,6 +1588,8 @@ export const sk: Catalog = {
   "downloads.emptyTitle": "Fronta je prázdna",
   "downloads.emptyText": "Vyberte zdroj HTTP alebo torrent s Real-Debrid a vyberte Do knižnice.",
   "downloads.pocket.empty": "Čo uložíte voľbou „{save}“, sa tu stiahne. Hotové tituly nájdete v Knižnici a prehráte ich aj bez servera.",
+  "downloads.pocket.playable": "Čas sledovania offline: {time}",
+  "downloads.pocket.unknown": "Neznáma dĺžka: {count}",
   "downloads.pocket.stored": "Uložené tituly: {count} ({size})",
   "downloads.pocket.open": "Otvoriť v Knižnici",
   "downloads.pocket.free": "Voľné miesto pre filmy: {size}",
