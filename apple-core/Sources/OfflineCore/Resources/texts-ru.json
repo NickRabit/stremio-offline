@@ -450,6 +450,8 @@
 "player_subtitles_more_languages": "Другие языки…",
 "player_subtitles_off": "Выкл.",
 "player_track_kept": "Не удалось переключить дорожку. Сохранена текущая.",
+"player_understand_sound": "Я понимаю эту речь",
+"player_understand_sound_note": "В файле не указан язык. Субтитры для него не будут включаться сами.",
 "player_up_next": "СЛЕДУЮЩИЙ",
 "player_up_next_countdown": "Начнется через %1$s с.",
 "player_zoom": "Масштаб",

@@ -1365,6 +1365,8 @@ open class FakeTvApi : TvApi, ProfileApi {
     return trackAnswer ?: PlaybackDescriptorDto(id = id, url = "stream.mp4")
   }
 
+  override suspend fun understoodSound(id: String, audioTrack: Int, understood: Boolean) {}
+
   var trackAnswer: PlaybackDescriptorDto? = null
   val trackChanges: MutableList<TrackChange> = mutableListOf()
 

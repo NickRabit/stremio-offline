@@ -60,7 +60,9 @@ fun pickOnlineTracks(
     if (language == null) null else subtitles.indexOfFirst { normalizeLanguage(it.language) == language && it.forced == forced }.takeIf { it >= 0 }
   val first = normalizeLanguage(preferredSubtitle)
   val second = normalizeLanguage(secondSubtitle?.takeIf { it != "none" })
-  if (understood != null && normalizeLanguage(audio.getOrNull(spoken)?.language) == normalizeLanguage(understood)) {
+  if (audio.getOrNull(spoken)?.said == true ||
+    understood != null && normalizeLanguage(audio.getOrNull(spoken)?.language) == normalizeLanguage(understood)
+  ) {
     return OnlineChoice(spoken, inLanguage(first, forced = true))
   }
   for (language in listOf(first, second)) {

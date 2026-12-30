@@ -141,6 +141,8 @@ save.queued
 player.play
 player.seekRestored
 player.trackKept
+player.understandSound
+player.understandSoundNote
 player.sourceKept
 player.sourceReplaced
 favorite.add

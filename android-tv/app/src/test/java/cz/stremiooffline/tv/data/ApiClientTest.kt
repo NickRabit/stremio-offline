@@ -946,6 +946,18 @@ class ApiClientTest {
   }
 
   @Test
+  fun `the understood sound call posts the sound and the answer`() = runTest {
+    server.enqueue(MockResponse().setBody("""{"understood":true}"""))
+
+    client(start()).understoodSound("p1", 2, understood = true)
+
+    val request = server.takeRequest()
+    assertEquals("POST", request.method)
+    assertEquals("/api/playback/p1/understood", request.path)
+    assertEquals("""{"audioTrack":2,"understood":true}""", request.body.readUtf8())
+  }
+
+  @Test
   fun `a subtitle change carries the null the server reads as Off`() = runTest {
     server.enqueue(MockResponse().setBody(DESCRIPTOR))
     client(start()).trackPlayback("p1", TrackChange.Subtitle(null, 60.0))

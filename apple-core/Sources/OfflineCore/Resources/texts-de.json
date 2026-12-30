@@ -432,6 +432,8 @@
 "player_subtitles_more_languages": "Weitere Sprachen…",
 "player_subtitles_off": "Aus",
 "player_track_kept": "Die Spur konnte nicht gewechselt werden. Die bisherige wurde beibehalten.",
+"player_understand_sound": "Ich verstehe diesen Ton",
+"player_understand_sound_note": "Die Datei nennt die Sprache nicht. Untertitel starten bei ihr nicht mehr von selbst.",
 "player_up_next": "NÄCHSTES",
 "player_up_next_countdown": "Beginnt in %1$ss",
 "player_zoom": "Zoom",

@@ -142,6 +142,8 @@
   <string name="player_play">Смотреть</string>
   <string name="player_seek_restored">Не удалось перемотать. Сохранена предыдущая позиция.</string>
   <string name="player_track_kept">Не удалось переключить дорожку. Сохранена текущая.</string>
+  <string name="player_understand_sound">Я понимаю эту речь</string>
+  <string name="player_understand_sound_note">В файле не указан язык. Субтитры для него не будут включаться сами.</string>
   <string name="player_source_kept">Не удалось запустить источник. Продолжается исходный.</string>
   <string name="player_source_replaced">Исходный источник больше недоступен. Воспроизводится похожая версия.</string>
   <string name="favorite_add">Добавить в избранное</string>

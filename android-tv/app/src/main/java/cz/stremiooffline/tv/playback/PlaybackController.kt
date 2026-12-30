@@ -44,6 +44,7 @@ private enum class ReportEvent(val wire: String) {
 
 private const val SHORT_END_PROGRESS_S = 60.0
 private const val RECOVERED_PROGRESS_S = 30.0
+internal const val SOUND_OFFER_MS = 15_000L
 
 /** How long a wake's restart waits for the network before each new try: about 20 seconds in all,
  *  as long as a TV takes to join its Wi-Fi again after standby. */
@@ -81,6 +82,8 @@ interface PlaybackApi {
   suspend fun seekSidecar(id: String, position: Double, seekId: Long): SidecarSeekDto
 
   suspend fun trackPlayback(id: String, change: TrackChange): PlaybackDescriptorDto
+
+  suspend fun understoodSound(id: String, audioTrack: Int, understood: Boolean)
 
   suspend fun escalatePlayback(id: String, time: Double, playing: PlayingTracks? = null, copy: Boolean = false): PlaybackDescriptorDto
 
@@ -234,8 +237,18 @@ data class PlaybackState(
   val lastPingAt: Long? = null,
   val error: PlaybackError? = null,
   val lastErrorDetails: Map<String, String> = emptyMap(),
+  val soundOfferReady: Boolean = false,
+  /** Bumped after the server accepts that the viewer understands the sound. */
+  val soundNoticed: Int = 0,
 ) {
   val audioTrack: DescriptorTrack? get() = audioTracks.getOrNull(audioTrackIndex)
+  /** The sound that plays, in the session that plays it. */
+  val soundMark: String
+    get() = "$sessionId:$audioTrackIndex"
+  val offersSound: Boolean
+    get() = soundOfferReady && started && error == null && sessionId?.isNotBlank() == true &&
+      mode != PlaybackMode.Online && audioTrack?.unnamed == true && audioTrack?.said != true &&
+      subtitle != SubtitleChoice.Off
 }
 
 /** What tells one version of a title from another in the saved position. */
@@ -370,6 +383,11 @@ class PlaybackController(
   private var reportJob: Job? = null
   private var seekJob: Job? = null
   private var trackJob: Job? = null
+  private var soundOfferJob: Job? = null
+  private var soundOfferKey: String? = null
+  private val soundOffersSeen = mutableSetOf<String>()
+  /** Sounds whose answer is on its way to the server. */
+  private val soundsAsked = mutableSetOf<String?>()
   /** The one `/seek` on its way. The server prepares one place after another, so a later target
    *  waits here and the ones between are never sent. */
   private var seekSending: Job? = null
@@ -488,12 +506,10 @@ class PlaybackController(
     if (released) return
     if (!keepRunning) hasPlayed = false
     endWakeWait()
-    autoSubtitle = if (keepRunning) {
-      autoSubtitle && trackChoice?.subtitle == null
-    } else {
-      trackChoice?.let { it.subtitle == null && !it.subtitleOff } ?: true
+    if (!keepRunning) {
+      autoSubtitle = trackChoice?.let { it.subtitle == null && !it.subtitleOff } ?: true
+      forgetPicked()
     }
-    if (!keepRunning) forgetPicked()
     val next = startPlan(sourceId, key, title, path, at, resume, poster, addonKey, subtitles, audioPreference, subtitlePreference, secondSubtitlePreference, trackChoice = trackChoice, stableKey = stableKey, mint = mint, remote = remoteItem, shuffle = shuffle)
     if (keepRunning) beginKeeping(next, seeksBefore) else begin(next)
   }
@@ -507,8 +523,13 @@ class PlaybackController(
     val current = plan ?: return
     if (released || subtitles.isEmpty() || current.key != key) return
     val known = current.subtitles.mapTo(HashSet()) { it.subtitleId }
-    val merged = current.subtitles + subtitles.filter { it.subtitleId !in known }
-    plan = current.copy(subtitles = merged)
+    plan = current.copy(subtitles = current.subtitles + subtitles.filter { it.subtitleId !in known })
+    upgradeSubtitle()
+  }
+
+  private fun upgradeSubtitle() {
+    val current = plan ?: return
+    val merged = current.subtitles
     val snapshot = _state.value
     if (!snapshot.started) return
     // An online film decides about them once it has named its own.
@@ -691,6 +712,7 @@ class PlaybackController(
 
   private fun beginKeeping(next: StartPlan, seeks: Long = seekCount) {
     if (!canKeep()) {
+      autoSubtitle = autoSubtitle && next.trackChoice?.subtitle == null
       begin(next)
       return
     }
@@ -729,6 +751,7 @@ class PlaybackController(
         _state.update { it.copy(switching = false, switchKept = token, switchRefused = refused) }
         return@launch
       }
+      autoSubtitle = autoSubtitle && next.trackChoice?.subtitle == null
       // A seek made meanwhile still belongs to the title, whichever source plays it.
       begin(next.copy(sourceId = resolved, mint = null), prepared = descriptor, seek = shownPosition.takeIf { shownSeekToken != seeks })
     }
@@ -741,6 +764,9 @@ class PlaybackController(
     // A start that is still in flight is left to finish: the session it may have already created
     // on the server is deleted when its answer arrives, rather than leaked to the reaper.
     cancelLoops()
+    soundOfferJob?.cancel()
+    soundOfferJob = null
+    soundOfferKey = null
     val previousId = sessionId
     // The outgoing identity is captured before the new plan replaces it, so a switch between two
     // versions of one remote item still saves under the same stable key.
@@ -861,6 +887,8 @@ class PlaybackController(
       val within = descriptor.duration.let { it == null || it <= 0 || resumeTime < it }
       if (!within) lastPosition = 0.0
       apply(descriptor, target = if (within) resumeTime else 0.0, plan = next)
+      // Some came while the server was still preparing the film.
+      if (plan?.subtitles?.size != next.subtitles.size) upgradeSubtitle()
       startLoops()
       val context = next.remote
       if (context != null && VersionProgress.writer(context) != null) {
@@ -1162,6 +1190,64 @@ class PlaybackController(
   }
 
   /**
+   * Records whether the viewer understands an unnamed sound. The session changes only after the
+   * server accepts the answer; a refusal leaves the sound and its subtitles as they were.
+   */
+  fun sayUnderstood(understood: Boolean, about: String? = _state.value.soundMark) {
+    val id = sessionId
+    val trackIndex = _state.value.audioTrackIndex
+    val track = audioTracks.getOrNull(trackIndex)
+    if (stopped || released || id.isNullOrBlank() || mode == PlaybackMode.Online ||
+      track?.unnamed != true || about != _state.value.soundMark || !soundsAsked.add(about)
+    ) return
+    val mine = generation
+    val offerKey = soundKey(trackIndex)
+    scope.launch {
+      try {
+        api.understoodSound(id, trackIndex, understood)
+      } catch (error: CancellationException) {
+        throw error
+      } catch (error: Throwable) {
+        if (mine == generation && !stopped && !released) {
+          AppLog.warn("Understood sound failed", mapOf(
+            "audioTrack" to trackIndex.toString(),
+            "understood" to understood.toString(),
+            "error" to (error.message ?: error.javaClass.simpleName),
+          ))
+          _state.update { it.copy(trackKept = it.trackKept + 1) }
+        }
+        return@launch
+      } finally {
+        soundsAsked.remove(about)
+      }
+      if (mine != generation || stopped || released || sessionId != id) return@launch
+      if (!audioTracks.indices.contains(trackIndex)) return@launch
+      offerKey?.let(soundOffersSeen::add)
+      if (soundOfferKey == offerKey) {
+        soundOfferJob?.cancel()
+        soundOfferJob = null
+        soundOfferKey = null
+      }
+      audioTracks = audioTracks.mapIndexed { index, one ->
+        if (index != trackIndex) one else one.copy(said = understood)
+      }
+      _state.update {
+        it.copy(
+          audioTracks = audioTracks,
+          soundOfferReady = false,
+          soundNoticed = it.soundNoticed + if (understood) 1 else 0,
+        )
+      }
+      if (_state.value.audioTrackIndex == trackIndex && subtitleUndecided) {
+        automaticSubtitleChoice(trackIndex)?.let { choice ->
+          if (choice != subtitle) selectSubtitleInternal(choice)
+        }
+      }
+      refreshSoundOffer()
+    }
+  }
+
+  /**
    * Another source of the same title. A source switch is a new session: the outgoing one is saved
    * and deleted before the new one starts, at the absolute position the viewer is watching.
    */
@@ -1180,7 +1266,6 @@ class PlaybackController(
     AppLog.info("Source switch", mapOf("source" to sourceId))
     // Another source names its tracks its own way: they are found again by their language.
     forgetPicked()
-    autoSubtitle = autoSubtitle && trackChoice.subtitle == null
     beginKeeping(
       current.copy(
         sourceId = sourceId,
@@ -1231,6 +1316,7 @@ class PlaybackController(
     if (stopped || sessionId == null) return
     autoSubtitle = false
     pickedSubtitle = (choice as? SubtitleChoice.Embedded)?.let { subtitleTracks.getOrNull(it.index) }
+    refreshSoundOffer()
     selectSubtitleInternal(choice)
   }
 
@@ -1251,11 +1337,13 @@ class PlaybackController(
   private fun setAudioLocal(index: Int) {
     if (index == _state.value.audioTrackIndex) return
     _state.update { it.copy(audioTrackIndex = index, trackRevision = it.trackRevision + 1) }
+    refreshSoundOffer()
   }
 
   private fun setSubtitleLocal(choice: SubtitleChoice) {
     subtitle = choice
     _state.update { it.copy(subtitle = choice, trackRevision = it.trackRevision + 1) }
+    refreshSoundOffer()
   }
 
   /** One `/track` round trip; the answer is kept only when it is still the current generation. */
@@ -1528,6 +1616,9 @@ class PlaybackController(
     // Superseding an in-flight start makes it delete its own session once it lands.
     generation++
     cancelLoops()
+    soundOfferJob?.cancel()
+    soundOfferJob = null
+    soundOfferKey = null
     val id = sessionId
     val outgoingReported = reported
     val outgoingPosition = position
@@ -1779,6 +1870,7 @@ class PlaybackController(
         lastErrorDetails = emptyMap(),
       )
     }
+    refreshSoundOffer()
   }
 
   fun onSidecarCoverage(coverage: Double, complete: Boolean) {
@@ -1865,6 +1957,70 @@ class PlaybackController(
     val heard = audioTracks.getOrNull(descriptor.audioTrack.coerceIn(0, maxOf(0, audioTracks.size - 1)))
     if (heard?.said == true && (plan.trackChoice?.subtitle == null || plan.trackChoice.subtitleForced == true)) return null
     return addonFor(plan, heard?.language, addons)
+  }
+
+  private fun soundKey(index: Int): String? =
+    (stableKey?.takeIf { it.isNotBlank() } ?: sourceId?.takeIf { it.isNotBlank() } ?: key.takeIf { it.isNotBlank() })
+      ?.let { "$it:$index" }
+
+  /** Neither chosen here nor brought from the start before. */
+  private val subtitleUndecided: Boolean get() = autoSubtitle && plan?.trackChoice?.subtitle == null
+
+  private fun refreshSoundOffer() {
+    val snapshot = _state.value
+    val current = soundKey(snapshot.audioTrackIndex)
+    val eligible = !stopped && !released && snapshot.started && snapshot.error == null &&
+      sessionId?.isNotBlank() == true && mode != PlaybackMode.Online && snapshot.audioTrack?.unnamed == true &&
+      snapshot.audioTrack?.said != true && subtitleUndecided && snapshot.subtitle != SubtitleChoice.Off && current != null
+    if (!eligible) {
+      if (snapshot.soundOfferReady) _state.update { it.copy(soundOfferReady = false) }
+      return
+    }
+    if (soundOfferKey == current) {
+      if (!snapshot.soundOfferReady) _state.update { it.copy(soundOfferReady = true) }
+      return
+    }
+    if (current in soundOffersSeen) {
+      if (snapshot.soundOfferReady) _state.update { it.copy(soundOfferReady = false) }
+      return
+    }
+    soundOfferKey?.let(soundOffersSeen::add)
+    soundOfferJob?.cancel()
+    soundOfferKey = current
+    _state.update { it.copy(soundOfferReady = true) }
+    soundOfferJob = scope.launch {
+      delay(SOUND_OFFER_MS)
+      current?.let(soundOffersSeen::add)
+      if (soundOfferKey == current) {
+        soundOfferKey = null
+        if (!stopped && !released) _state.update { it.copy(soundOfferReady = false) }
+      }
+    }
+  }
+
+  private fun automaticSubtitleChoice(audioTrackIndex: Int): SubtitleChoice? {
+    val start = plan ?: return null
+    val preferred = start.subtitlePreference ?: return null
+    val embedded = pickOnlineTracks(
+      audio = audioTracks,
+      active = audioTrackIndex,
+      subtitles = subtitleTracks,
+      preferredAudio = null,
+      understood = null,
+      subtitleOff = false,
+      preferredSubtitle = preferred,
+      secondSubtitle = start.secondSubtitlePreference,
+      addonLanguages = _state.value.addonSubtitles.mapNotNull { it.lang },
+    ).subtitle
+    if (embedded != null) return SubtitleChoice.Embedded(embedded)
+    if (audioTracks.getOrNull(audioTrackIndex)?.said == true) return SubtitleChoice.Off
+    return Languages.pickAddonSubtitle(
+      _state.value.addonSubtitles,
+      preferred,
+      null,
+      null,
+      start.secondSubtitlePreference,
+    )?.let { SubtitleChoice.Addon(it.subtitleId) } ?: SubtitleChoice.Off
   }
 
   private fun addonFor(plan: StartPlan, spoken: String?, addons: List<AddonSubtitleDto>): AddonSubtitleDto? {

@@ -142,6 +142,8 @@
   <string name="player_play">Reproducir</string>
   <string name="player_seek_restored">No se pudo cambiar de posición. Se mantuvo la posición anterior.</string>
   <string name="player_track_kept">No se pudo cambiar de pista. Se mantuvo la actual.</string>
+  <string name="player_understand_sound">Entiendo este audio</string>
+  <string name="player_understand_sound_note">El archivo no indica el idioma. Los subtítulos no se activarán solos con él.</string>
   <string name="player_source_kept">No se pudo iniciar la fuente. Sigue la original.</string>
   <string name="player_source_replaced">La fuente original ya no está disponible. Se reproduce una versión similar.</string>
   <string name="favorite_add">Añadir a favoritos</string>

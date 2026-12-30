@@ -142,6 +142,8 @@
   <string name="player_play">Abspielen</string>
   <string name="player_seek_restored">Springen nicht möglich. Die vorherige Position wurde beibehalten.</string>
   <string name="player_track_kept">Die Spur konnte nicht gewechselt werden. Die bisherige wurde beibehalten.</string>
+  <string name="player_understand_sound">Ich verstehe diesen Ton</string>
+  <string name="player_understand_sound_note">Die Datei nennt die Sprache nicht. Untertitel starten bei ihr nicht mehr von selbst.</string>
   <string name="player_source_kept">Die Quelle konnte nicht gestartet werden. Die bisherige läuft weiter.</string>
   <string name="player_source_replaced">Die ursprüngliche Quelle ist nicht mehr verfügbar. Eine ähnliche Version läuft.</string>
   <string name="favorite_add">Zu Favoriten hinzufügen</string>

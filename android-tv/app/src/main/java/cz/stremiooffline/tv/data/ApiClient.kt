@@ -934,6 +934,14 @@ class ApiClient(
       .decode<PlaybackDescriptorDto>() ?: throw ApiError(ApiFailure.Generic)
   }
 
+  override suspend fun understoodSound(id: String, audioTrack: Int, understood: Boolean) {
+    val payload = buildJsonObject {
+      put("audioTrack", audioTrack)
+      put("understood", understood)
+    }.toString()
+    request(Request.Builder().url(address.resolve("/api/playback/$id/understood")).post(payload.toRequestBody(mediaType)).build(), playbackClient)
+  }
+
   override suspend fun seekPlayback(id: String, time: Double): PlaybackDescriptorDto {
     val payload = json.encodeToString(TimeRequest.serializer(), TimeRequest(time))
     return request(Request.Builder().url(address.resolve("/api/playback/$id/seek")).post(payload.toRequestBody(mediaType)).build(), playbackClient)

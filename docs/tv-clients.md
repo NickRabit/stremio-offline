@@ -56,7 +56,7 @@ a difference from it needs a reason, and the reason is here.
 | [Protected films](online-sources.md) that play only online | Yes | Yes [13] | Yes [13] | No [14] |
 | Audio, subtitles, their look, size and position | Yes | Yes | Yes | System |
 | Moving subtitles by hand | Yes | Yes | Yes, except those inside the file [9] | System |
-| Saying that you understand a sound nothing names, so its subtitles stay off | Yes | Not yet [15] | Not yet [15] | Not yet [15] |
+| Saying that you understand a sound nothing names, so its subtitles stay off | Yes | Yes | Yes | Not yet [15] |
 | Timing of subtitles by itself | Yes | Yes | Yes | Not yet |
 | Subtitles for the seconds replayed after a skip back | Yes | Yes | Yes | Not yet |
 | ASS subtitles with their own look | Yes, off at first | Not yet [10] | Not yet [10] | System |
@@ -135,9 +135,9 @@ says. It gets a column of its own once its pages are native. Until then these ar
     their frame rate. A television without that protection does not offer them.
 14. Kodi plays them only through an extra component with a separately downloaded Widevine
     library, which nobody has tried with this add-on.
-15. The televisions do not ask themselves. The server keeps what was said on the web or in the
-    phone and marks the sound with `said`; Android TV and Apple TV then start that file without
-    subtitles. Kodi hands the subtitles it found to its own player whatever the sound is.
+15. Kodi does not ask itself. The web, Android TV and Apple TV keep the answer on the server, for
+    the account, the file and the sound. Kodi hands the subtitles it found to its own player
+    whatever the sound is.
 16. The menu of the web is always in sight, with the catalogue one click away.
 
 ## Keeping it true

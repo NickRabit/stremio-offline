@@ -101,6 +101,7 @@ import cz.stremiooffline.tv.playback.ReplaySource
 import cz.stremiooffline.tv.playback.SidecarState
 import cz.stremiooffline.tv.playback.SubtitleChoice
 import cz.stremiooffline.tv.playback.SubtitleDelay
+import cz.stremiooffline.tv.playback.unnamed
 import cz.stremiooffline.tv.playback.VersionProgress
 import cz.stremiooffline.tv.playback.VttCue
 import cz.stremiooffline.tv.playback.SegmentKind
@@ -1737,6 +1738,10 @@ fun PlayerScreen(
       else if (!seat.seekAll(active.range.end)) controller.seekTo(active.range.end)
     }
   } ?: if (skipLabel != null) ({ openSources() }) else null
+  val canUnderstandSound = state.mode != PlaybackMode.Online && !state.sessionId.isNullOrBlank() &&
+    state.audioTrack?.unnamed == true
+  val soundLabel = if (state.offersSound && skipLabel == null) stringResource(R.string.player_understand_sound) else null
+  val sound = if (soundLabel != null) ({ controller.sayUnderstood(true, state.soundMark) }) else null
   // Both panels act on the running session, so their buttons wait for it: a choice made before
   // the first descriptor lands would be dropped.
   val sourcesShown = state.started && (offeredSources.isNotEmpty() || sourcesAsking)
@@ -1760,6 +1765,7 @@ fun PlayerScreen(
     seekKept = state.seekKept,
     overtaken = seat.overtaken,
     trackKept = state.trackKept,
+    soundNoticed = state.soundNoticed,
     sourceKept = sourceKept,
     sourceReplaced = sourceReplaced,
     modal = tracksOpen || diagnosticsOpen || sourcesOpen || qualityOpen || chaptersOpen || (nextCard && offeredNext != null) || stillAsk || seat.panelOpen || state.error != null,
@@ -1817,6 +1823,8 @@ fun PlayerScreen(
     nextLabel = stringResource(R.string.player_next_episode),
     skipLabel = skipLabel,
     onSkip = skip,
+    soundLabel = soundLabel,
+    onSound = sound,
     onDiagnostics = { diagnosticsOpen = true },
     diagnosticsLabel = stringResource(R.string.diag_title),
     diagnosticsFocus = diagnosticsFocus,
@@ -1863,6 +1871,9 @@ fun PlayerScreen(
           subtitleFailed = addonChoice != null && failedSubtitle == addonChoice.subtitleId,
           onAudio = { controller.selectAudio(it) },
           onSubtitle = { controller.selectSubtitle(it) },
+          soundUnnamed = canUnderstandSound,
+          soundUnderstood = state.audioTrack?.said == true,
+          onSoundUnderstood = { controller.sayUnderstood(it, state.soundMark) },
           onDelay = { delaySeconds = SubtitleDelay.nudge(delaySeconds, it) },
           onClose = {
             tracksOpen = false

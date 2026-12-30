@@ -36,6 +36,11 @@ class SubtitleChoiceTest {
   }
 
   @Test
+  fun `forced lines give way to a full second-language addon too`() {
+    assertEquals(german, upgrade(SubtitleChoice.Embedded(0), "cs", currentForced = true, offered = listOf(german)))
+  }
+
+  @Test
   fun `nothing shown takes a first-language addon`() {
     assertEquals(czech, upgrade(SubtitleChoice.Off, offered = listOf(german, czech)))
   }

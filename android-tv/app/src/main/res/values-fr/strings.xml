@@ -142,6 +142,8 @@
   <string name="player_play">Lire</string>
   <string name="player_seek_restored">Impossible de changer de position. La position précédente a été conservée.</string>
   <string name="player_track_kept">Impossible de changer de piste. La piste actuelle a été conservée.</string>
+  <string name="player_understand_sound">Je comprends ce son</string>
+  <string name="player_understand_sound_note">Le fichier n\'indique pas la langue. Les sous-titres ne s\'activeront plus tout seuls pour lui.</string>
   <string name="player_source_kept">Impossible de lancer la source. L’originale continue.</string>
   <string name="player_source_replaced">La source d’origine n’est plus disponible. Une version similaire est en cours de lecture.</string>
   <string name="favorite_add">Ajouter aux favoris</string>

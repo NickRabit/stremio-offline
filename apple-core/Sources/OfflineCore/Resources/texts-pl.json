@@ -450,6 +450,8 @@
 "player_subtitles_more_languages": "Więcej języków…",
 "player_subtitles_off": "Wyłączone",
 "player_track_kept": "Nie udało się przełączyć ścieżki. Zachowano obecną.",
+"player_understand_sound": "Rozumiem ten dźwięk",
+"player_understand_sound_note": "Plik nie podaje języka. Napisy nie będą się przy nim włączać same.",
 "player_up_next": "DALEJ",
 "player_up_next_countdown": "Rozpoczyna się za %1$s s",
 "player_zoom": "Powiększenie",
