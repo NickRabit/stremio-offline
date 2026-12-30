@@ -4218,6 +4218,57 @@ test("escalate marks the session and restarts the conversion at the same spot", 
   assert.deepEqual(spawned, [612]);
 });
 
+test("a copy refused at its start is not tried again in the same browser for a while", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  const manager = new PlaybackManager(tmp("test-refused-copy")) as any;
+  const refuse = async (key: string | undefined, changes: Record<string, unknown>, time: number) => {
+    const session = remuxSession(manager);
+    Object.assign(session, { copyKey: key, copyRejected: undefined, mode: "remux", offset: 0 }, changes);
+    stubSpawn(manager, session);
+    await manager.escalate("escalated", time);
+  };
+  await refuse("browser film", {}, 0.4);
+  await refuse("browser inside", {}, 612);
+  await refuse("browser resumed", { offset: 612 }, 612.5);
+  await refuse("browser direct", { mode: "direct" }, 0);
+  await refuse("television film", { capabilities: { containers: ["mkv"] } }, 0);
+  await refuse(undefined, {}, 0);
+  const known = () => ["browser film", "browser inside", "browser resumed", "browser direct", "television film", undefined].filter((key) => manager.copyWasRefused(key));
+  assert.deepEqual(known(), ["browser film", "browser resumed"]);
+  t.mock.timers.tick(6 * 60 * 60_000);
+  assert.deepEqual(known(), []);
+});
+
+test("a start of a film whose copy this browser refused goes straight to the conversion", async () => {
+  const manager = new PlaybackManager(tmp("test-refused-start")) as any;
+  manager.inspectPatiently = async () => ({ info: { container: "matroska,webm", duration: 7200, video: { codec: "h264", pixelFormat: "yuv420p" }, audio: { codec: "aac" }, audioTracks: [{ index: 0, codec: "aac" }], subtitleTracks: [] } });
+  manager.capabilitiesReady = async () => undefined;
+  manager.spawnAt = async () => "/api/playback/x/1/master.m3u8";
+  manager.refusedCopies.set("browser film", Date.now());
+  const caps = { h264: true, aac: true };
+  assert.equal((await manager.start({ url: "https://cdn.example/a.mkv" }, caps, { copyKey: "browser film" })).mode, "transcode");
+  assert.equal((await manager.start({ url: "https://cdn.example/a.mkv" }, caps, { copyKey: "browser other" })).mode, "remux");
+});
+
+test("the status says when the size of the picture is what the server cannot keep up with", () => {
+  const manager = new PlaybackManager(tmp("test-too-heavy")) as any;
+  const session = remuxSession(manager);
+  const video = { codec: "hevc", width: 3840, height: 1600, pixelFormat: "yuv420p10le" };
+  const heavy = (changes: Record<string, unknown> = {}, cause = "ffmpeg", card: Record<string, unknown> = {}) => {
+    Object.assign(session, { mode: "transcode", hardware: true, ending: undefined, info: { ...session.info, video } }, changes);
+    Object.assign(manager, { vaapiDevice: "/dev/dri/renderD128", vaapiScaling: false }, card);
+    manager.monitors.set(session.id, { snapshot: () => ({ pace: 0.6, likelyCause: cause }), finish: () => undefined });
+    return manager.status(session.id).tooHeavy;
+  };
+  assert.equal(heavy(), true);
+  assert.equal(heavy({ hardware: false }), true);
+  assert.equal(heavy({}, "keeping up"), undefined);
+  assert.equal(heavy({}, "source"), undefined, "the source is late, not the server");
+  assert.equal(heavy({ mode: "remux" }), undefined);
+  assert.equal(heavy({}, "ffmpeg", { vaapiScaling: true }), undefined, "this card reads the picture too");
+  assert.equal(heavy({ info: { ...session.info, video: { ...video, width: 1920, height: 1080 } } }), undefined, "a lower quality helps here");
+});
+
 test("escalate from direct play converts instead of handing the file over again", async () => {
   const manager = new PlaybackManager(tmp("test-playback")) as any;
   const session = remuxSession(manager, { mode: "direct" });

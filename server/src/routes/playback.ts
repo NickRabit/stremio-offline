@@ -600,6 +600,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     const remote = isRemoteMediaStream(stream);
     const soundKey = stableSourceKey(stream, streamKind(stream));
     options.understoodSounds = await understoodSounds.of(owner.userId, soundKey);
+    options.copyKey = `${owner.sid} ${soundKey}`;
     const controller = new AbortController();
     res.once("close", () => { if (!res.writableEnded) controller.abort(); });
     // The resource is minted in one step with the check: everything the request awaited --

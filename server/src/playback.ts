@@ -194,6 +194,8 @@ export interface PlaybackOptions {
   limit?: RemoteQualityTier;
   /** Whether the start request came from away; carried for the start log. */
   away?: boolean;
+  /** The same film in the same browser: a copy it refused at its start is not tried again for a while. */
+  copyKey?: string;
   /** Told the session's id before a conversion opens the source, long before the start answers. */
   onSession?: (id: string) => void;
 }
@@ -256,6 +258,8 @@ export interface PlaybackStatus {
   /** Whether the server has hardware encoding, as the capability probe found it by now: a session
    *  that began while the probe was still running was described without it. */
   acceleration: boolean;
+  /** The server falls behind over reading a large picture, which a lower quality leaves as costly. */
+  tooHeavy?: boolean;
 }
 
 export function shortConversion(reached: number | undefined, expected: number | undefined): boolean {
@@ -379,6 +383,7 @@ interface Session {
   retired?: { generation: number; directory: string; until: number };
   /** The client refused the copied stream, so this session must never copy again. */
   copyRejected?: boolean;
+  copyKey?: string;
   /** An MP4 whose media is split into many top-level boxes: a browser never opens it as it is. */
   splitLayout?: boolean;
   /** The direct file is one only the second engine of the client opens. */
@@ -432,6 +437,14 @@ const isHeavySource = (video?: MediaInfo["video"]): boolean => {
   return video.codec === "hevc" || video.codec === "av1" || video.codec === "vp9"
     || /p1[02](le|be)$/i.test(video.pixelFormat ?? "") || (video.height ?? 0) > 1080;
 };
+
+const largePicture = (video?: MediaInfo["video"]): boolean => (video?.height ?? 0) > 1080 || (video?.width ?? 0) > 1920;
+
+/** How long a copy refused by a browser is not tried on it again, and how many are remembered. */
+const REFUSED_COPY_MS = 6 * 60 * 60_000;
+const REFUSED_COPIES = 500;
+/** A refusal this close to the start is one of the copy itself, not of a place inside the film. */
+const REFUSED_AT_START_S = 3;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -1155,7 +1168,7 @@ export class PlaybackManager {
       id, stream, capabilities, info, mode: "direct", generation: 0, offset: 0, hardware: false,
       audioTrack, subtitleTrack, requestedQuality, limit, quality,
       startedAt: Date.now(), lastAccess: Date.now(), operations: new SerialOperations(), stopped: false, claimed: false, suspendedMs: 0,
-      accountUserId,
+      accountUserId, copyKey: options.copyKey, copyRejected: this.copyWasRefused(options.copyKey) || undefined,
     };
     this.sessions.set(id, session);
     options.onSession?.(id);
@@ -1242,10 +1255,34 @@ export class PlaybackManager {
     const acceleration = this.hasAcceleration();
     if (session.mode === "direct") return { generation: session.generation, conversion: "direct", acceleration };
     const ending = session.ending?.generation === session.generation ? session.ending : undefined;
-    if (!ending) return { generation: session.generation, conversion: "running", acceleration };
+    if (!ending) return { generation: session.generation, conversion: "running", acceleration, ...(this.tooHeavy(session) ? { tooHeavy: true } : {}) };
     if (ending.failed) return { generation: session.generation, conversion: "failed", reached: ending.reached, acceleration };
     if (!ending.short) return { generation: session.generation, conversion: "complete", acceleration };
     return { generation: session.generation, conversion: "short", reached: ending.reached, acceleration };
+  }
+
+  /** Four fifths of the processor time of a 4K HEVC conversion goes into reading the picture, and that
+   *  stays the same at 1080p or 720p. Only a graphics card that reads it too changes that. */
+  private tooHeavy(session: Session): boolean {
+    const video = session.info?.video;
+    if (session.mode !== "transcode" || !isHeavySource(video) || !largePicture(video)) return false;
+    const accel = session.hardware ? this.accelerator() : null;
+    if (accel === "videotoolbox" || (accel === "mediafoundation" && this.mediafoundationHardware) || (accel === "vaapi" && this.vaapiScaling)) return false;
+    return this.pace(session.id)?.likelyCause === "ffmpeg";
+  }
+
+  private refusedCopies = new Map<string, number>();
+
+  private copyWasRefused(key: string | undefined): boolean {
+    return key !== undefined && Date.now() - (this.refusedCopies.get(key) ?? -Infinity) < REFUSED_COPY_MS;
+  }
+
+  private rememberRefusedCopy(session: Session, time: number): void {
+    // On a television the viewer asks for the conversion themself too, which says nothing about the next start.
+    if (!session.copyKey || native(session.capabilities) || session.mode !== "remux" || Math.abs(time - session.offset) > REFUSED_AT_START_S) return;
+    this.refusedCopies.delete(session.copyKey);
+    this.refusedCopies.set(session.copyKey, Date.now());
+    if (this.refusedCopies.size > REFUSED_COPIES) this.refusedCopies.delete(this.refusedCopies.keys().next().value!);
   }
 
   private hasAcceleration(): boolean {
@@ -1280,6 +1317,7 @@ export class PlaybackManager {
         return this.restart(session, time, "Direct play never started, converting instead", false, restore);
       }
       const first = !session.copyRejected;
+      if (first) this.rememberRefusedCopy(session, time);
       session.copyRejected = true;
       return this.restart(session, time, first ? "Copy refused by the client, transcoding instead" : "Playback restarted after another decode error", false, restore);
     });

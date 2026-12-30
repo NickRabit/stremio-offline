@@ -2336,6 +2336,7 @@
 "player_segment_intro": "Intro",
 "player_segment_outro": "Abspann",
 "player_segment_recap": "Rückblick",
+"player_server_too_slow": "Der Server kann diesen Film nicht schnell genug umwandeln.",
 "player_settings": "Wiedergabeeinstellungen",
 "player_settings_back": "Zurück zu den Wiedergabeeinstellungen",
 "player_show_subtitles": "Untertitel anzeigen",

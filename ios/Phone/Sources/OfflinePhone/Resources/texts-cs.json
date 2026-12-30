@@ -2481,6 +2481,7 @@
 "player_segment_intro": "Úvod",
 "player_segment_outro": "Titulky",
 "player_segment_recap": "Rekapitulace",
+"player_server_too_slow": "Server nestíhá tento film převádět.",
 "player_settings": "Nastavení přehrávání",
 "player_settings_back": "Zpět na nastavení přehrávání",
 "player_show_subtitles": "Zobrazit titulky",

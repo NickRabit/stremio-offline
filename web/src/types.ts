@@ -905,6 +905,8 @@ export interface PlaybackStatus {
   conversion: "direct" | "running" | "complete" | "short" | "failed";
   /** Hardware encoding as the server knows it now (a session started during its probe was told false). */
   acceleration?: boolean;
+  /** The server falls behind over reading a large picture, which a lower quality leaves as costly. */
+  tooHeavy?: boolean;
   /** Absolute film time the short conversion reached. */
   reached?: number;
 }

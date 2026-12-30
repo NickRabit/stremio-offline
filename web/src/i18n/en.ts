@@ -491,6 +491,7 @@ export const en = {
   "player.playbackFailed": "Playback failed: {details} ({type})",
   "player.sourceStoppedEarly": "The source stopped sending the film before its end.",
   "player.slowSource": "This is taking longer than usual.",
+  "player.serverTooSlow": "The server cannot convert this film fast enough.",
   "player.chooseOtherSource": "Choose another source",
   "player.noHls": "This browser cannot play HLS.",
   "player.browserRefused": "The browser could not play this stream.",

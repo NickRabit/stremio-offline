@@ -2336,6 +2336,7 @@
 "player_segment_intro": "Sigla",
 "player_segment_outro": "Titoli di coda",
 "player_segment_recap": "Riassunto",
+"player_server_too_slow": "Il server non riesce a convertire questo film abbastanza in fretta.",
 "player_settings": "Impostazioni di riproduzione",
 "player_settings_back": "Torna alle impostazioni di riproduzione",
 "player_show_subtitles": "Mostra i sottotitoli",
