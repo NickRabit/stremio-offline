@@ -1,4 +1,10 @@
 build/
 xcuserdata/
 *.xcuserstate
-project.xcworkspace/
+# Only the pinned versions of the packages are kept.
+StremioOffline.xcodeproj/project.xcworkspace/*
+!StremioOffline.xcodeproj/project.xcworkspace/xcshareddata/
+StremioOffline.xcodeproj/project.xcworkspace/xcshareddata/*
+!StremioOffline.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/
+StremioOffline.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/*
+!StremioOffline.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved

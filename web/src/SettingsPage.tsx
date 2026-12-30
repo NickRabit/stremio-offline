@@ -7,6 +7,7 @@ import { AddonManager } from "./AddonManager";
 import { TraktAccountCard } from "./ConnectedServices";
 import { DiagnosticsSection } from "./DiagnosticsPanel";
 import { AccountSettings } from "./Login";
+import { DeviceFilesSettings } from "./DeviceFilesSettings";
 import { ServerAddressSettings } from "./ServerAddressSettings";
 import { LibraryManager } from "./LibraryManager";
 import { MediaServerManager } from "./MediaServerManager";
@@ -878,6 +879,7 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
         <section className="panel settings-section playback-section subtitle-style-section"><SettingsSectionHead icon={<Captions/>} title={t("settings.subtitleStyleTitle")} text={t("settings.subtitleStyleText")}/>
           <SubtitleAppearanceSettings settings={settings} restricted={restricted} onSave={onSave}/>
         </section>
+        <DeviceFilesSettings/>
       </>}
       {section === "privacy" && <>
         <SearchSettings state={search} onState={onSearch} onNotify={onNotify} onError={onError}/>

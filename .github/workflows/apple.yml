@@ -6,6 +6,7 @@ on:
   pull_request:
     paths:
       - "apple-core/**"
+      - "apple-direct/**"
       - "apple-tv/**"
       - "ios/**"
       - "scripts/testflight.sh"
@@ -14,6 +15,7 @@ on:
     branches: [main]
     paths:
       - "apple-core/**"
+      - "apple-direct/**"
       - "apple-tv/**"
       - "ios/**"
       - "scripts/testflight.sh"

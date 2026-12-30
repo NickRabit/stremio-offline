@@ -449,6 +449,8 @@
   <string name="tv_loudness_level_note">Abbassa le scene forti e alza quelle tranquille.</string>
   <string name="tv_sound_passthrough">L’audio arriva all’amplificatore invariato, quindi qui non si può regolare.</string>
   <string name="tv_fill_screen_note">Ritaglia i bordi perché l\'immagine riempia lo schermo.</string>
+  <string name="tv_direct_files">Apri i file su questo dispositivo</string>
+  <string name="tv_direct_files_note">L\'app apre da sola i file MKV e simili, quindi il server non deve convertirli né salvarli. Disattivalo se i film si vedono male.</string>
   <string name="tv_prefer_conversion">Preferisci la conversione sul server</string>
   <string name="tv_prefer_conversion_note">Ogni riproduzione parte come in un browser, quindi il server converte ciò che il televisore non riesce a leggere. Avvio più lento e carico maggiore sul server.</string>
   <string name="tv_match_frame_rate">Adatta la frequenza al film</string>

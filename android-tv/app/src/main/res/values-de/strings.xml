@@ -449,6 +449,8 @@
   <string name="tv_loudness_level_note">Macht laute Szenen leiser und leise lauter.</string>
   <string name="tv_sound_passthrough">Der Ton geht unverändert an den Verstärker, daher lässt er sich hier nicht anpassen.</string>
   <string name="tv_fill_screen_note">Schneidet die Ränder ab, damit das Bild den Bildschirm füllt.</string>
+  <string name="tv_direct_files">Dateien auf diesem Gerät öffnen</string>
+  <string name="tv_direct_files_note">Die App öffnet MKV und ähnliche Dateien selbst, der Server muss sie also nicht konvertieren oder speichern. Ausschalten, wenn Filme schlecht wiedergegeben werden.</string>
   <string name="tv_prefer_conversion">Serverkonvertierung bevorzugen</string>
   <string name="tv_prefer_conversion_note">Jede Wiedergabe startet wie im Browser, daher konvertiert der Server, was der Fernseher nicht abspielt. Langsamerer Start und höhere Serverlast.</string>
   <string name="tv_match_frame_rate">Bildrate des Films übernehmen</string>

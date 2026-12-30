@@ -27,6 +27,14 @@ public enum WebAddress {
         return path.starts(with: prefix)
     }
 
+    /// The address of a film on the page's own server, and of nothing else: the account's cookie goes along with it.
+    public static func media(_ address: String, _ base: String) -> URL? {
+        guard let page = URL(string: base), let url = URL(string: address, relativeTo: page)?.absoluteURL, stays(url, base) else { return nil }
+        let path = url.path(percentEncoded: false).split(separator: "/").map(String.init)
+        guard !path.contains(".."), path.dropFirst(page.path(percentEncoded: false).split(separator: "/").count).starts(with: ["api", "media"]) else { return nil }
+        return url
+    }
+
     public static func query(_ target: Target) -> String {
         var pairs: [(String, String)]
         switch target {

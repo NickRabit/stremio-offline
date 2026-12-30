@@ -1,4 +1,5 @@
 import type { Locale } from "./i18n";
+import type { FileSkills } from "./device-files";
 import type { SaveTarget } from "./save-target";
 import type { KnownMediaServerProvider } from "./media-server-kinds";
 import type {
@@ -850,7 +851,7 @@ export interface NotificationDestination { id: string; kind: string; detail: "ti
 export interface PushSaveBody { endpoint: string; keys: { p256dh: string; auth: string }; detail?: "titles" | "plain"; previousEndpoint?: string }
 export interface NotificationSettingsView { available: boolean; prefs: NotificationPrefs; destinations: NotificationDestination[]; channels: { ntfy: boolean; push: boolean }; vapidPublicKey: string | null; admin: boolean }
 export interface NotificationAdminView { available: boolean; ntfy: { enabled: boolean; server: string; allowLan: boolean; tokenSet: boolean }; push: { enabled: boolean } }
-export interface Capabilities { h264: boolean; hevc: boolean; hevc10: boolean; vp8: boolean; vp9: boolean; av1: boolean; aac: boolean; mp3: boolean; opus: boolean; vorbis: boolean; ac3: boolean; eac3: boolean; flac: boolean; maxAudioChannels?: number; startsInside?: boolean; styledSubtitles?: boolean }
+export interface Capabilities { h264: boolean; hevc: boolean; hevc10: boolean; vp8: boolean; vp9: boolean; av1: boolean; aac: boolean; mp3: boolean; opus: boolean; vorbis: boolean; ac3: boolean; eac3: boolean; flac: boolean; maxAudioChannels?: number; startsInside?: boolean; styledSubtitles?: boolean; engine?: FileSkills }
 export type UpNextAt = "end" | "pct97" | "pct98" | "pct99" | "sec30" | "sec60" | "sec120" | "sec180";
 export type StillWatching = "off" | "2" | "3" | "4" | "5";
 export type RemoteQualityTier = 1080 | 720 | 480;
@@ -887,6 +888,8 @@ export interface PlaybackSession {
   /** Film time of the stream's first frame, when a copied picture starts on the keyframe before `offset`.
    *  Below zero when an online service plays something else before the film. */
   streamStart?: number;
+  /** The file is one the app opens itself; see device-files.ts. */
+  engine?: boolean;
   /** `url` addresses a playlist, so the element cannot simply be handed it. */
   playlist?: boolean;
   /** The chosen track can be had as its author styled it, with so many fonts from the file. */

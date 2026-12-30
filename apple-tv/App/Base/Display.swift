@@ -10,6 +10,8 @@ import UIKit
         UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.avDisplayManager
     }
 
+    static var isMatching: Bool { manager?.isDisplayCriteriaMatchingEnabled ?? true }
+
     /// Asks for the film's mode and waits for the television to get there. Changes nothing when Match Content is off.
     static func match(_ format: CMFormatDescription, _ rate: Double?, _ journal: Journal) async {
         guard let manager else { return }

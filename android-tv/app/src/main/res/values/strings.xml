@@ -449,6 +449,8 @@
   <string name="tv_loudness_level_note">Quiets loud scenes and lifts quiet ones.</string>
   <string name="tv_sound_passthrough">The sound goes to the amplifier unchanged, so this cannot adjust it.</string>
   <string name="tv_fill_screen_note">Crops the edges so the picture fills the screen.</string>
+  <string name="tv_direct_files">Open files on this device</string>
+  <string name="tv_direct_files_note">The app opens MKV and similar files itself, so the server does not have to convert or store them. Turn it off if films play badly.</string>
   <string name="tv_prefer_conversion">Prefer server conversion</string>
   <string name="tv_prefer_conversion_note">Every playback starts like a browser, so the server converts what the TV cannot play. Slower to start and heavier on the server.</string>
   <string name="tv_match_frame_rate">Match the film\'s frame rate</string>

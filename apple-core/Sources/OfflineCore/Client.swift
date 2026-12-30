@@ -319,7 +319,7 @@ public final class Client: @unchecked Sendable {
 /// What this device alone remembers.
 public final class DeviceChoices: @unchecked Sendable {
     public enum Key: String, CaseIterable, Sendable {
-        case deviceName, streamSort, streamSortAway, serverConversion, subtitleSize, playerSpeed, pictureFill, pictureZoom, playFromPhone, idleScreen
+        case deviceName, streamSort, streamSortAway, serverConversion, directFiles, subtitleSize, playerSpeed, pictureFill, pictureZoom, playFromPhone, idleScreen
     }
 
     private let read: (String) -> String?

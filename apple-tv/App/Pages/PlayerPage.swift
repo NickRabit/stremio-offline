@@ -1,5 +1,6 @@
 import AVFoundation
 import OfflineCore
+import OfflineDirect
 import OfflineEngine
 import SwiftUI
 import UIKit
@@ -8,6 +9,9 @@ struct PlayerPage: View {
     @Environment(Session.self) private var session
     @Environment(\.dismiss) private var dismiss
     @State private var engine: SystemEngine
+    @State private var door: RoutedEngine
+    /// The engine of the files the television does not open itself, while it plays one.
+    @State private var files: FileEngine?
     @State private var player: PlayerModel
     @State private var title: TitleModel
     private let run: Shuffle?
@@ -33,14 +37,17 @@ struct PlayerPage: View {
     }
 
     init(_ session: Session, _ title: TitleModel, _ order: PlayOrder, run: Shuffle? = nil) {
-        let engine = SystemEngine()
+        let engine = SystemEngine(), device = session.client.device
+        let door = RoutedEngine(engine, second: try FileEngine(matching: { Display.isMatching }))
+        let converts = device[.serverConversion] == "1", system = SystemEngine.capabilities(prefersConversion: converts)
         _title = State(initialValue: title)
         self.run = run
         _fills = State(initialValue: session.client.device[.pictureFill] == "1")
         _zoom = State(initialValue: min(150, max(100, session.client.device[.pictureZoom].flatMap(Int.init) ?? 100)))
         _engine = State(initialValue: engine)
-        _player = State(initialValue: PlayerModel(session.client, engine, order, preferences: session.preferences, session.texts,
-                                                  capabilities: SystemEngine.capabilities(prefersConversion: session.client.device[.serverConversion] == "1")))
+        _door = State(initialValue: door)
+        _player = State(initialValue: PlayerModel(session.client, door, order, preferences: session.preferences, session.texts,
+                                                  capabilities: converts || device[.directFiles] == "0" ? system : system.with("engine", RoutedEngine.skills)))
     }
 
     private var texts: Texts { session.texts }
@@ -48,7 +55,7 @@ struct PlayerPage: View {
     var body: some View {
         ZStack {
             Color.black
-            Picture(player: engine.player, fills: fills).scaleEffect(Double(zoom) / 100)
+            if let files { FilePicture(engine: files, fills: fills).scaleEffect(Double(zoom) / 100) } else { Picture(player: engine.player, fills: fills).scaleEffect(Double(zoom) / 100) }
             if player.trouble == nil, !controls, !asking {
                 // With the controls hidden the whole screen takes the remote.
                 RemoteCatcher(vertical: true) { press($0) }.focused($focus, equals: .picture).onAppear { Task { focus = .picture } }
@@ -78,6 +85,11 @@ struct PlayerPage: View {
             // A repacked film does not say its frame rate; the server does.
             engine.prepares = { [weak player] format, rate in await Display.match(format, rate ?? player?.descriptor["playing"]["frameRate"].double, journal) }
             engine.tells = { journal.note("WARN", $0, $1) }
+            door.tells = engine.tells
+            door.changed = { [weak door] in
+                files = $0 ? door?.second as? FileEngine : nil
+                files?.tells = { journal.note($0 == FileEngine.started ? "INFO" : "WARN", $0, $1) }
+            }
             player.leave = { close() }
             player.renewed = { [weak player] order, heard, last in guard let player else { return nil }; return await titleOf(player)?.renewed(order, heard, last: last) }
             if let run { follow(run) } else {
@@ -357,7 +369,7 @@ struct PlayerPage: View {
             SidePanel(title: texts("diag_title")) {
                 TimelineView(.periodic(from: .now, by: 1)) { _ in
                     VStack(alignment: .leading, spacing: 0) {
-                    ForEach(player.facts + engine.facts + device) { one in
+                    ForEach(player.facts + (files?.facts ?? engine.facts) + device) { one in
                         HStack(alignment: .firstTextBaseline) {
                             Text(texts("tv_diag_" + one.id)).type(12, .semibold, .muted)
                             Spacer()

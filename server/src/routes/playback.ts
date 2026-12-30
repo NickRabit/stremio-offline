@@ -621,6 +621,8 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       const capabilities = clientCapabilities(req.body.capabilities);
       // A page opened before the account turned it off still asks.
       if (settings.styledSubtitles !== true) delete capabilities.styledSubtitles;
+      // Media servers may count requests, and the second engine makes more of them.
+      if (remote) delete capabilities.engine;
       started = await playback.start(prepared.stream, capabilities, options, controller.signal, owner.userId);
       controller.signal.throwIfAborted();
       // FFmpeg took its time starting: the account, its session and its rights are re-read
@@ -649,7 +651,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     res.status(201).setHeader("cache-control", "private, no-store").json({ ...playbackResponse(started), subtitleIds });
     // A WebKit player waits for each of its first reads in turn; the read of the start is opened
     // for it now (see openStart).
-    if (started.mode === "direct" && !remote && /^https?:/i.test(prepared.stream.url ?? "") && webkitPlayer(req) && !req.body.capabilities?.airplay) {
+    if (started.mode === "direct" && !started.engine && !remote && /^https?:/i.test(prepared.stream.url ?? "") && webkitPlayer(req) && !req.body.capabilities?.airplay) {
       void openStart(started.url, String(req.headers["user-agent"] ?? ""));
     }
   }));

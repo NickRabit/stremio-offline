@@ -3169,6 +3169,8 @@ export const de: Catalog = {
   "tv.loudnessLevelNote": "Macht laute Szenen leiser und leise lauter.",
   "tv.soundPassthrough": "Der Ton geht unverändert an den Verstärker, daher lässt er sich hier nicht anpassen.",
   "tv.fillScreenNote": "Schneidet die Ränder ab, damit das Bild den Bildschirm füllt.",
+  "tv.directFiles": "Dateien auf diesem Gerät öffnen",
+  "tv.directFilesNote": "Die App öffnet MKV und ähnliche Dateien selbst, der Server muss sie also nicht konvertieren oder speichern. Ausschalten, wenn Filme schlecht wiedergegeben werden.",
   "tv.preferConversion": "Serverkonvertierung bevorzugen",
   "tv.preferConversionNote": "Jede Wiedergabe startet wie im Browser, daher konvertiert der Server, was der Fernseher nicht abspielt. Langsamerer Start und höhere Serverlast.",
   "tv.matchFrameRate": "Bildrate des Films übernehmen",

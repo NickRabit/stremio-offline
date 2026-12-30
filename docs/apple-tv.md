@@ -10,7 +10,7 @@ more work than on Android.
 
 ## What you need
 
-- An Apple TV with tvOS 17 or newer, so any Apple TV HD or 4K that is up to date. It has
+- An Apple TV with tvOS 17.4 or newer, so any Apple TV HD or 4K that is up to date. It has
   run on one Apple TV 4K (2nd generation); other models have not been tried.
 - A Mac with [Xcode](https://apps.apple.com/app/xcode/id497799835), including its tvOS
   part, and an Apple ID. A paid developer account is not needed.
@@ -112,11 +112,15 @@ of tvOS is set to come sooner, you see that one instead.
 
 ## Picture and sound
 
-Apple TV plays MP4 files as they are. It cannot open MKV, so the server repacks such a film
-while you watch. The picture is not re-encoded unless the Apple TV cannot play it, so even a
-small server copes, but it writes the pieces to its disk.
+The app plays MP4, MKV and most other files with an H.264 or HEVC picture as they are. The server
+only sends them, so it converts nothing and writes nothing to its disk. That needs 0.9.76 or newer
+in both the app and the server.
 
-With a repacked film
+If a film does not play well this way, turn off **Settings → Playback → Open files on
+this device**. MKV films then go through the server again, as they do when the app cannot open one, when you choose a
+lower quality, with an AV1 or VP9 picture, and with films from Jellyfin, Emby and Plex.
+
+With a film that the server repacks
 
 - DTS and TrueHD sound is converted to 5.1, so it loses Atmos and the extra speakers of 7.1,
 - Dolby Digital Plus keeps its Atmos only when the film starts from the beginning; after a
@@ -125,7 +129,7 @@ With a repacked film
 - styled subtitles are shown as plain text.
 
 If you have many files with TrueHD Atmos or DTS-HD and a receiver or soundbar for them,
-the Android TV app suits them better, because it plays the original file.
+the Android TV app suits them better, because it hands them the original sound.
 
 ### Protected online sources
 

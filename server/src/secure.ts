@@ -35,10 +35,10 @@ export const contentSecurityPolicy = (): string => [...POLICY, imgSrc(), frameSr
 /** The iPhone and iPad app shows the films and pictures it keeps in itself, from an address only it answers. */
 const APP = /\bStremioOffline(Phone|Pad)\//;
 
-/** What the page may load, as asked for by this client. */
+/** What the page may load, as asked for by this client. The app hands it films it keeps, and at an address of the device those it opens itself. */
 export const pagePolicy = (req: Request): string => {
   const policy = contentSecurityPolicy();
-  return APP.test(req.get("user-agent") ?? "") ? policy.replace(/(^|; )(media-src|img-src) /g, "$1$2 pocket: ") : policy;
+  return APP.test(req.get("user-agent") ?? "") ? policy.replace(/(^|; )(media-src|img-src) /g, "$1$2 pocket: ").replace(/media-src [^;]*/, "$& http://127.0.0.1:*") : policy;
 };
 
 /** The one script that may compile WebAssembly: the worker that draws ASS subtitles. A worker

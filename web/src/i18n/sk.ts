@@ -3171,6 +3171,8 @@ export const sk: Catalog = {
   "tv.loudnessLevelNote": "Stíši hlasné scény a zosilní tiché.",
   "tv.soundPassthrough": "Zvuk ide do zosilňovača bez zmeny, preto ho tu nemožno upraviť.",
   "tv.fillScreenNote": "Oreže okraje, aby obraz vyplnil obrazovku.",
+  "tv.directFiles": "Otvárať súbory v tomto zariadení",
+  "tv.directFilesNote": "Aplikácia si MKV a podobné súbory otvorí sama, takže ich server nemusí prevádzať ani ukladať. Vypnite, keď sa filmy prehrávajú zle.",
   "tv.preferConversion": "Preferovať prevod na serveri",
   "tv.preferConversionNote": "Každé prehrávanie sa spustí ako v prehliadači, takže server prevedie, čo televízor nezvládne. Pomalší štart a vyššia záťaž servera.",
   "tv.matchFrameRate": "Prispôsobiť frekvenciu filmu",

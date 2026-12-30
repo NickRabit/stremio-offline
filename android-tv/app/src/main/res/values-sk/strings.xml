@@ -455,6 +455,8 @@
   <string name="tv_loudness_level_note">Stíši hlasné scény a zosilní tiché.</string>
   <string name="tv_sound_passthrough">Zvuk ide do zosilňovača bez zmeny, preto ho tu nemožno upraviť.</string>
   <string name="tv_fill_screen_note">Oreže okraje, aby obraz vyplnil obrazovku.</string>
+  <string name="tv_direct_files">Otvárať súbory v tomto zariadení</string>
+  <string name="tv_direct_files_note">Aplikácia si MKV a podobné súbory otvorí sama, takže ich server nemusí prevádzať ani ukladať. Vypnite, keď sa filmy prehrávajú zle.</string>
   <string name="tv_prefer_conversion">Preferovať prevod na serveri</string>
   <string name="tv_prefer_conversion_note">Každé prehrávanie sa spustí ako v prehliadači, takže server prevedie, čo televízor nezvládne. Pomalší štart a vyššia záťaž servera.</string>
   <string name="tv_match_frame_rate">Prispôsobiť frekvenciu filmu</string>
