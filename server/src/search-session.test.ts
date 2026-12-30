@@ -509,6 +509,10 @@ test("a household with many libraries and addons is searched whole", async () =>
     ...Array.from({ length: 7 }, (_, index) => new FakeSource(`remote-${index}`, "remote")),
     ...Array.from({ length: 49 }, (_, index) => new FakeSource(`catalog-${index}`, "catalog")),
   ];
+  // Each library holds one more copy of the first title, under a name only its id finds.
+  for (const source of sources.slice(0, 12)) {
+    source.expand = async (ids) => ids.imdb === "tt1" ? [catalogRecord("copy", "Other name", { imdb: "tt1" })] : [];
+  }
   const { manager, timers } = build(() => sources);
   const auth = authority();
   const starting = manager.start(auth, request());
@@ -520,7 +524,7 @@ test("a household with many libraries and addons is searched whole", async () =>
   assert.ok(answer.changed);
   assert.equal(answer.snapshot.state, "complete");
   assert.equal(answer.snapshot.limitReached, false);
-  assert.deepEqual(answer.snapshot.sources.map((source) => source.loaded), sources.map(() => 20));
+  assert.deepEqual(answer.snapshot.sources.map((source) => source.loaded), sources.map((_, index) => index < 12 ? 21 : 20));
   manager.close();
 });
 

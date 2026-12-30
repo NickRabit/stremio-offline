@@ -660,7 +660,7 @@ Initial budgets:
 | Active jobs per remote connection | 2 |
 | Active source jobs server-wide | 32 |
 | Search targets per session | 150 |
-| Retained source records per session | 1,200, or 20 per source when that is more |
+| Retained source records per session | 1,200, or 20 per source and 20 more per library when that is more |
 | Records accepted from one source page | 20 |
 | Serialized search data per session | 4 MiB, growing with the record ceiling |
 | Search artwork bytes per session | 16 MiB |
@@ -1375,7 +1375,7 @@ but search result mappings do not.
 - Two fake catalog sources: one answers in 100 ms and one in 10 seconds. The
   first snapshot contains the fast source, and the slow source can complete or
   be retried later.
-- Sixty sources returning 20 distinct records each stay within the record,
+- As many sources as a search accepts, returning 20 distinct records each, stay within the record,
   snapshot and member-detail byte bounds; crossing a bound sets
   `limitReached` rather than hiding already loaded results.
 - A queued request is removed when its session is deleted or replaced.

@@ -369,8 +369,10 @@ export class SearchSessionManager {
       throw new SearchError("search-capacity-limit", 503);
     }
 
-    // Every source gets room for its first page, or the last ones to answer would be left out.
-    const maxRecords = Math.max(this.limits.recordsPerSession, sources.length * this.limits.recordsPerPage);
+    // Every source gets room for its first page, or the last ones to answer would be left out,
+    // and a library for a page of further copies looked up by id.
+    const pages = sources.length + sources.filter((source) => source.expand !== undefined).length;
+    const maxRecords = Math.max(this.limits.recordsPerSession, pages * this.limits.recordsPerPage);
     const session: ManagedSession = {
       id,
       userId: authority.userId,
