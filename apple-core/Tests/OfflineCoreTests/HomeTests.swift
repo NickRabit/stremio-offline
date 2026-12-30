@@ -97,6 +97,47 @@ import XCTest
         XCTAssertEqual(page.rows.last?.state, .failed)
     }
 
+    func testARowReachedAsTheOwnRowsComeIsNotAskedAboutTwice() async {
+        order("catalog:a:movie:x", "recent")
+        server.on("GET /api/home?rows=recent", ["rows": ["recent": ["items": [["kind": "recent", "path": "A.mkv", "title": "A"]]]]])
+        server.on("GET /api/home?rows=catalog:a:movie:x", ["rows": ["catalog:a:movie:x": ["items": [film("tt1")]]]])
+        server.hold("GET /api/home?rows=recent")
+        let page = home(), loading = page.load()
+        await until("own rows asked") { server.lines.contains("GET /api/home?rows=recent") }
+        server.release("GET /api/home?rows=recent")
+        // The answer is in, and only then does the focus come, before anything else gets its turn.
+        usleep(50_000)
+        page.reached("catalog:a:movie:x")
+        await loading.value
+        await until("the catalogue") { page.rows.first?.state == .ready }
+        XCTAssertEqual(server.lines.filter { $0 == "GET /api/home?rows=catalog:a:movie:x" }.count, 1)
+    }
+
+    func testAnAnswerThatWasOnItsWayDoesNotOpenARefusedHome() async {
+        order("recent", "catalog:a:movie:x", "catalog:a:movie:y", "catalog:a:movie:z")
+        server.on("GET /api/home?rows=recent", ["rows": ["recent": ["items": [["kind": "recent", "path": "A.mkv", "title": "A"]]]]])
+        server.on("GET /api/home?rows=catalog:a:movie:x,catalog:a:movie:y", ["rows": ["catalog:a:movie:x": ["items": [film("tt1")]], "catalog:a:movie:y": ["items": [film("tt2")]]]])
+        server.on("GET /api/home?rows=catalog:a:movie:z", ["rows": ["catalog:a:movie:z": ["items": [film("tt3")]]]])
+        let page = home()
+        await page.load().value
+        server.hold("GET /api/home?rows=")
+        server.hold("GET /api/home?rows=catalog:a:movie:z")
+        server.on("GET /api/home?rows=", ["error": "refused"], status: 403)
+        let again = page.load()
+        page.reached("catalog:a:movie:z")
+        await until("the last catalogue asked") { server.lines.contains("GET /api/home?rows=catalog:a:movie:z") }
+        server.release("GET /api/home?rows=")
+        await again.value
+        server.release("GET /api/home?rows=catalog:a:movie:z")
+        try? await Task.sleep(for: .milliseconds(60))
+        XCTAssertEqual(page.phase, .failed(english("tv_home_unavailable")))
+        order("recent", "catalog:a:movie:x", "catalog:a:movie:y", "catalog:a:movie:z")
+        server.on("GET /api/home?rows=catalog:a:movie:x,catalog:a:movie:y,catalog:a:movie:z", ["rows": ["catalog:a:movie:x": ["items": [film("tt1")]], "catalog:a:movie:y": ["items": [film("tt2")]], "catalog:a:movie:z": ["items": [film("tt3")]]]])
+        await page.startOver().value
+        XCTAssertEqual(page.phase, .ready)
+        XCTAssertEqual(page.rows.map(\.state), [.ready, .ready, .ready, .ready])
+    }
+
     func testLoadingAgainAfterAFailureShowsThatItIsLoading() async {
         let page = home()
         await page.load().value

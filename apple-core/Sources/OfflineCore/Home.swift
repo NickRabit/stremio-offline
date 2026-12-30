@@ -114,6 +114,8 @@ public final class HomeModel {
         } catch let error as ApiError {
             let refused = [403, 404].contains(error.status)
             if refused || !slots.contains(where: { !$0.cards.isEmpty }) {
+                // An answer still on its way would open the page again.
+                tasks.forEach { $0.cancel() }
                 phase = .failed(texts(refused ? "tv_home_unavailable" : "tv_home_load_error"))
             } else if again < Self.refreshWaits.count {
                 do { try await pause(Self.refreshWaits[again]) } catch { return }
@@ -194,7 +196,10 @@ public final class HomeModel {
         guard let place = slots.firstIndex(where: { $0.id == row }) else { return }
         let ids = slots.prefix(place + Self.near + 1).filter { $0.state == .waiting }.map(\.id)
         if ids.isEmpty { return }
-        for at in slots.indices where ids.contains(slots[at].id) { slots[at].state = .loading }
+        for at in slots.indices where ids.contains(slots[at].id) {
+            claims += 1
+            (slots[at].state, slots[at].claim) = (.loading, claims)
+        }
         start { try? await $0.ask(ids) }
     }
 
