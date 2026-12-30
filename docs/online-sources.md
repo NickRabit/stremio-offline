@@ -42,9 +42,10 @@ the television apps leave the source out.
 | Chrome, Edge, Firefox | Widevine | DASH |
 | Safari | FairPlay | HLS |
 
-Browsers hand their protection only to a page opened over HTTPS or on `localhost`.
-Opened over plain `http://nas:8080`, the app shows a note in place of the source.
-The same note appears in a browser that has neither protection. The web page
+Chrome, Edge and Firefox hand their protection only to a page opened over HTTPS or on
+`localhost`. Opened over plain `http://nas:8080`, the app shows a note asking for the
+HTTPS address in place of the source. Safari has its protection there too. A browser
+without a protection the source comes in shows a note to try another one. The web page
 asks the browser what it has and requests that one; it never tries the other after
 a refusal.
 
@@ -143,8 +144,8 @@ off, or after five minutes without a request. It lives in memory only, so a rest
 ends it too.
 
 The media stays encrypted on its way through the server. The browser decrypts it
-with its own protection module, which browsers allow only over HTTPS or on
-`localhost`. The server stores no media, manifest, licence or token, and no answer to
+with its own protection module, which Chrome, Edge and Firefox allow only over HTTPS
+or on `localhost`. The server stores no media, manifest, licence or token, and no answer to
 the browser names the service's addresses. It fetches only what the manifest names,
 over HTTPS, never from the home network. A refused licence is final: the server does
 not ask again and does not look for a weaker variant.

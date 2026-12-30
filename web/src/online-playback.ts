@@ -41,12 +41,18 @@ export async function offerOnline(streams: Stream[]): Promise<Stream[]> {
     ? { ...stream, kind: "online", playable: true, capabilities: NOTHING_TO_COPY } : stream);
 }
 
+/** Chrome, Edge and Firefox hide their Widevine from a page opened over plain HTTP. Safari does
+ *  not hide its FairPlay, so there the source simply comes in a protection it does not have. */
+const httpsWouldHelp = (stream: Stream): boolean => globalThis.isSecureContext === false
+  && typeof globalThis.navigator?.requestMediaKeySystemAccess !== "function"
+  && (stream.online?.drm ?? ["widevine"]).includes("widevine");
+
 /** Why an online source is not on offer here. Without its handle the server has playing them
  *  switched off, and saying nothing reads as the addon having no source. */
 export const onlineRefusal = (stream: Stream): string | undefined => {
   if (stream.kind !== "unsupported" || !(stream.online || stream.onlineOnly)) return undefined;
   if (!stream.online) return t("sources.onlineOff", { setting: t("settings.protectedPlayback") });
-  return t(globalThis.isSecureContext === false ? "sources.onlineNeedsHttps" : "sources.onlineNoProtection");
+  return t(httpsWouldHelp(stream) ? "sources.onlineNeedsHttps" : "sources.onlineNoProtection");
 };
 
 /** Where a track picked by hand is now: a new playback may list the same ones in another order. */

@@ -3440,7 +3440,7 @@
 "sources_none_match_filter": "Ни один из источников (%1$s) не соответствует фильтру.",
 "sources_of_total": "%1$s из %2$s",
 "sources_online_needs_https": "Для просмотра откройте сервер по адресу HTTPS.",
-"sources_online_no_protection": "Этот браузер не воспроизводит защищённые фильмы.",
+"sources_online_no_protection": "Этот браузер не поддерживает защиту этого источника. Попробуйте другой браузер.",
 "sources_online_off": "Доступен только защищённый источник. Администратор может разрешить их в настройках: %1$s.",
 "sources_only_torrents_after": "их нельзя ни скачать, ни воспроизвести.",
 "sources_only_torrents_before": "Только торренты вернулись. Без токена Real-Debrid в",

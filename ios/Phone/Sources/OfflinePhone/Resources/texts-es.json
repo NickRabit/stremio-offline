@@ -3269,7 +3269,7 @@
 "sources_none_match_filter": "Ninguna de las %1$s fuentes coincide con el filtro.",
 "sources_of_total": "%1$s de %2$s",
 "sources_online_needs_https": "Para reproducirlo hay que abrir el servidor por su dirección HTTPS.",
-"sources_online_no_protection": "Este navegador no puede reproducir películas protegidas.",
+"sources_online_no_protection": "Este navegador no admite la protección de esta fuente. Prueba con otro navegador.",
 "sources_online_off": "Solo hay una fuente protegida. Un administrador puede permitirlas en los ajustes: %1$s.",
 "sources_only_torrents_after": "no se pueden descargar ni reproducir.",
 "sources_only_torrents_before": "Sólo regresaron los torrents. Sin un token Real-Debrid en",

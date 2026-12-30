@@ -1126,7 +1126,7 @@ export const pl: Catalog = {
   "sources.probing": "odczytywanie ścieżek…",
   "sources.onlineOff": "Dostępne jest tylko chronione źródło. Administrator może na nie zezwolić w ustawieniach: {setting}.",
   "sources.onlineNeedsHttps": "Aby odtworzyć, otwórz serwer przez adres HTTPS.",
-  "sources.onlineNoProtection": "Ta przeglądarka nie odtwarza chronionych filmów.",
+  "sources.onlineNoProtection": "Ta przeglądarka nie obsługuje zabezpieczenia tego źródła. Spróbuj innej przeglądarki.",
   "sources.localBadge": "Lokalny",
   "sources.localHint": "Już jest w twojej bibliotece — odtwarzany z dysku serwera",
   "sources.localFilter": "Pliki lokalne",
