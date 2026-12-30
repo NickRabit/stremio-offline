@@ -96,7 +96,7 @@ class Session:
         return bool(self._windows) and self._windows[-1] is window
 
     def leave(self, result):
-        """Closes everything; `result` says why: close, signout, auth, profile or server."""
+        """Closes everything; `result` says why: close, back, signout, auth, profile or server."""
         if result == "auth" and self.handing:
             return
         self.result = result

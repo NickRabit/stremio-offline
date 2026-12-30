@@ -34,8 +34,9 @@ public final class SignInModel {
         goBack.map { back in { [weak self] in self?.cancelPairing(); back() } }
     }
     let goBack: (() -> Void)?
-    /// Another server is wanted; the account on this one stays signed in.
-    public let changesServer: Bool
+    /// The server to be left for another; the account there stays signed in.
+    private let leaving: Address?
+    public var changesServer: Bool { leaving != nil }
     /// The server the page was opened with.
     private let known: Address?
     private let make: (Address) -> Client
@@ -49,10 +50,10 @@ public final class SignInModel {
     private var turn = 0
     private var polling: Task<Void, Never>?
 
-    public init(server: String, _ texts: Texts, error: String? = nil, leave: (() -> Void)? = nil, changesServer: Bool = false, finishes: Bool = false, empty: ((Client) -> Void)? = nil,
+    public init(server: String, _ texts: Texts, error: String? = nil, leave: (() -> Void)? = nil, leaving: Address? = nil, finishes: Bool = false, empty: ((Client) -> Void)? = nil,
                 make: @escaping (Address) -> Client, now: @escaping @Sendable () -> Date = { Date() },
                 pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }, done: @escaping (Client, Account) -> Void) {
-        (known, self.changesServer) = (Address(server), changesServer)
+        (known, self.leaving) = (Address(server), leaving)
         (self.server, self.texts, self.error, goBack, self.make, self.now, self.pause, self.done, self.finishes, self.empty) =
             (server.isEmpty ? "http://" : server, texts, error, leave, make, now, pause, done, finishes, empty)
     }
@@ -81,7 +82,7 @@ public final class SignInModel {
 
     /// Signing in again where the device already is would end the session it means to keep.
     private func isSame(_ address: Address) -> Bool {
-        guard changesServer, address.base == known?.base else { return false }
+        guard let leaving, address.isSame(leaving) else { return false }
         check = .same
         return true
     }
@@ -117,7 +118,7 @@ public final class SignInModel {
         if isSame(address) { return }
         missing = nil
         // A session kept on another server could be anybody's, behind a PIN there.
-        let resumes = leave == nil && (known == nil || known?.base == address.base)
+        let resumes = leave == nil && known?.base == address.base
         let mine = turn, client = make(address).staged(includeSession: resumes)
         await attempt(mine) {
             self.check = .checking

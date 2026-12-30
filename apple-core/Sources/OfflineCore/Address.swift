@@ -21,6 +21,9 @@ public struct Address: Equatable, Sendable {
 
     public var origin: String { Self.origin(URL(string: base)!) }
 
+    /// The same server, also when the host is written in capitals or the usual port is spelled out.
+    public func isSame(_ other: Address) -> Bool { origin == other.origin && URL(string: base)!.path == URL(string: other.base)!.path }
+
     static func origin(_ url: URL) -> String {
         let scheme = url.scheme?.lowercased() ?? ""
         return "\(scheme)://\(url.host?.lowercased() ?? ""):\(url.port ?? (scheme == "https" ? 443 : 80))"

@@ -134,6 +134,48 @@ import XCTest
         XCTAssertNil(choices["forget"])
     }
 
+    private func emptyServer(from made: Entrance) async throws -> FirstRun {
+        made.changeServer()
+        guard case .signIn(let model) = made.place else { throw CancellationError() }
+        server.on("GET /api/status", ["status": "ok", "version": "7.4"])
+        server.on("GET /api/auth/me", ["setup": true])
+        model.server = "http://cabin.test:8090"
+        await model.look()
+        await until("a first run") { if case .firstRun = made.place { return true } else { return false } }
+        guard case .firstRun(let first) = made.place else { throw CancellationError() }
+        return first
+    }
+
+    func testAnEmptyServerSetUpBySomebodyElseDoesNotTakeOver() async throws {
+        let (made, choices) = entrance(server: base)
+        let session = try await prepareInside(made)
+        let first = try await emptyServer(from: made)
+        (first.username, first.password, first.repeatedPassword) = ("Ada", "a-long-password", "a-long-password")
+        server.on("POST /api/auth/setup", ["messageKey": "err.setupDone"], status: 400)
+        server.on("GET /api/auth/me", ["messageKey": "err.signInRequired"], status: 401)
+        await first.submit()
+        await until("sign in") { if case .signIn(let page) = made.place { return page.server == "http://cabin.test:8090" } else { return false } }
+        XCTAssertEqual(choices["server"], base)
+        guard case .signIn(let page) = made.place else { return XCTFail("no sign-in") }
+        XCTAssertTrue(page.changesServer)
+        page.leave?()
+        guard case .inside(let back) = made.place else { return XCTFail("did not return") }
+        XCTAssertTrue(back === session)
+    }
+
+    func testLeavingAnEmptyServerStillRefusesTheOneInUse() async throws {
+        let (made, _) = entrance(server: base)
+        _ = try await prepareInside(made)
+        let first = try await emptyServer(from: made)
+        first.changeServer()
+        guard case .signIn(let page) = made.place else { return XCTFail("did not ask for an address") }
+        XCTAssertFalse(page.knowsServer)
+        page.server = base
+        await page.look()
+        XCTAssertEqual(page.check, .same)
+        XCTAssertNotNil(page.leave)
+    }
+
     func testAChildIsNotLetToAnotherServer() async throws {
         saved("a")
         server.on("GET /api/status", ["status": "ok", "version": "7.4"])

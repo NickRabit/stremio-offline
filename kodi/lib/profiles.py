@@ -16,6 +16,6 @@ class ProfileChooser(SettingsMixin, Page):
 
     def onAction(self, action):
         if action.getId() in BACK and len(self._menus) <= 1:
-            self.session.leave("close")
+            self.session.leave("back")
             return
         super().onAction(action)

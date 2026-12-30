@@ -44,7 +44,9 @@ public protocol Choices {
     private var answeredTurn = 0
     private var confirming = false
     private var pending: Pending?
-    private var origin: Place?
+    private var origin: Place? { didSet { if origin == nil { leftServer = nil } } }
+    /// Set while another server is being looked for.
+    private var leftServer: Address?
     private var crossing = Crossing(opens: false)
     private var lookTask: Task<Void, Never>?
     private var arrivalTask: Task<Void, Never>?
@@ -386,8 +388,8 @@ public protocol Choices {
         case .offline:
             ask(server: choices["server"] ?? "")
         case .inside(let session):
-            origin = place
-            ask(server: session.client.address.base, adding: true, elsewhere: true)
+            (origin, leftServer) = (place, session.client.address)
+            ask(server: session.client.address.base, adding: true)
         default:
             break
         }
@@ -406,7 +408,7 @@ public protocol Choices {
         default:
             return
         }
-        origin = place
+        (origin, leftServer) = (place, nil)
         ask(server: server, adding: true)
     }
 
@@ -555,11 +557,11 @@ public protocol Choices {
         return info
     }
 
-    private func ask(server: String, error: String? = nil, adding: Bool = false, elsewhere: Bool = false) {
+    private func ask(server: String, error: String? = nil, adding: Bool = false) {
         let mine = step(), fallback = make
         let reference = SignInReference()
         let model = SignInModel(server: server, texts, error: error, leave: adding ? { [weak self] in self?.restoreOrigin() } : nil,
-                                changesServer: elsewhere, finishes: true, empty: { [weak self] staged in
+                                leaving: adding ? leftServer : nil, finishes: true, empty: { [weak self] staged in
                                     guard let self, mine == self.turn, let offered = reference.model else { return }
                                     let value = offered.server, next = self.step()
                                     self.place = .opening
@@ -656,12 +658,14 @@ public protocol Choices {
             self.texts = next
         }, changeServer: { [weak self] in
             guard let self, mine == self.turn else { return }
-            let returns = self.origin != nil
-            self.ask(server: "", adding: returns, elsewhere: returns)
+            self.ask(server: "", adding: self.origin != nil)
         }, taken: { [weak self] in
             guard let self, mine == self.turn else { return }
+            if self.origin != nil {
+                self.ask(server: client.address.base, adding: true)
+                return
+            }
             _ = self.step()
-            self.origin = nil
             self.choices["server"] = client.address.base
             Task { await self.open() }
         }) { [weak self] client, account in
@@ -1221,8 +1225,7 @@ public protocol Choices {
 
     private func restoreOrigin() {
         guard let before = origin else { return }
-        let elsewhere = if case .signIn(let page) = place { page.changesServer } else { false }
-        let abandoned = pending, mine = step()
+        let elsewhere = leftServer != nil, abandoned = pending, mine = step()
         origin = nil
         pending = nil
         guard let abandoned else {

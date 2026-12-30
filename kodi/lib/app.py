@@ -8,7 +8,7 @@ import shutil
 import xbmc
 import xbmcgui
 
-from .api import ApiError, Client, normalize_address
+from .api import ApiError, Client, normalize_address, same_server
 from .art import Artwork
 from .device import DevicePreferences
 from .home import Home
@@ -34,6 +34,20 @@ def cookie_file(address):
         return first
 
 
+def signed_in_at(address=None):
+    """The server somebody was signed in to last; an address given is stored as that one."""
+    path = os.path.join(PROFILE, "last-server")
+    try:
+        with open(path, encoding="utf-8") as file:
+            last = file.read()
+    except OSError:
+        last = ""
+    if address and address != last:
+        with open(path, "w", encoding="utf-8") as file:
+            file.write(address)
+    return address or last
+
+
 def client_of(address):
     return Client(address, cookie_file(address),
                   "Kodi (%s)" % (xbmc.getInfoLabel("System.FriendlyName") or "TV"),
@@ -51,7 +65,7 @@ def other_server(client):
         if not address:
             say(text(32005))
             continue
-        if address == client.base:
+        if same_server(address, client.base):
             say(tv("tv_same_server"))
             continue
         other = client_of(address)
@@ -85,6 +99,10 @@ def connect():
         client = client_of(address)
         try:
             client.status()
+            last = signed_in_at()
+            if last and not same_server(last, address):
+                # Typed in Kodi's own settings: the account kept there may have a PIN.
+                client.forget_session()
             ADDON.setSetting("server", address)
             return client
         except ApiError as error:
@@ -194,6 +212,7 @@ def main():
             ADDON.setSetting("server", client.base)
             clear_local_data()
         if access is True:
+            signed_in_at(client.base)
             try:
                 client.network()
             except ApiError:
@@ -220,7 +239,10 @@ def main():
             session.art.close()
         except Exception:
             pass
-        if session.result == "close":
+        if session.result == "back" and before:
+            client, before = before, None
+            continue
+        if session.result in ("close", "back"):
             return
         if session.result == "profile":
             profile_restart = True

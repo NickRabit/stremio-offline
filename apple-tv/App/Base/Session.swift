@@ -159,7 +159,7 @@ final class Entrance {
     /// Signs in on another server. The account here stays signed in; a child stays where it was put.
     func changeServer() {
         guard case .inside(let session) = place, !session.account.isChild else { return }
-        ask(changesServer: true) { [weak self] in
+        ask(leaving: session.client.address) { [weak self] in
             guard let self else { return }
             _ = step()
             place = .inside(session)
@@ -168,10 +168,10 @@ final class Entrance {
         }
     }
 
-    private func ask(_ error: String? = nil, changesServer: Bool = false, leave: (() -> Void)? = nil) {
+    private func ask(_ error: String? = nil, leaving: Address? = nil, leave: (() -> Void)? = nil) {
         let server = stored.string(forKey: "server") ?? ""
         _ = step()
-        place = .signIn(SignInModel(server: server, texts, error: error, leave: leave, changesServer: changesServer, make: { [self] in client($0) }) { [weak self] staged, account in
+        place = .signIn(SignInModel(server: server, texts, error: error, leave: leave, leaving: leaving, make: { [self] in client($0) }) { [weak self] staged, account in
             guard let self else { return }
             // Its session is stored from here on, so there is no way back to the account before.
             place = .opening

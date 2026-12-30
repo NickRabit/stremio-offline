@@ -1383,7 +1383,7 @@ class StartupChooserTest(unittest.TestCase):
         chooser.onInit()
         self.assertTrue(until(lambda: "Bob" in labels(chooser)))
         chooser.onAction(Action(92))
-        self.assertEqual(chooser.session.left, "close")
+        self.assertEqual(chooser.session.left, "back")
 
     def test_signing_out_keeps_the_device_only_while_it_remembers_other_people(self):
         for answer, kept in (({"remaining": 2}, True), (None, False), (ApiError(0, "unreachable"), True)):
@@ -1414,7 +1414,7 @@ class StartupChooserTest(unittest.TestCase):
         self.assertIn(("forget",), client.asked)
 
     def test_failing_to_close_artwork_does_not_skip_sign_out(self):
-        client = mock.Mock()
+        client = mock.Mock(base="http://home:8090")
         client.network.return_value = False
 
         class Artwork:
@@ -1486,16 +1486,41 @@ class ChangeServerTest(unittest.TestCase):
         self.assertEqual((other.base, other._cookies), (self.CABIN, {DEVICE_COOKIE: "db"}))
         self.assertEqual(app.client_of(self.HOME)._cookies[SESSION_COOKIE], "a")
 
-    def walk(self, access):
+    def test_the_address_in_use_is_known_in_any_spelling(self):
+        said = []
+        with mock.patch.object(app.xbmcgui.Dialog, "input", side_effect=["HOME:8090", ""]), \
+                mock.patch.object(app, "say", side_effect=said.append):
+            self.assertIsNone(app.other_server(app.client_of(self.HOME)))
+        self.assertEqual(said, ["You are on this server now. Enter another address."])
+
+    def test_an_address_typed_in_the_settings_of_kodi_opens_nobodys_session(self):
+        self.remembered(self.HOME, "admins", "da")
+        self.remembered(self.CABIN, "kids", "db")
+
+        def connect(server):
+            with mock.patch.object(app.ADDON, "getSetting", create=True, return_value=server), \
+                    mock.patch.object(app.ADDON, "setSetting", create=True), \
+                    mock.patch.object(ApiClient, "status", return_value={}):
+                return app.connect()._cookies
+
+        self.assertEqual(connect(self.HOME)[SESSION_COOKIE], "admins")
+        app.signed_in_at(self.CABIN)
+        self.assertEqual(connect(self.CABIN)[SESSION_COOKIE], "kids")
+        self.assertEqual(connect(self.HOME), {DEVICE_COOKIE: "da"})
+
+    def walk(self, access, results=("server", "close")):
         """What `main` signs in to and stores when the first page asks for another server."""
         home, cabin = mock.Mock(base=self.HOME), mock.Mock(base=self.CABIN)
-        results, asked, stored = ["server", "close"], [], []
+        results, asked, stored = list(results), [], []
 
         class Finished:
             def __init__(self, served, art):
                 self.art = mock.Mock()
                 self.closing, self.film, self.result = False, None, results.pop(0)
                 self.busy = threading.Lock()
+
+            def show(self, *page):
+                pass
 
         def sign_in(client):
             asked.append(client.base)
@@ -1514,6 +1539,12 @@ class ChangeServerTest(unittest.TestCase):
 
     def test_an_unfinished_sign_in_comes_back(self):
         self.assertEqual(self.walk([True, False, True]), ([self.HOME, self.CABIN, self.HOME], []))
+
+    def test_back_among_the_people_of_the_other_server_comes_back(self):
+        self.assertEqual(self.walk([True, app.CHOOSER, True], ["server", "back", "close"]),
+                         ([self.HOME, self.CABIN, self.HOME], []))
+        self.assertEqual(self.walk([True, app.CHOOSER], ["server", "close"]), ([self.HOME, self.CABIN], []))
+        self.assertEqual(self.walk([app.CHOOSER], ["back"]), ([self.HOME], []))
 
 
 class ApiContractTest(unittest.TestCase):

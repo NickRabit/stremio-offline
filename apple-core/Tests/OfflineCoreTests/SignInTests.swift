@@ -155,12 +155,24 @@ import XCTest
         XCTAssertEqual(store.kept["http://cabin.test:8090"]?["stremio_offline_session"], "admins")
     }
 
+    func testATypedAddressNeverOpensAKeptSessionByItself() async {
+        let store = MemoryStore()
+        store.kept["http://cabin.test:8090"] = ["stremio_offline_session": "admins"]
+        server.on("GET /api/status", ["status": "ok", "version": "0.9.2"])
+        server.on("GET /api/auth/me", ["username": "admin", "role": "admin"])
+        let page = SignInModel(server: "", english, make: { Client($0, transport: self.server, store: store) }) { [weak self] in self?.entered.append($1.name) }
+        page.server = "http://cabin.test:8090"
+        await page.signIn()
+        XCTAssertEqual(page.missing, .username)
+        XCTAssertEqual(entered, [])
+    }
+
     func testChangingTheServerAsksNothingOfTheOneBeingLeft() async {
         server.on("GET /api/status", ["status": "ok", "version": "0.9.2"])
-        let page = SignInModel(server: "http://tv.test:8090", english, leave: {}, changesServer: true, make: { Client($0, transport: self.server) }) { [weak self] in self?.entered.append($1.name) }
+        let page = SignInModel(server: "http://tv.test:8090", english, leave: {}, leaving: Address("http://tv.test:8090"), make: { Client($0, transport: self.server) }) { [weak self] in self?.entered.append($1.name) }
         await page.look()
         XCTAssertEqual(page.check, .same)
-        page.server = "tv.test:8090/"
+        page.server = "TV.test:8090/"
         (page.username, page.password) = ("ben", "x")
         await page.signIn()
         page.startPairing()
