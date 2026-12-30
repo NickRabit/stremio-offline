@@ -459,14 +459,13 @@ runtime compiled JavaScript and nothing else.
 
 ## Limits
 
-The released apps are unsigned builds of the packaging above:
+The released apps are builds of the packaging above:
 
-- **No Developer ID signing, no notarization, no Authenticode.** The macOS
-  bundle is only re-signed ad-hoc, so Gatekeeper refuses the first launch until
+- **Only the Mac app can be signed, and not by the Release workflow.** What that
+  attaches is `-unsigned`: the macOS bundle is only re-signed ad-hoc, so Gatekeeper refuses the first launch until
   the user approves it (**System Settings → Privacy & Security → Open Anyway**,
-  or right-click → **Open**); Windows SmartScreen warns once. Do not describe a
-  build as Gatekeeper-ready. No release has been signed yet; see
-  [Signed release](#signed-release-on-one-mac).
+  or right-click → **Open**); Windows SmartScreen warns once. The signed Mac app
+  comes from [one Mac](#signed-release-on-one-mac).
 - **Updates are a notice, not an installer.** The app checks GitHub's release
   feed at launch and once a day and says when a newer version is out; the user
   downloads and installs it over the old one.

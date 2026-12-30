@@ -131,8 +131,8 @@ If a signed macOS app was added to a release later, its checksums are in
 no attestation. Apple's signature takes its place, and macOS checks it by itself.
 
 An attestation says which workflow, commit and digest belong together. It does
-not say the code is free of mistakes, and it is not a code signature: the
-desktop apps are unsigned, so macOS and Windows still warn about them.
+not say the code is free of mistakes, and it is not a code signature:
+macOS and Windows still warn about a desktop app with `-unsigned` in its name.
 
 ## What this project is careful about
 
