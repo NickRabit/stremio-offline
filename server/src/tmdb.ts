@@ -48,6 +48,9 @@ export function tmdbImage(path: string | null | undefined, size: TmdbImageSize):
   return path ? `https://image.tmdb.org/t/p/${size}${path}` : undefined;
 }
 
+/** A picture as TMDB names it, never a way to another address. */
+const TMDB_FILE = /^\/[\w-]+\.\w+$/;
+
 interface SeasonEpisodeRow {
   airDate: string | null;
   tmdbEpisodeId?: number;
@@ -55,6 +58,7 @@ interface SeasonEpisodeRow {
   voteCount?: number;
   title?: string;
   overview?: string;
+  still?: string;
 }
 interface SeasonCacheEntry { at: number; episodes: Map<number, SeasonEpisodeRow> }
 
@@ -989,6 +993,7 @@ interface TmdbSeasonEpisode {
   vote_count?: number;
   name?: string;
   overview?: string;
+  still_path?: string | null;
 }
 interface TmdbSeason { episodes?: TmdbSeasonEpisode[] }
 
@@ -1058,6 +1063,7 @@ async function loadTmdbSeason(
         ...(typeof row.vote_count === "number" && Number.isInteger(row.vote_count) && row.vote_count >= 0 ? { voteCount: row.vote_count } : {}),
         ...(episodeTitle(row.name, episode) ? { title: episodeTitle(row.name, episode)! } : {}),
         ...(typeof row.overview === "string" && row.overview.trim() ? { overview: row.overview.trim() } : {}),
+        ...(typeof row.still_path === "string" && TMDB_FILE.test(row.still_path) ? { still: tmdbImage(row.still_path, "original")! } : {}),
       });
     }
     if (seasonCache.size > SEASON_CACHE_LIMIT) seasonCache.clear();
@@ -1091,6 +1097,21 @@ export async function tmdbSeasonAirDates(
     for (const [episode, row] of episodes ?? []) out.set(`${season}:${episode}`, row.airDate);
   }));
   return out;
+}
+
+export interface TmdbSeasonStill { episode: number; airDate: string | null; still?: string }
+
+/** Every episode of one season with its picture, where TMDB has one. */
+export async function tmdbSeasonStills(
+  seriesId: string,
+  season: number,
+  config: TmdbConfig,
+  fetchImpl: FetchLike = guardedFetch,
+): Promise<TmdbSeasonStill[]> {
+  const tmdbId = await resolveId("series", seriesId, config, fetchImpl);
+  if (tmdbId == null) return [];
+  const rows = await loadTmdbSeason(tmdbId, season, config, fetchImpl);
+  return [...rows ?? []].map(([episode, row]) => ({ episode, airDate: row.airDate, ...(row.still ? { still: row.still } : {}) }));
 }
 
 export const EPISODE_RATING_MIN_VOTES = 5;
