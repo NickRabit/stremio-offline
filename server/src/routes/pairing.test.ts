@@ -699,7 +699,7 @@ const realPairingHarness = async (
   t: TestContext,
   options: { wrap?(database: AppDatabase): AppDatabase } = {},
 ): Promise<Harness> => {
-  const now = { value: Date.parse("2026-11-30T12:00:00.000Z") };
+  const now = { value: Date.now() };
   const harness = await mount({
     database: {
       now: () => now.value,
