@@ -563,6 +563,8 @@
 "series_bulk_unnumbered": "%1$s bez čísla dílu",
 "series_bulk_unreleased": "%1$s zatím nevydáno",
 "series_bulk_whole_series": "Celý seriál",
+"settings_ask_understood": "Ptát se na neznámý jazyk",
+"settings_ask_understood_hint": "Když soubor neuvádí, jakým jazykem se v něm mluví, přehrávač se na pár vteřin zeptá, jestli mu rozumíte. Sami to můžete říct kdykoli v nastavení zvuku v přehrávači.",
 "settings_audio_fallback": "Druhý jazyk zvuku",
 "settings_audio_fallback_none": "Žádný",
 "settings_audio_language": "Jazyk zvuku",

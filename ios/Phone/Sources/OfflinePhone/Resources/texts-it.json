@@ -2871,6 +2871,8 @@
 "settings_admin_addon_order": "Come amministratore imposta l’ordine di sorgenti, cataloghi e ricerca, predefinito per tutti gli account.",
 "settings_appearance_title": "Aspetto",
 "settings_artwork_moved": "Puoi scegliere per ogni libreria se salvare una locandina accanto al video, nella sezione Librerie. Le immagini esistenti non vengono mai sovrascritte.",
+"settings_ask_understood": "Chiedi per una lingua sconosciuta",
+"settings_ask_understood_hint": "Quando un file non indica in che lingua si parla, il lettore chiede per qualche secondo se la capisci. Puoi sempre indicarlo nelle impostazioni audio del lettore.",
 "settings_audio_fallback": "Seconda lingua dell'audio",
 "settings_audio_fallback_hint": "Usata quando il file non ha audio nella prima lingua.",
 "settings_audio_fallback_label": "Seconda lingua audio preferita",

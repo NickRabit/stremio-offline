@@ -2222,6 +2222,8 @@ export const ptBR: Catalog = {
   "settings.subtitleStyleText": "Como as legendas aparecem no player desta conta.",
   "settings.subtitleAutoSync": "Sincronização automática de legendas",
   "settings.subtitleAutoSyncHint": "Compara uma vez as legendas com o áudio de um filme da sua biblioteca e as desloca quando tem certeza. O servidor leva até um minuto por legenda.",
+  "settings.askUnderstood": "Perguntar sobre idioma desconhecido",
+  "settings.askUnderstoodHint": "Quando um arquivo não informa o idioma falado, o player pergunta por alguns segundos se você o entende. Você sempre pode indicar isso nas configurações de som do player.",
   "settings.styledSubtitles": "Legendas estilizadas",
   "settings.styledSubtitlesHint": "Mostra legendas ASS e SSA com as fontes, cores e posições definidas pelo autor. O seu próprio estilo de legendas não se aplica a elas.",
   "settings.subtitleSize": "Tamanho",

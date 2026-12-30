@@ -2871,6 +2871,8 @@
 "settings_admin_addon_order": "Como administrador, você define a ordem de fontes, catálogos e pesquisa, a padrão para todas as contas.",
 "settings_appearance_title": "Aparência",
 "settings_artwork_moved": "Na seção Bibliotecas, você pode escolher para cada biblioteca se um pôster será salvo ao lado do vídeo. As imagens existentes nunca são substituídas.",
+"settings_ask_understood": "Perguntar sobre idioma desconhecido",
+"settings_ask_understood_hint": "Quando um arquivo não informa o idioma falado, o player pergunta por alguns segundos se você o entende. Você sempre pode indicar isso nas configurações de som do player.",
 "settings_audio_fallback": "Segundo idioma de áudio",
 "settings_audio_fallback_hint": "Usado quando o arquivo não tem áudio no primeiro idioma.",
 "settings_audio_fallback_label": "Segundo idioma de áudio preferido",

@@ -57,6 +57,7 @@ a difference from it needs a reason, and the reason is here.
 | Audio, subtitles, their look, size and position | Yes | Yes | Yes | System |
 | Moving subtitles by hand | Yes | Yes | Yes, except those inside the file [9] | System |
 | Saying that you understand a sound nothing names, so its subtitles stay off | Yes | Yes | Yes | Not yet [15] |
+| Being asked about such a sound, off until turned on in the settings | Yes | Yes | Yes | Not yet [15] |
 | Timing of subtitles by itself | Yes | Yes | Yes | Not yet |
 | Subtitles for the seconds replayed after a skip back | Yes | Yes | Yes | Not yet |
 | ASS subtitles with their own look | Yes, off at first | Not yet [10] | Not yet [10] | System |

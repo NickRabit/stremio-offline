@@ -212,6 +212,8 @@ export interface UserPrefs {
   skipSegmentsAuto: boolean;
   /** Measure subtitles against library audio and apply a confident correction. */
   subtitleAutoSync?: boolean;
+  /** Ask in the player whether an audio track of an unnamed language is understood. */
+  askUnderstood?: boolean;
   /** ASS and SSA subtitles drawn with their own fonts, colours and positions. */
   styledSubtitles?: boolean;
   /** Blur stills of episodes this account has not watched. */

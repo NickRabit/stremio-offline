@@ -2871,6 +2871,8 @@
 "settings_admin_addon_order": "Como administrador, fija el orden de fuentes, catálogos y búsqueda, el predeterminado para todas las cuentas.",
 "settings_appearance_title": "Apariencia",
 "settings_artwork_moved": "Puedes elegir para cada biblioteca si se guarda un cartel junto al vídeo, en la sección Bibliotecas. Las imágenes existentes nunca se sobrescriben.",
+"settings_ask_understood": "Preguntar por un idioma desconocido",
+"settings_ask_understood_hint": "Si un archivo no indica en qué idioma se habla, el reproductor pregunta durante unos segundos si lo entiendes. También puedes indicarlo cuando quieras en los ajustes de sonido del reproductor.",
 "settings_audio_fallback": "Segundo idioma de audio",
 "settings_audio_fallback_hint": "Se usa cuando el archivo no tiene audio en el primer idioma.",
 "settings_audio_fallback_label": "Segundo idioma de audio preferido",

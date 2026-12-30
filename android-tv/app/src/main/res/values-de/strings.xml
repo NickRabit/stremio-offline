@@ -330,6 +330,8 @@
   <string name="settings_subtitle_menu_preferred">Nur meine Sprachen im Untertitelmenü</string>
   <string name="settings_subtitle_auto_sync">Untertitel automatisch synchronisieren</string>
   <string name="settings_subtitle_auto_sync_hint">Vergleicht Untertitel einmal mit dem Ton eines Films aus Ihrer Bibliothek und verschiebt sie, wenn das Ergebnis sicher ist. Der Server braucht dafür bis zu einer Minute pro Untertitel.</string>
+  <string name="settings_ask_understood">Bei unbekannter Sprache nachfragen</string>
+  <string name="settings_ask_understood_hint">Wenn eine Datei nicht angibt, welche Sprache gesprochen wird, fragt der Player einige Sekunden lang, ob du sie verstehst. In den Toneinstellungen des Players kannst du es jederzeit selbst angeben.</string>
   <string name="player_subtitles_more_languages">Weitere Sprachen…</string>
   <string name="settings_stream_sort">Standard-Quellreihenfolge</string>
   <string name="settings_default_rules_hint">„Empfohlen“ sortiert Quellen nach diesen Regeln, und Abspielen wählt die erste passende.</string>

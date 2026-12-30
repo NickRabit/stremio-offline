@@ -2868,6 +2868,8 @@
 "settings_admin_addon_order": "As an administrator you set the orders of sources, catalogs and search, the default for every account.",
 "settings_appearance_title": "Appearance",
 "settings_artwork_moved": "Whether a poster is written next to the video is set for each library, in Libraries. Existing images are never overwritten.",
+"settings_ask_understood": "Ask about an unknown language",
+"settings_ask_understood_hint": "When a file does not say what language its audio is in, the player asks for a few seconds whether you understand it. You can always say so yourself in the player's sound settings.",
 "settings_audio_fallback": "Second audio language",
 "settings_audio_fallback_hint": "Used when the file has no audio track in the first language.",
 "settings_audio_fallback_label": "Second preferred audio language",

@@ -845,6 +845,9 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
           <SettingControl title={t("settings.subtitleAutoSync")} text={t("settings.subtitleAutoSyncHint")}>
             <label className="switch"><input type="checkbox" role="switch" aria-label={t("settings.subtitleAutoSync")} disabled={restricted} checked={settings.subtitleAutoSync === true} onChange={(event) => void onSave({ subtitleAutoSync: event.target.checked })}/><span/></label>
           </SettingControl>
+          <SettingControl title={t("settings.askUnderstood")} text={t("settings.askUnderstoodHint")}>
+            <label className="switch"><input type="checkbox" role="switch" aria-label={t("settings.askUnderstood")} disabled={restricted} checked={settings.askUnderstood === true} onChange={(event) => void onSave({ askUnderstood: event.target.checked })}/><span/></label>
+          </SettingControl>
           {styledSubtitlesSupported() && <SettingControl title={t("settings.styledSubtitles")} text={t("settings.styledSubtitlesHint")}>
             <label className="switch"><input type="checkbox" role="switch" aria-label={t("settings.styledSubtitles")} disabled={restricted} checked={settings.styledSubtitles === true} onChange={(event) => void onSave({ styledSubtitles: event.target.checked })}/><span/></label>
           </SettingControl>}

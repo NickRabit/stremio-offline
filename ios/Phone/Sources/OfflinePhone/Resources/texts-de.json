@@ -2868,6 +2868,8 @@
 "settings_admin_addon_order": "Als Administrator legen Sie die Reihenfolgen für Quellen, Kataloge und Suche fest, Standard für alle Konten.",
 "settings_appearance_title": "Aussehen",
 "settings_artwork_moved": "Ob ein Poster neben dem Video gespeichert wird, legen Sie für jede Bibliothek unter Bibliotheken fest. Vorhandene Bilder werden nie überschrieben.",
+"settings_ask_understood": "Bei unbekannter Sprache nachfragen",
+"settings_ask_understood_hint": "Wenn eine Datei nicht angibt, welche Sprache gesprochen wird, fragt der Player einige Sekunden lang, ob du sie verstehst. In den Toneinstellungen des Players kannst du es jederzeit selbst angeben.",
 "settings_audio_fallback": "Zweite Audiosprache",
 "settings_audio_fallback_hint": "Wird verwendet, wenn die Datei keine Tonspur in der ersten Sprache hat.",
 "settings_audio_fallback_label": "Zweite bevorzugte Audiosprache",

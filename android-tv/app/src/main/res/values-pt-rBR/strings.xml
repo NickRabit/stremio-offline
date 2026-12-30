@@ -330,6 +330,8 @@
   <string name="settings_subtitle_menu_preferred">Só meus idiomas no menu de legendas</string>
   <string name="settings_subtitle_auto_sync">Sincronização automática de legendas</string>
   <string name="settings_subtitle_auto_sync_hint">Compara uma vez as legendas com o áudio de um filme da sua biblioteca e as desloca quando tem certeza. O servidor leva até um minuto por legenda.</string>
+  <string name="settings_ask_understood">Perguntar sobre idioma desconhecido</string>
+  <string name="settings_ask_understood_hint">Quando um arquivo não informa o idioma falado, o player pergunta por alguns segundos se você o entende. Você sempre pode indicar isso nas configurações de som do player.</string>
   <string name="player_subtitles_more_languages">Mais idiomas…</string>
   <string name="settings_stream_sort">Ordem de origem padrão</string>
   <string name="settings_default_rules_hint">“Recomendado” ordena as fontes por estas regras, e Reproduzir escolhe a primeira que as cumpre.</string>

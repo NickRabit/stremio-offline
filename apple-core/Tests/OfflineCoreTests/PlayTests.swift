@@ -49,7 +49,8 @@ private actor Waits {
         let source = Source(OfflineCoreTests.stream("s1", ["addonName": "One", "localPath": path.map { .string($0) } ?? nil]))!
         let order = PlayOrder(source: source, start: start, name: "Film", line: "", poster: nil, key: "movie:tt1234567", kind: "movie", videoId: subtitles.isEmpty ? nil : "tt1234567", keeper: PlayKeeper(one, place, server: nil), episode: nil)
             .with(start: nil, tracks: tracks)
-        let model = PlayerModel(one, engine, order, preferences: Preferences(preferences), english, capabilities: capabilities)
+        let asking = preferences["askUnderstood"].isNull ? preferences.with("askUnderstood", true) : preferences
+        let model = PlayerModel(one, engine, order, preferences: Preferences(asking), english, capabilities: capabilities)
         if let pacing { model.wait = pacing }
         await model.start()
         return model
@@ -825,6 +826,10 @@ private actor Waits {
         XCTAssertFalse(online.canUnderstandSound)
         let carried = await player(unnamedSubtitle, preferences: ["subtitleLanguage": "cs"], tracks: ["subtitleLanguage": "cs"])
         XCTAssertFalse(carried.offersSound)
+
+        let quiet = await player(unnamedSubtitle, preferences: ["subtitleLanguage": "cs", "askUnderstood": false])
+        XCTAssertFalse(quiet.offersSound, "nobody turned the question on")
+        XCTAssertTrue(quiet.canUnderstandSound, "the switch in the panel stays")
 
         server.on("POST /api/playback/p1/track", unnamedSubtitle)
         await automatic.choose(.embedded(0))

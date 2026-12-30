@@ -2222,6 +2222,8 @@ export const it: Catalog = {
   "settings.subtitleStyleText": "Come appaiono i sottotitoli nel lettore di questo account.",
   "settings.subtitleAutoSync": "Sincronizzazione automatica dei sottotitoli",
   "settings.subtitleAutoSyncHint": "Confronta una volta i sottotitoli con l'audio di un film della tua libreria e li sposta quando è sicuro. Il server impiega fino a un minuto per sottotitolo.",
+  "settings.askUnderstood": "Chiedi per una lingua sconosciuta",
+  "settings.askUnderstoodHint": "Quando un file non indica in che lingua si parla, il lettore chiede per qualche secondo se la capisci. Puoi sempre indicarlo nelle impostazioni audio del lettore.",
   "settings.styledSubtitles": "Sottotitoli con stile",
   "settings.styledSubtitlesHint": "Mostra i sottotitoli ASS e SSA con i caratteri, i colori e le posizioni scelti dall'autore. Il tuo stile dei sottotitoli non viene applicato.",
   "settings.subtitleSize": "Dimensione",

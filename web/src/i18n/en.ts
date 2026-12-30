@@ -2299,6 +2299,8 @@ export const en = {
   "settings.subtitleStyleText": "How subtitles look in the player on this account.",
   "settings.subtitleAutoSync": "Automatic subtitle timing",
   "settings.subtitleAutoSyncHint": "Measures a subtitle against the audio of a film from your library once and shifts it when it is sure. Takes the server up to a minute per subtitle.",
+  "settings.askUnderstood": "Ask about an unknown language",
+  "settings.askUnderstoodHint": "When a file does not say what language its audio is in, the player asks for a few seconds whether you understand it. You can always say so yourself in the player's sound settings.",
   "settings.styledSubtitles": "Styled subtitles",
   "settings.styledSubtitlesHint": "Show ASS and SSA subtitles with the fonts, colours and positions their author gave them. Your own subtitle style does not apply to them.",
   "settings.subtitleSize": "Size",

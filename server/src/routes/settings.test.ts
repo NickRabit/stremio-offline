@@ -769,6 +769,17 @@ test("an adult cannot set another account's remote quality through settings", as
   assert.equal(harness.state.userData?.[BOB]?.prefs.remoteQuality, undefined);
 });
 
+test("an account made a child is no longer asked about unnamed sounds", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const carol = harness.state.users!.find((user) => user.id === CAROL)!;
+  harness.state.userData![CAROL]!.prefs.askUnderstood = true;
+  const read = async () => await (await api(harness.base, "/api/settings", { user: "carol" })).json() as Record<string, unknown>;
+  assert.equal((await read()).askUnderstood, true);
+  carol.child = true;
+  assert.equal((await read()).askUnderstood, undefined);
+});
+
 test("a child account cannot set its own remote quality", async (t) => {
   const harness = await mount();
   t.after(harness.close);
@@ -994,13 +1005,15 @@ test("PATCH /api/settings stores the next-episode and segment choices for one ac
   const response = await api(harness.base, "/api/settings", {
     method: "PATCH",
     user: "carol",
-    body: { upNextAt: "sec60", skipSegmentsAuto: true, subtitleAutoSync: true, styledSubtitles: true },
+    body: { upNextAt: "sec60", skipSegmentsAuto: true, subtitleAutoSync: true, askUnderstood: true, styledSubtitles: true },
   });
 
   assert.equal(response.status, 200);
   assert.equal(harness.state.userData?.[CAROL]?.prefs.upNextAt, "sec60");
   assert.equal(harness.state.userData?.[CAROL]?.prefs.skipSegmentsAuto, true);
   assert.equal(harness.state.userData?.[CAROL]?.prefs.subtitleAutoSync, true);
+  assert.equal(harness.state.userData?.[CAROL]?.prefs.askUnderstood, true);
+  assert.equal(harness.state.userData?.[BOB]?.prefs.askUnderstood, undefined);
   assert.equal(harness.state.userData?.[CAROL]?.prefs.styledSubtitles, true);
   assert.equal(harness.state.userData?.[BOB]?.prefs.styledSubtitles, undefined);
   assert.equal(harness.state.userData?.[BOB]?.prefs.upNextAt, "end");
@@ -1014,6 +1027,9 @@ test("PATCH /api/settings stores the next-episode and segment choices for one ac
   assert.equal(read.upNextAt, "sec60");
   assert.equal(read.skipSegmentsAuto, true);
   assert.equal(read.subtitleAutoSync, true);
+  assert.equal(read.askUnderstood, true);
+  const other = await (await api(harness.base, "/api/settings", { user: "bob" })).json() as Record<string, unknown>;
+  assert.equal(other.askUnderstood, undefined);
 });
 
 test("PATCH /api/settings refuses an unknown next-episode choice without writing either value", async (t) => {
@@ -1041,7 +1057,7 @@ test("the next-episode and segment choices survive a settings backup round trip"
     method: "PATCH",
     user: "ada",
     body: {
-      upNextAt: "sec120", skipSegmentsAuto: true, subtitleAutoSync: true, styledSubtitles: true, hideSpoilers: true, stillWatching: "5",
+      upNextAt: "sec120", skipSegmentsAuto: true, subtitleAutoSync: true, askUnderstood: true, styledSubtitles: true, hideSpoilers: true, stillWatching: "5",
       secondSubtitleLanguage: "cs", subtitleMenuPreferredOnly: true,
     },
   });
@@ -1071,6 +1087,7 @@ test("the next-episode and segment choices survive a settings backup round trip"
   assert.equal(target.state.userData?.[ADA]?.prefs.upNextAt, "sec120");
   assert.equal(target.state.userData?.[ADA]?.prefs.skipSegmentsAuto, true);
   assert.equal(target.state.userData?.[ADA]?.prefs.subtitleAutoSync, true);
+  assert.equal(target.state.userData?.[ADA]?.prefs.askUnderstood, true);
   assert.equal(target.state.userData?.[ADA]?.prefs.styledSubtitles, true);
   assert.equal(target.state.userData?.[ADA]?.prefs.hideSpoilers, true);
   assert.equal(target.state.userData?.[ADA]?.prefs.stillWatching, "5");

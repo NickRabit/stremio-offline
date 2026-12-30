@@ -2224,6 +2224,8 @@ export const pl: Catalog = {
   "settings.subtitleStyleText": "Jak wyglądają napisy w odtwarzaczu na tym koncie.",
   "settings.subtitleAutoSync": "Automatyczna synchronizacja napisów",
   "settings.subtitleAutoSyncHint": "Raz porównuje napisy z dźwiękiem filmu z Twojej biblioteki i przesuwa je, gdy wynik jest pewny. Serwer potrzebuje na to do minuty na jedne napisy.",
+  "settings.askUnderstood": "Pytaj o nieznany język",
+  "settings.askUnderstoodHint": "Gdy plik nie podaje, w jakim języku mówią, odtwarzacz przez kilka sekund pyta, czy go rozumiesz. Zawsze możesz to zaznaczyć w ustawieniach dźwięku odtwarzacza.",
   "settings.styledSubtitles": "Napisy ze stylami",
   "settings.styledSubtitlesHint": "Wyświetla napisy ASS i SSA z czcionkami, kolorami i położeniem nadanymi przez autora. Twój własny styl napisów ich nie dotyczy.",
   "settings.subtitleSize": "Rozmiar",

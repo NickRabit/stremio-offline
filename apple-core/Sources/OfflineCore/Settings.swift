@@ -236,6 +236,7 @@ public final class SettingsModel {
                 flips("subtitleMenuPreferredOnly", "settings_subtitle_menu_preferred"),
                 opens("subtitleStyle", "settings_subtitle_style_title", SubtitleStyleModel.summary(shown, texts)) { [self] in show(SubtitleStyleModel(self, texts)) },
                 flips("subtitleAutoSync", "settings_subtitle_auto_sync", note: texts("settings_subtitle_auto_sync_hint")),
+                flips("askUnderstood", "settings_ask_understood", note: texts("settings_ask_understood_hint")),
                 flips("skipBackSubtitles", "tv_skip_back_subtitles", usually: true)]
     }
 

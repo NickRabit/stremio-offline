@@ -3043,6 +3043,8 @@
 "settings_admin_addon_order": "Jako správce nastavujete pořadí zdrojů, katalogů a hledání, výchozí pro všechny účty.",
 "settings_appearance_title": "Vzhled",
 "settings_artwork_moved": "Zda se plakát zapisuje vedle videa, se nastavuje u každé knihovny – v sekci Knihovny. Existující obrázky se nikdy nepřepisují.",
+"settings_ask_understood": "Ptát se na neznámý jazyk",
+"settings_ask_understood_hint": "Když soubor neuvádí, jakým jazykem se v něm mluví, přehrávač se na pár vteřin zeptá, jestli mu rozumíte. Sami to můžete říct kdykoli v nastavení zvuku v přehrávači.",
 "settings_audio_fallback": "Druhý jazyk zvuku",
 "settings_audio_fallback_hint": "Použije se, když soubor nemá zvuk v prvním jazyce.",
 "settings_audio_fallback_label": "Druhý preferovaný jazyk zvuku",
