@@ -1586,6 +1586,8 @@ export const fr: Catalog = {
   "downloads.emptyTitle": "La file d'attente est vide",
   "downloads.emptyText": "Choisissez une source HTTP ou un torrent avec Real-Debrid et choisissez Vers la bibliothèque.",
   "downloads.pocket.empty": "Ce que vous enregistrez avec « {save} » se télécharge ici. Les titres prêts sont dans la Bibliothèque et se lisent même sans le serveur.",
+  "downloads.pocket.playable": "Durée hors ligne: {time}",
+  "downloads.pocket.unknown": "Durée inconnue: {count}",
   "downloads.pocket.stored": "Titres enregistrés : {count} ({size})",
   "downloads.pocket.open": "Ouvrir dans la Bibliothèque",
   "downloads.pocket.free": "Espace libre pour les films : {size}",

@@ -93,6 +93,13 @@ half a minute, and sources on the home network keep downloading.
 one source. Providers usually cap concurrent connections and kill or starve the
 extras, so one transfer per source is the safest default.
 
+### On iPhone and iPad
+
+The [iPhone and iPad app](ios-app.md) has its own section in **Downloads**.
+It shows the playing time of saved files and when the phone last finished syncing.
+You can [pack a trip](ios-app.md#a-trip) or [remove watched copies](ios-app.md#checking-space-and-removing-watched-films).
+Protected online sources are for streaming only.
+
 ### How a download moves through the queue
 
 These are the states the server actually stores (`DownloadStatus` in

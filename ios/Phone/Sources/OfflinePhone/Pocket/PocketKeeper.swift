@@ -127,6 +127,7 @@ public enum PocketNews: Sendable {
             ]
             if title.size > 0 { row["size"] = .number(Double(title.size)) }
             if title.rule != nil { row["byItself"] = true }
+            if store.plays(title) { row["playableSeconds"] = .number(max(0, title["duration"].double ?? 0)) }
             if title.isReady, isSeen(title) { row["watched"] = true }
             if let show = showName(title) { row["show"] = .string(show) }
             if let folder = title.shelfFolder { row["folder"] = .string(folder) }

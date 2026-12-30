@@ -93,6 +93,7 @@ import { clearTitleExtrasCache, useTitleExtras } from "./title-extras";
 import { clearSeasonRatingsCache } from "./episode-ratings";
 import { clearFilmSeriesCache, refreshFilmSeries } from "./film-series";
 import { FilmSeriesDownloadDialog, type FilmSeriesDownloadRequest } from "./FilmSeriesDownloadDialog";
+import { TripNavigation, type TripLimits } from "./TripDialog";
 import { Downloads } from "./DownloadsPage";
 import { Home } from "./Home";
 import { clearHomeCache } from "./home-cache";
@@ -674,6 +675,9 @@ export function App() {
   const device = useDeviceLibrary(kept, `${view}:${playerOpen}`);
   const homeRows = useHomeWithDevice(home.rows, home.order, device, session?.role === "admin");
   const [resumeFilter, setResumeFilter] = useState<ResumeFilter>("all");
+  const tripAccount = session ? `${session.username}\u0000${session.id ?? ""}` : "";
+  const [tripDraft, setTripDraft] = useState<{ account: string; limits: TripLimits }>();
+  useEffect(() => setTripDraft(undefined), [tripAccount]);
   const [favoritesFilter, setFavoritesFilter] = useState<FavoriteFilter>("all");
   const [listsOpen, setListsOpen] = useState<string | null>(null);
   const [libraries, setLibraries] = useState<LibraryView[]>([]);
@@ -6473,7 +6477,11 @@ export function App() {
         hasMore={favoritesList.hasMore} loadingMore={favoritesList.loadingMore}
         onLoadMore={() => void favoritesList.loadMore()} failed={favoritesList.failed} onRetry={() => void favoritesList.refresh()}/>}
       {view === "lists" && <div {...underTitle}><ListsPage covered={Boolean(catalogueDetail)} sourceProfiles={sourceProfiles} preferredProfileId={settings.downloadSourceProfile} openList={listsOpen} onOpenList={setListsOpen} shape={settings.listsTileShape} onToggleShape={() => void toggleShape("listsTileShape")} onOpenTitle={(item) => pocket && item.here ? openPocketHere(item.here, item.name, item.poster) : openCatalogueDetail(item)} onPinned={(id) => home.refresh([homeListRowId(id)])}/></div>}
-      {view === "downloads" && <Downloads jobs={downloads} known={downloadsKnown || pocket} failed={downloadsFailed} deviceTransfers={deviceTransfers} libraries={libraries} halt={queueHalt} queueWindow={queueWindow} speedLimitMbps={speedLimitMbps} admin={session!.role === "admin"} userId={session!.id} refresh={loadDownloads} onError={fail} onOpenDevice={() => openDeviceLibrary()} sourceProfiles={sourceProfiles} preferredProfileId={settings.downloadSourceProfile} onReveal={revealInLibrary} prefs={views.downloads} onPrefs={persistDownloadPrefs} onOpenSettings={() => { openSettingsSection("downloads"); requestView("settings"); }}/>}
+      {view === "downloads" && <TripNavigation.Provider value={child || pocket ? null : {
+        limits: tripDraft?.account === tripAccount ? tripDraft?.limits : undefined,
+        browse: (limits) => { setTripDraft({ account: tripAccount, limits }); requestView("catalog"); },
+        clear: () => setTripDraft(undefined),
+      }}><Downloads jobs={downloads} known={downloadsKnown || pocket} failed={downloadsFailed} deviceTransfers={deviceTransfers} libraries={libraries} halt={queueHalt} queueWindow={queueWindow} speedLimitMbps={speedLimitMbps} admin={session!.role === "admin"} userId={session!.id} refresh={loadDownloads} onError={fail} onOpenDevice={() => openDeviceLibrary()} sourceProfiles={sourceProfiles} preferredProfileId={settings.downloadSourceProfile} onReveal={revealInLibrary} prefs={views.downloads} onPrefs={persistDownloadPrefs} onOpenSettings={() => { openSettingsSection("downloads"); requestView("settings"); }}/></TripNavigation.Provider>}
       {view === "stats" && <LazyScreenBoundary><Suspense fallback={null}><StatsPanel.Screen key={statsReset} onError={fail}/></Suspense></LazyScreenBoundary>}
       {view === "following" && <div {...underTitle}><FollowingPage covered={Boolean(catalogueDetail)} read={followsRead} onRetry={() => { setFollowsRead("pending"); void loadFollows(); }} canRetain={session!.role === "admin"} follows={follows} newEpisodes={newEpisodes} libraries={libraries} shape={settings.followingTileShape} onToggleShape={() => void toggleShape("followingTileShape")} downloadSourceProfileId={settings.downloadSourceProfile} followSourceProfileId={settings.followSourceProfile} onRememberDownloadSourceProfile={rememberSourceProfile} onRememberFollowSourceProfile={rememberFollowSourceProfile} onChanged={applyFollowChange} onOpenSeries={openCatalogueDetail} onNotify={notify}/></div>}
       {view === "settings" && <LazyScreenBoundary><Suspense fallback={null}><SettingsPage.Screen build={buildInfo} restricted={restricted} settings={settings} deviceStreamSort={deviceSort} onDeviceStreamSort={changeDeviceSort} deviceStreamSortAway={deviceSortAway} onDeviceStreamSortAway={changeDeviceSortAway} search={searchState} onSearch={(next) => { if (!next.saveHistory || !next.recent.length) clearPendingRecord(); setSearchState(next); }} languages={languages} libraries={libraries} addons={addons} addonsMissing={catalogsKnown ? undefined : catalogsFailed ? "failed" : "loading"} onAddonsChanged={async () => { await refresh(); }} onSignInHere={(username) => setAddAccount({ username })} session={session!} onSession={setSession} sourceProfiles={sourceProfiles} onSourceProfilesChanged={reloadSourceRules} onAccountSettingsChanged={reloadSettings} onSave={saveSettings} onLibrariesChanged={refreshLibraries} onImported={async (backup, skipMissing) => {

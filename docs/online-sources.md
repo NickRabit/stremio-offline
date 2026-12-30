@@ -32,8 +32,8 @@ It cannot enter a download queue, a library or a travel package.
 
 Playback is off until an administrator turns on **Settings > Addons > Play
 protected sources**. Whoever may use the addon may play its online sources, on the
-account set up in the addon. While it is off, the web app says so in place of the source;
-the television apps leave the source out.
+account set up in the addon. While it is off, the web, Android TV and Apple TV apps explain this in the source list.
+Older TV apps may leave the source out.
 
 ## Where it plays
 

@@ -127,6 +127,17 @@ With a repacked film
 If you have many files with TrueHD Atmos or DTS-HD and a receiver or soundbar for them,
 the Android TV app suits them better, because it plays the original file.
 
+### Protected online sources
+
+An administrator can turn on **Settings → Addons → Play protected sources (experimental)**.
+Apple TV needs a FairPlay version of the film. If the service offers only another protection,
+the source list explains why the film is unavailable.
+
+From 0.9.63, update both the app and the server to play [supported FairPlay DASH
+sources](online-sources.md#where-it-plays). The server creates an HLS playlist for the
+same encrypted pieces. It skips the introduction and keeps the available audio tracks and
+WebVTT subtitles. These films stream only.
+
 ## What it does not do
 
 - Louder dialogue and evened out loudness.

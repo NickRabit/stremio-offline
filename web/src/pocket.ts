@@ -28,6 +28,8 @@ export interface PocketTitle {
   byItself?: boolean;
   /** Here and played to its end. */
   watched?: boolean;
+  /** Missing for unavailable files, zero for playable files of unknown length. */
+  playableSeconds?: number;
   received: number;
   size?: number;
 }

@@ -6,6 +6,7 @@ import { serverText, t } from "./i18n";
 import { tellApp } from "./embedded";
 import { pocketMatchedText } from "./PocketPages";
 import { allowMobileData, cancelPocketTitles, isComing, pocketListName, pocketName, removeWatchedFromPocket, retryInPocket, stopListInPocket, stopNextInPocket, type PocketTitle, usePocketLists, usePocketNetwork, usePocketShows, usePocketTrip } from "./pocket";
+import { tripTime } from "./trip";
 import { TripCard } from "./TripCard";
 import type { SourceProfile } from "./types";
 
@@ -78,6 +79,20 @@ const groupState = (titles: readonly PocketTitle[]): PocketTitle["state"] => {
   return "ready";
 };
 
+function viewingTime(ready: readonly PocketTitle[]): string {
+  const files = new Map(ready.map((title) => [title.id, title.playableSeconds]));
+  let seconds = 0, unknown = 0;
+  for (const duration of files.values()) {
+    if (duration === undefined) continue;
+    if (duration > 0) seconds += duration;
+    else unknown++;
+  }
+  return [
+    seconds && t("downloads.pocket.playable", { time: tripTime(Math.max(1, seconds / 60)) }),
+    unknown && t("downloads.pocket.unknown", { count: unknown }),
+  ].filter(Boolean).join(" · ");
+}
+
 /** What is on its way into this phone or tablet. A film that is here belongs to the library, so only their number is told. */
 export function PocketSection({ titles, onOpen, profiles = null, preferredProfileId }: { titles: readonly PocketTitle[]; onOpen: () => void; profiles?: readonly SourceProfile[] | null; preferredProfileId?: string }) {
   const [kept, setKept] = useState(0);
@@ -102,6 +117,7 @@ export function PocketSection({ titles, onOpen, profiles = null, preferredProfil
   const shownAs = (state: PocketTitle["state"], comes: boolean) => state === "waiting" || state === "loading" && !comes
     ? { look: LOOK.waiting, words: t(waits) } : { look: LOOK[state], words: t(WORDS[state]) };
   const ready = titles.filter((title) => title.state === "ready");
+  const time = viewingTime(ready);
   const watched = ready.filter((title) => title.watched), freed = bytes(sizeOf(watched));
   const queue = groupsOf(titles).filter((group) => group.titles.some(unfinished));
   const cancelGroup = (group: PocketGroup) => {
@@ -198,6 +214,7 @@ export function PocketSection({ titles, onOpen, profiles = null, preferredProfil
     {ready.length > 0 && <button type="button" className="dl-pocket-stored" onClick={onOpen}>
       <HardDrive aria-hidden="true"/>
       <span><strong>{t("downloads.pocket.stored", { count: ready.length, size: bytes(sizeOf(ready)) })}</strong>
+        {time && <small>{time}</small>}
         <small>{t("downloads.pocket.open")}</small></span>
       <ChevronRight aria-hidden="true"/>
     </button>}

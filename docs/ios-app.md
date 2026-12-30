@@ -1,8 +1,7 @@
 # App for iPhone and iPad
 
-New in 0.9.21. The app connects to the server you already have and shows the same pages as
-the web on a phone or a tablet. What it adds is watching without the server: you save films
-and episodes into the iPhone or iPad, and they play on a plane or with the NAS switched off.
+The app connects to your server and shows the same pages as the web. Save films and
+episodes on your iPhone or iPad to watch them on a plane or with the NAS switched off.
 
 It is not in the App Store. For now you build it on a Mac and send it to the device yourself.
 Offline it has been tried on one iPhone. On an iPad it has only run in the simulator.
@@ -29,13 +28,13 @@ Open **Xcode → Settings → Accounts**, choose the plus and sign in.
 ### 2. Get the source and build the pages
 
 ```bash
-git clone --branch v0.9.21 https://github.com/NickRabit/stremio-offline.git
+git clone https://github.com/NickRabit/stremio-offline.git
 cd stremio-offline
 npm ci
 npm run build
 ```
 
-Use the tag of the version your server runs.
+For a released server, check out its matching tag before running `npm ci`. The default branch may include changes that have yet to ship.
 
 ### 3. Prepare the device
 
@@ -146,6 +145,9 @@ New in 0.9.30. Both pages have a button with a phone, next to the one that chang
 New in 0.9.30. Open **Downloads** and choose **Pack for a trip**. Say how many hours you will be away and how much space
 the films may take, and the app offers what you have begun, your favourites and your lists until the hours are full.
 
+- If the planner has nothing to offer for a new trip, choose **Catalog**. Add a film to
+  Favourites or a list and return to **Downloads** in the same session. The planner opens
+  again with your hours, space limit and return date.
 - Tick or untick any title before you confirm. What is in the device already counts, too.
 - **Downloads** then shows how much of the trip is ready. Say the day of your return, and it also checks that the app
   itself will open until then.
@@ -175,9 +177,11 @@ is one. Home videos keep their folders.
 
 Changing the pages by itself is new in 0.9.50.
 
-Offline you see the same pages with only the saved titles in them. Stars, ratings and settings
-need the server, so they are not there. The app remembers where you stopped and tells the
-server as soon as it can reach it.
+**Continue watching** shows films and episodes you can play on this device. Changing
+stars, lists, ratings or settings needs the server. The app remembers where you stopped.
+When it reconnects, it sends your changes and checks for newer positions from other
+devices. With app and server version 0.9.65 or later, it can check up to 100 position
+keys per request. With an older server it checks them one at a time.
 
 **Favourites**, **Continue watching** and **Lists** still open without the server. Favourites
 and Lists show the last complete copy from the server, or say that the page will be filled in
@@ -194,9 +198,19 @@ last matched with the server. New in 0.9.52, and the server needs that version t
 A title you match on the server only after you saved it stays dimmed in a list until the app talks to
 the server again. It learns about the match within an hour, since 0.9.53.
 
-To free some space, open **Downloads** and choose **Remove watched**. For single titles choose **Remove from this device** on the title, or select more of them in the
-library **In this device**. The files are deleted from the iPhone right away. Nothing changes on
-the server.
+### Checking space and removing watched films
+
+**Downloads** shows the total playing time of the files ready on this device. A file with
+two episodes counts once. Files of unknown length are counted separately. The hours in
+the trip planner are an estimate of what you plan to take.
+
+**Remove watched** checks the latest watched status for titles the server knows.
+Since 0.9.64, if the check fails, the app keeps the copy and tells you how many titles
+it kept. For a file with several known episodes, all must be watched. Try again when
+the server is back.
+
+To remove a copy yourself, choose **Remove from this device** on the title or select
+several in **In this device**. This leaves the originals on the server.
 
 ## Before a flight
 

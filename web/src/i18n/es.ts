@@ -1586,6 +1586,8 @@ export const es: Catalog = {
   "downloads.emptyTitle": "La cola esta vacia",
   "downloads.emptyText": "Elija una fuente HTTP o un torrent con Real-Debrid y elija A biblioteca.",
   "downloads.pocket.empty": "Lo que guardes con «{save}» se descarga aquí. Los títulos terminados están en la Biblioteca y se reproducen incluso sin el servidor.",
+  "downloads.pocket.playable": "Tiempo sin conexión: {time}",
+  "downloads.pocket.unknown": "Duración desconocida: {count}",
   "downloads.pocket.stored": "Títulos guardados: {count} ({size})",
   "downloads.pocket.open": "Abrir en la Biblioteca",
   "downloads.pocket.free": "Espacio libre para películas: {size}",

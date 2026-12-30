@@ -1657,6 +1657,8 @@ export const cs: Catalog = {
   "downloads.emptyTitle": "Fronta je prázdná",
   "downloads.emptyText": "Vyberte HTTP zdroj nebo torrent s Real-Debrid a zvolte Do knihovny.",
   "downloads.pocket.empty": "Co uložíte volbou „{save}“, se tu stáhne. Hotové tituly najdete v Knihovně a přehrajete je i bez serveru.",
+  "downloads.pocket.playable": "Doba sledování offline: {time}",
+  "downloads.pocket.unknown": "Neznámá délka: {count}",
   "downloads.pocket.stored": "Uložené tituly: {count} ({size})",
   "downloads.pocket.open": "Otevřít v Knihovně",
   "downloads.pocket.free": "Volné místo pro filmy: {size}",
