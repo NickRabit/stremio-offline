@@ -7,6 +7,7 @@ import { AddonManager } from "./AddonManager";
 import { TraktAccountCard } from "./ConnectedServices";
 import { DiagnosticsSection } from "./DiagnosticsPanel";
 import { AccountSettings } from "./Login";
+import { ServerAddressSettings } from "./ServerAddressSettings";
 import { LibraryManager } from "./LibraryManager";
 import { MediaServerManager } from "./MediaServerManager";
 import { SearchSettings } from "./SearchSettings";
@@ -972,6 +973,7 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
       <NotificationChannelSettings restricted={restricted} onNotify={onNotify} onError={onError}/>
       </>}
       {section === "account" && <>
+        <ServerAddressSettings session={session}/>
         <AccountSettings session={session} onSession={onSession} onNotify={onNotify} onError={onError} restricted={restricted}/>
         {!session.child && <TvAddonSettings session={session} restricted={restricted} onNotify={onNotify} onError={onError}/>}
         {!session.child && <KodiSettings onNotify={onNotify} onError={onError}/>}

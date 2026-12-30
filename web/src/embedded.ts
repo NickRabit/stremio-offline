@@ -98,6 +98,9 @@ export type AppMessage = {
   place: PagePlace;
 } | {
   type: "placed";
+} | {
+  /** Opens the app's sign-in for another server; the account here stays signed in. */
+  type: "changeServer";
 };
 
 /** What the app's own bars show, all of it decided here. */
@@ -142,6 +145,8 @@ declare global {
   interface Window {
     stremioOfflineLeave?: () => Promise<LeaveAnswer>;
     stremioOfflineStand?: (stand: PageStand) => void;
+    /** Set by the app before the page starts; an older app sets nothing. */
+    stremioOfflineApp?: { changesServer?: boolean };
   }
 }
 
@@ -159,6 +164,8 @@ export function insideApp(): boolean {
   const userAgent = typeof navigator === "undefined" ? "" : navigator.userAgent;
   return userAgent.includes("StremioOfflinePhone/") || userAgent.includes("StremioOfflinePad/");
 }
+
+export const changesServerInApp = (): boolean => insideApp() && window.stremioOfflineApp?.changesServer === true;
 
 export function tellApp(message: AppMessage): void {
   if (!insideApp()) return;
