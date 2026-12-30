@@ -129,6 +129,7 @@
 "err_media_server_unavailable": "Mediální server není dostupný.",
 "err_no_matching_source": "Nenašel se žádný vyhovující zdroj.",
 "err_no_space": "Na disku není místo.",
+"err_not_allowed": "Tento účet na to nemá oprávnění.",
 "err_online_disabled": "Přehrávání chráněných zdrojů je na tomto serveru vypnuté.",
 "err_online_license_refused": "Online služba nevydala k tomuto titulu licenci.",
 "err_online_not_available": "Tento titul už není online k dispozici.",

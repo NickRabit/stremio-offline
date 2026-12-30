@@ -959,6 +959,7 @@
   <string name="err_party_full">No more devices fit in this party.</string>
   <string name="err_party_busy">Too many parties are open. Try again later.</string>
   <string name="player_mode_online">ONLINE</string>
+  <string name="err_not_allowed">This account may not do that.</string>
   <string name="err_online_disabled">Playing protected sources is switched off on this server.</string>
   <string name="err_online_sign_in">The online service refused the sign-in. Check the account in the addon.</string>
   <string name="err_online_not_entitled">The account set up in the addon may not play this title.</string>
