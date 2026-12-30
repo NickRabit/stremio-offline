@@ -84,6 +84,28 @@ final class PocketSyncTests: XCTestCase {
         })
     }
 
+    func testArrivalReusesOnlyACompleteComparisonFromThisReturn() async {
+        let server = FakeServer(), store = store()
+        twoFilms(store, server)
+        let phone = keeper(store, server, clock: Clock())
+        let before = phone.completedComparisons
+        server.on("POST /api/watched/batch", [:], status: 503)
+        await phone.meet()
+        XCTAssertEqual(phone.completedComparisons, before)
+        server.on("POST /api/watched/batch", ["items": [
+            ["type": "movie", "id": "tt1", "state": ["enabled": false]],
+            ["type": "movie", "id": "tt2", "state": ["enabled": false]],
+        ]])
+        await phone.finishArrival(comparedBeforeProbe: before)
+        XCTAssertEqual(phone.completedComparisons, before + 1)
+        await phone.finishArrival(comparedBeforeProbe: before)
+        XCTAssertEqual(server.bodies("POST /api/progress/batch").count, 2)
+        XCTAssertEqual(server.bodies("POST /api/watched/batch").count, 2)
+        await phone.finishArrival(comparedBeforeProbe: phone.completedComparisons)
+        await phone.finishArrival(comparedBeforeProbe: nil)
+        XCTAssertEqual(server.bodies("POST /api/watched/batch").count, 4)
+    }
+
     func testPartialWatchedComparisonDoesNotAdvanceSyncOrEraseOldMarks() async {
         let server = FakeServer(), store = store()
         twoFilms(store, server)

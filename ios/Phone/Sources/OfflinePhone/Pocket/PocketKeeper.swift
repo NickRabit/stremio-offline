@@ -58,6 +58,7 @@ public enum PocketNews: Sendable {
     @ObservationIgnored private var looking: Set<String> = []
     @ObservationIgnored private var later: Task<Void, Never>?
     @ObservationIgnored private var recent: [String: Data] = [:]
+    @ObservationIgnored private(set) var completedComparisons = 0
     @ObservationIgnored private var meeting: Task<Bool, Never>?
     @ObservationIgnored private var sending: Task<Void, Never>?
     @ObservationIgnored private var tending: Task<Void, Never>?
@@ -904,6 +905,15 @@ public enum PocketNews: Sendable {
         return "series|\(id)|\(season)|\(episode)"
     }
 
+    func finishArrival(comparedBeforeProbe: Int?) async {
+        // The offline page may already have completed this comparison while the online page loaded.
+        if let comparedBeforeProbe, completedComparisons > comparedBeforeProbe {
+            await report()
+        } else {
+            await meet()
+        }
+    }
+
     /// The server is there: what was kept about the account is refreshed and sent, then what was left unfinished goes on.
     /// False when it went away before it said who is signed in.
     @discardableResult public func meet() async -> Bool {
@@ -926,6 +936,7 @@ public enum PocketNews: Sendable {
             guard comparison.isWhole, store.read("events").items.isEmpty else { return true }
             synced = .string(PocketServer.stamp(now()))
             store.write("synced", ["at": synced])
+            completedComparisons += 1
             return true
         }
         meeting = met
