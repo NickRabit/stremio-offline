@@ -57,11 +57,11 @@ export function EpisodeLaterDialog({ show, close }: { show: LaterShow; close: ()
           </label>
         </div>
       </div>
-      <footer className="dialog-foot">
+      <footer className="dialog-foot dialog-foot-pair">
         <button type="button" onClick={close}>{t("common.cancel")}</button>
         <button type="button" className="primary" disabled={!request} onClick={() => {
           if (request) { keepInPocket([request]); close(); }
-        }}>{t("pocket.later")}</button>
+        }}>{t("bulk.add")}</button>
       </footer>
     </div>
   </div>, document.body);
