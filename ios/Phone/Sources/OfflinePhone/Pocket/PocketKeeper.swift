@@ -392,31 +392,67 @@ public enum PocketNews: Sendable {
     }
 
     /// A film finished on another device has no place on the server any more, only its mark.
-    private func readMarks(of asked: [PocketTitle], timeout: TimeInterval = 20) async {
+    @discardableResult private func readMarks(of asked: [PocketTitle], timeout: TimeInterval = 20, cleanup: Bool = false) async -> Int {
+        let sessionTurn = client.cookiesTurn
+        let progress = store.read("progress"), marks = store.read("marks")
         var answers: [String: JSON] = [:]
+        func path(_ type: String, _ id: String) -> String { "/api/watched/title/\(type)/" + Self.encoded(id) }
         for title in asked {
-            guard let (type, id) = title.subject, !retired else { continue }
-            let path = "/api/watched/title/\(type)/" + Self.encoded(id), key = title.progressKey
-            if answers[path] == nil { answers[path] = (try? await ask(path, timeout: timeout)) ?? .null }
-            guard let answer = answers[path], answer["enabled"].isTrue, store.title(title.id) != nil else { continue }
-            let place = store.read("progress")[key], known = Watched(answer)
-            if store.read("events").items.contains(where: { $0["key"].words == key }) { continue }
-            let seen = if let season = title.season, let episode = title.episode { known[Episode(season, episode)] } else { known.all }
-            let mark: JSON = seen ? true : place["finished"].isTrue ? place["updatedAt"] : .null
-            guard store.read("marks")[key] != mark else { continue }
-            store.change("marks") { rows in
-                var marks = rows.fields ?? [:]
-                marks[key] = mark.isNull ? nil : mark
-                return .object(marks)
+            guard !retired, !Task.isCancelled, sessionTurn == client.cookiesTurn else { return 0 }
+            guard let (type, id) = title.subject else { continue }
+            let route = path(type, id)
+            if answers[route] == nil { answers[route] = (try? await ask(route, timeout: timeout)) ?? .null }
+        }
+
+        // Decide together after the last await. A cached mark alone must never authorize removal.
+        guard !retired, !Task.isCancelled, sessionTurn == client.cookiesTurn else { return 0 }
+        return store.together {
+            let current = store.read("progress"), currentMarks = store.read("marks")
+            let pending = Set(store.read("events").items.map { $0["key"].words })
+            var confirmed: [String] = []
+            var changes: [String: JSON] = [:]
+            for title in asked {
+                let key = title.progressKey, place = current[key]
+                guard store.title(title.id) == title, place == progress[key], marks[key] == currentMarks[key],
+                      pending.isDisjoint(with: progressKeys(title)) else { continue }
+                guard let (type, id) = title.subject else {
+                    if cleanup, (title.rule?.parts.count ?? 0) <= 1, place["finished"].isTrue, !place["served"].isTrue, isSeen(title) { confirmed.append(title.id) }
+                    continue
+                }
+                guard let answer = answers[path(type, id)], answer["enabled"].isTrue,
+                      answer["id"].isNull || answer["id"].text == id,
+                      answer["type"].isNull || answer["type"].text == type else { continue }
+                let seen: Bool
+                if type == "movie", case .bool(let watched) = answer["watched"] {
+                    seen = watched
+                } else if type == "series", let season = title.season, let episode = title.episode,
+                          answer["episodes"].list != nil {
+                    let watched = Watched(answer)
+                    seen = watched[Episode(season, episode)]
+                    if cleanup, let parts = title.rule?.parts, !parts.allSatisfy({ watched[Episode($0.season, $0.episode)] }) { continue }
+                } else { continue }
+                let mark: JSON = seen ? true : place["finished"].isTrue ? place["updatedAt"] : .null
+                if currentMarks[key] != mark { changes[key] = mark }
+                if seen && (place.isNull || place["finished"].isTrue) { confirmed.append(title.id) }
             }
+            if !changes.isEmpty {
+                store.change("marks") { rows in
+                    var marks = rows.fields ?? [:]
+                    for (key, mark) in changes { marks[key] = mark.isNull ? nil : mark }
+                    return .object(marks)
+                }
+            }
+            if cleanup && !confirmed.isEmpty { drop(confirmed) }
+            return confirmed.count
         }
     }
 
-    /// Asked again right before: the page may not know yet that a mark was taken back.
-    public func dropWatched(_ asked: [String]) async {
-        await readMarks(of: asked.compactMap(store.title), timeout: 5)
-        drop(asked.filter { store.title($0).map { $0.isReady && isSeen($0) } ?? false })
+    /// Return the number kept so the page can explain a partial cleanup.
+    @discardableResult public func dropWatched(_ asked: [String]) async -> Int {
+        let candidates = Set(asked).compactMap(store.title).filter(\.isReady)
+        let removed = await readMarks(of: candidates, timeout: 5, cleanup: true)
         titles = store.titles
+        return candidates.count - removed
     }
 
     /// Takes titles out because the person said so: an episode of a show kept here does not come back, and with the last

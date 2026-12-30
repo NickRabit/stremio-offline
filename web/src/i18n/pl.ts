@@ -1559,6 +1559,7 @@ export const pl: Catalog = {
   "downloads.pocket.cancelAllConfirm": "Usunąć niedokończone pobierania ({count})? Tytuły już zapisane zostaną na tym urządzeniu.",
   "downloads.pocket.seen": "Usuń obejrzane: {count} ({size})",
   "downloads.pocket.seenConfirm": "Usunąć z tego urządzenia to, co już obejrzano ({count})? Zwolni się {size}. Na serwerze nic nie zostanie usunięte.",
+  "downloads.pocket.kept": "Liczba tytułów pozostawionych na urządzeniu, ponieważ nie udało się potwierdzić ich obejrzenia: {count}.",
   "downloads.pocket.seenAction": "Usuń obejrzane",
   "downloads.pocket.removeAllConfirm": "Usunąć wszystkie zapisane tytuły ({count}) z tego urządzenia? Usunięte zostanie tylko tutaj, biblioteki na serwerze pozostaną bez zmian.",
   "downloads.pocket.remove": "Usuń z tego urządzenia",

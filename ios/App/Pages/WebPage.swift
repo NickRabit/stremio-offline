@@ -397,8 +397,16 @@ final class WebBrowser: NSObject, ObservableObject {
             tellPocket()
         case "drop":
             let ids = JSON(body["ids"]).items.compactMap(\.text)
-            if body["watched"] as? Bool == true { Task { await session.keeper?.dropWatched(ids) } }
-            else { session.keeper?.drop(ids, unfinished: body["unfinished"] as? Bool == true) }
+            guard let keeper = session.keeper else { return }
+            if body["watched"] as? Bool == true {
+                Task {
+                    let kept = await keeper.dropWatched(ids)
+                    guard belongs, !foreign, session.keeper === keeper else { return }
+                    webView.callAsyncJavaScript(
+                        "window.dispatchEvent(new CustomEvent('stremio-offline-pocket-kept', { detail: kept }))",
+                        arguments: ["kept": kept], in: nil, in: .page, completionHandler: nil)
+                }
+            } else { keeper.drop(ids, unfinished: body["unfinished"] as? Bool == true) }
         case "unreachable":
             Task { await session.pageFoundNoServer() }
         case "mobile":

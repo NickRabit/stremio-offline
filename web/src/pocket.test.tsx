@@ -243,6 +243,11 @@ it("frees the place of what was watched after one question", async () => {
   sure.mockReturnValue(true);
   await act(async () => { button()!.click(); });
   expect(postMessage).toHaveBeenLastCalledWith({ type: "drop", ids: ["1", "e1"], watched: true });
+  const report = (detail: number) => act(() => { window.dispatchEvent(new CustomEvent("stremio-offline-pocket-kept", { detail })); });
+  report(1);
+  expect(host.textContent).toContain("watched status could not be confirmed: 1");
+  report(0);
+  expect(host.textContent).not.toContain("watched status could not be confirmed");
 });
 
 it("waits for Wi-Fi in words and lets mobile data be allowed", async () => {

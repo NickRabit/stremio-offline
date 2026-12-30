@@ -1629,6 +1629,7 @@ export const en = {
   "downloads.pocket.cancelAllConfirm": "Remove {count} downloads that are not finished yet? Titles already saved in this device stay.",
   "downloads.pocket.seen": "Remove watched: {count} ({size})",
   "downloads.pocket.seenConfirm": "Remove what you have already watched ({count}) from this device? It frees {size}. Nothing is deleted on the server.",
+  "downloads.pocket.kept": "Kept on this device because watched status could not be confirmed: {count}.",
   "downloads.pocket.seenAction": "Remove watched",
   "downloads.pocket.removeAllConfirm": "Remove all {count} saved titles from this device? It is deleted only here; the libraries on the server are not touched.",
   "downloads.pocket.remove": "Remove from this device",

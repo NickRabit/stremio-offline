@@ -1559,6 +1559,7 @@ export const sk: Catalog = {
   "downloads.pocket.cancelAllConfirm": "Odobrať nedokončené sťahovania ({count})? Už uložené tituly v tomto zariadení zostanú.",
   "downloads.pocket.seen": "Odobrať videné: {count} ({size})",
   "downloads.pocket.seenConfirm": "Odobrať z tohto zariadenia, čo ste už videli ({count})? Uvoľní sa {size}. Na serveri sa nič nevymaže.",
+  "downloads.pocket.kept": "Počet titulov ponechaných v zariadení, pretože sa nepodarilo potvrdiť pozretie: {count}.",
   "downloads.pocket.seenAction": "Odobrať videné",
   "downloads.pocket.removeAllConfirm": "Odstrániť všetkých {count} uložených titulov z tohto zariadenia? Vymaže sa len tu, knižníc na serveri sa to netýka.",
   "downloads.pocket.remove": "Odobrať z tohto zariadenia",
