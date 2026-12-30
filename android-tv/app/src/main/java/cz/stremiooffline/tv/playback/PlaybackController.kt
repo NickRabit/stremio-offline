@@ -1491,7 +1491,7 @@ class PlaybackController(
     subtitle = when {
       subtitle is SubtitleChoice.Addon -> subtitle
       embedded != null -> SubtitleChoice.Embedded(embedded)
-      !known && autoSubtitle -> addonFor(plan, audio.getOrNull(spoken)?.language, addons)?.let { SubtitleChoice.Addon(it.subtitleId) } ?: SubtitleChoice.Off
+      !known && (autoSubtitle || choice?.subtitle != null) -> addonFor(plan, audio.getOrNull(spoken)?.language, addons)?.let { SubtitleChoice.Addon(it.subtitleId) } ?: SubtitleChoice.Off
       else -> SubtitleChoice.Off
     }
     _state.update {

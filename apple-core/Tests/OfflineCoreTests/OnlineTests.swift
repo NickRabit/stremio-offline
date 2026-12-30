@@ -126,6 +126,15 @@ import XCTest
         XCTAssertEqual(player.subtitle, .embedded(1))
     }
 
+    func testAFullSubtitleTheNextFilmDoesNotHaveIsFilledInByAnAddon() async {
+        let player = await player(subtitles: [["subtitleId": "a1", "lang": "cs", "addonName": "Subs"]])
+        names([en], [cs])
+        XCTAssertEqual(player.subtitle, .embedded(0))
+        await player.retry()
+        names([en], [forced])
+        XCTAssertEqual(player.subtitle, .addon("a1"))
+    }
+
     func testAnAddonFillsInOnlyTheLanguageTheFilmHasNoSubtitlesIn() async {
         let player = await player(subtitles: [["subtitleId": "a1", "lang": "cs", "addonName": "Subs"]])
         XCTAssertEqual(player.subtitle, .off, "nothing is picked before the film names its own")
