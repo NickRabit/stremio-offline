@@ -30,6 +30,7 @@ const REACHABILITY_TIMEOUT_MS = 8_000;
  *  gets that long; a pass over many sources does not. */
 const LINK_WAIT_MS = 30_000;
 const LINK_PAUSE_MS = 1_000;
+const LINK_PAUSE_MAX_MS = 8_000;
 /** What a host says while the link is not ready yet. */
 const NOT_READY = new Set([502, 503, 504]);
 /** The whole layout check, all its header reads together. */
@@ -42,39 +43,45 @@ const MAX_CONVERSIONS_PER_ACCOUNT = 8;
  *  a plain HTTP(S) address can be checked this way; a local file has nothing to connect to.
  *  A caller that aborts gets its abort back; an ordinary failure is still just `false`. */
 export async function sourceReachable(stream: StreamItem, timeoutMs = REACHABILITY_TIMEOUT_MS, signal?: AbortSignal): Promise<boolean> {
-  return await askSource(stream, timeoutMs, signal) === "ready";
+  return (await askSource(stream, timeoutMs, signal)).state === "ready";
 }
 
-type SourceAnswer = "ready" | "slow" | "refused";
+type SourceAnswer = { state: "ready" | "slow" | "refused"; retryAfterMs?: number };
 
-async function askSource(stream: StreamItem, timeoutMs: number, signal?: AbortSignal): Promise<SourceAnswer> {
+async function askSource(stream: StreamItem, timeoutMs: number, signal?: AbortSignal, range = "bytes=0-0"): Promise<SourceAnswer> {
   signal?.throwIfAborted();
-  if (!stream.url || !/^https?:\/\//i.test(stream.url)) return "ready";
+  if (!stream.url || !/^https?:\/\//i.test(stream.url)) return { state: "ready" };
   const deadline = AbortSignal.timeout(timeoutMs);
   try {
     const response = await safeFetch(stream.url, {
-      headers: { ...(stream.behaviorHints?.proxyHeaders?.request ?? {}), range: "bytes=0-0" },
+      headers: { ...(stream.behaviorHints?.proxyHeaders?.request ?? {}), range },
       signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
     });
     await response.body?.cancel().catch(() => undefined);
     signal?.throwIfAborted();
-    return response.ok ? "ready" : NOT_READY.has(response.status) ? "slow" : "refused";
+    if (response.ok) return { state: "ready" };
+    if (!NOT_READY.has(response.status)) return { state: "refused" };
+    const seconds = Number(response.headers.get("retry-after") ?? "");
+    return { state: "slow", ...(seconds > 0 ? { retryAfterMs: seconds * 1000 } : {}) };
   } catch (error) {
     if (signal?.aborted) throw signal.reason ?? error;
-    return deadline.aborted ? "slow" : "refused";
+    return { state: deadline.aborted ? "slow" : "refused" };
   }
 }
 
 /** Asks for a link the host is still preparing until it is there. The request stays open, because some hosts start over
- *  when it is dropped. */
-export async function linkPrepared(stream: StreamItem, signal?: AbortSignal, waitMs = LINK_WAIT_MS, pauseMs = LINK_PAUSE_MS): Promise<boolean> {
+ *  when it is dropped. It asks for the whole file, as FFmpeg does: a host can be silent about a single byte only. */
+export async function linkPrepared(stream: StreamItem, waitMs = LINK_WAIT_MS, pauseMs = LINK_PAUSE_MS): Promise<boolean> {
   const until = Date.now() + waitMs;
-  for (let left = waitMs; left > 0; left = until - Date.now()) {
-    const answer = await askSource(stream, left, signal);
-    if (answer !== "slow") return answer === "ready";
-    await sleep(Math.min(pauseMs, Math.max(0, until - Date.now())));
+  for (let pause = pauseMs; ; pause = Math.min(pause * 2, LINK_PAUSE_MAX_MS)) {
+    const left = until - Date.now();
+    if (left <= 0) return false;
+    const answer = await askSource(stream, left, undefined, "bytes=0-");
+    if (answer.state !== "slow") return answer.state === "ready";
+    const rest = Math.max(pause, answer.retryAfterMs ?? 0);
+    if (Date.now() + rest >= until) return false;
+    await sleep(rest);
   }
-  return false;
 }
 
 /** direct = the browser plays the file as is, remux = repackaging without re-encoding video, transcode = a real conversion. */
@@ -426,6 +433,17 @@ const isHeavySource = (video?: MediaInfo["video"]): boolean => {
 };
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Stops waiting, not the work, when `signal` ends. */
+function unlessAborted<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return work;
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    if (signal.aborted) return abort();
+    signal.addEventListener("abort", abort, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+  });
+}
 const DIRECT_MP4 = new Set([".mp4", ".m4v", ".mov"]);
 const MP4_FORMAT = new Set(["mp4", "mov", "m4a", "m4v", "3gp", "3g2", "mj2", "ism"]);
 const WEBM_VIDEO = new Set(["vp8", "vp9", "av1"]);
@@ -582,8 +600,10 @@ function overlaps(a: string, b: string): boolean {
 export class PlaybackManager {
   private previews = new PlayerPreviews();
   private sessions = new Map<string, Session>();
-  /** Sources whose last look inside ended with the host still preparing the link. */
-  private slowLinks = new Set<string>();
+  /** What the last check of a source's link found, for the look inside that follows it. */
+  private links = new Map<string, "slow" | "ready">();
+  /** Links being waited for. A wait runs to its end without its viewer too: they often come back, and it is one request. */
+  private preparing = new Map<string, Promise<boolean>>();
   private linkWaitMs = LINK_WAIT_MS;
   private readonly stopListeners = new Map<string, Set<() => void>>();
   /** Conversions this manager SIGKILLed after they timed out. Their exit event can lag behind the
@@ -871,16 +891,28 @@ export class PlaybackManager {
     return pending;
   }
 
-  /** For a film somebody waits for: a file nobody could look into is converted blind, or not at all. */
-  private async inspectPatiently(stream: StreamItem, signal?: AbortSignal): Promise<MediaInfo | undefined> {
+  /** For a source somebody looks at or waits for: gives its host the time to prepare the link. `lost` when it never did. */
+  async inspectPatiently(stream: StreamItem, signal?: AbortSignal): Promise<{ info?: MediaInfo; lost?: boolean }> {
     const key = this.inspectionKey(stream);
-    const info = await this.inspect(stream, signal);
-    if (info || !this.slowLinks.delete(key)) return info;
+    if (!this.preparing.has(key)) {
+      const info = await this.inspect(stream, signal);
+      if (info || (this.links.get(key) !== "slow" && !this.preparing.has(key))) return { info };
+    }
+    if (!await unlessAborted(this.prepared(stream, key), signal)) return { lost: true };
+    return { info: await this.inspect(stream, signal) };
+  }
+
+  private prepared(stream: StreamItem, key: string): Promise<boolean> {
+    const waiting = this.preparing.get(key);
+    if (waiting) return waiting;
     const started = Date.now();
-    const ready = await linkPrepared(stream, signal, this.linkWaitMs);
-    log(ready ? "INFO" : "WARN", ready ? "The source prepared its link" : "The source did not prepare its link", { host: this.hostOf(stream.url), ms: Date.now() - started });
-    if (!ready) throw new Error(SOURCE_UNREACHABLE);
-    return this.inspect(stream, signal);
+    const pending = linkPrepared(stream, this.linkWaitMs).then((ready) => {
+      if (ready) this.links.set(key, "ready"); else this.links.delete(key);
+      log(ready ? "INFO" : "WARN", ready ? "The source prepared its link" : "The source did not prepare its link", { host: this.hostOf(stream.url), ms: Date.now() - started });
+      return ready;
+    }).finally(() => this.preparing.delete(key));
+    this.preparing.set(key, pending);
+    return pending;
   }
 
   /** The guarded loopback address FFmpeg may open for this source. */
@@ -1055,12 +1087,13 @@ export class PlaybackManager {
   private async probeSource(stream: StreamItem, signal?: AbortSignal) {
     signal?.throwIfAborted();
     const key = this.inspectionKey(stream);
-    this.slowLinks.delete(key);
-    const answer = await askSource(stream, REACHABILITY_TIMEOUT_MS, signal);
-    if (answer !== "ready") {
-      if (this.slowLinks.size > 200) this.slowLinks.clear();
-      if (answer === "slow") this.slowLinks.add(key);
-      log("INFO", "Source unreachable, ffprobe was skipped", { host: this.hostOf(stream.url), answer });
+    const known = this.links.get(key);
+    this.links.delete(key);
+    const { state } = known === "ready" ? { state: known } : await askSource(stream, REACHABILITY_TIMEOUT_MS, signal);
+    if (state !== "ready") {
+      if (this.links.size > 200) this.links.clear();
+      if (state === "slow") this.links.set(key, state);
+      log("INFO", "Source unreachable, ffprobe was skipped", { host: this.hostOf(stream.url), state });
       return undefined;
     }
     signal?.throwIfAborted();
@@ -1082,7 +1115,10 @@ export class PlaybackManager {
     const source = this.proxyPath(stream);
     // Through inspect(), so the source list and the player never disagree about what the file holds.
     // Direct play needs nothing from the FFmpeg capability probe; a conversion waits for it in spawnAt.
-    const info = withUnderstoodSound(withListedSound(await this.inspectPatiently(stream, signal), stream), options.understoodSounds);
+    const looked = await this.inspectPatiently(stream, signal);
+    // Converting a file nobody could open would only make the viewer wait longer.
+    if (looked.lost) throw new Error(SOURCE_UNREACHABLE);
+    const info = withUnderstoodSound(withListedSound(looked.info, stream), options.understoodSounds);
     signal?.throwIfAborted();
     const audioTracks = info?.audioTracks ?? [];
     const subtitleTracks = info?.subtitleTracks ?? [];

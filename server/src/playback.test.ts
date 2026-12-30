@@ -1075,57 +1075,104 @@ test("an unreachable source is never handed to ffprobe", async (t) => {
   assert.equal(info, undefined);
 });
 
-test("a link its host is still preparing is asked for until it is there", async (t) => {
+/** Hosts answer in the order given; the last answer stays. */
+const sourceAnswers = (t: { after(fn: () => void): void }, ...answers: Array<number | (() => Response)>) => {
   process.env.ALLOW_PRIVATE_ADDONS = "1";
-  t.after(() => { delete process.env.ALLOW_PRIVATE_ADDONS; });
-  const answers = [504, 503, 206];
-  setFetchTransport(async () => new Response(null, { status: answers.shift() ?? 500 }));
-  t.after(() => setFetchTransport());
-  assert.equal(await linkPrepared({ url: "https://cdn.example/movie.mkv" }, undefined, 5_000, 1), true);
-  assert.deepEqual(answers, []);
+  const ranges: Array<string | null> = [];
+  setFetchTransport(async (_url: unknown, init?: RequestInit) => {
+    ranges.push(new Headers(init?.headers).get("range"));
+    const answer = answers.length > 1 ? answers.shift()! : answers[0];
+    return typeof answer === "number" ? new Response(null, { status: answer }) : answer();
+  });
+  t.after(() => { delete process.env.ALLOW_PRIVATE_ADDONS; setFetchTransport(); });
+  return ranges;
+};
+const lateFilm = { url: "https://cdn.example/movie.mkv" };
+const lateInfo = { container: "matroska,webm", video: { codec: "h264", pixelFormat: "yuv420p" }, audio: { codec: "ac3" }, audioTracks: [{ index: 0, codec: "ac3" }], subtitleTracks: [] };
+/** A manager whose ffprobe is replaced, but not the check of the link before it. */
+const lateManager = (name: string) => {
+  const manager = new PlaybackManager(tmp(name)) as any;
+  const probeSource = manager.probeSource.bind(manager);
+  let looks = 0;
+  manager.localUrl = () => { looks += 1; return "http://127.0.0.1:1/none"; };
+  manager.probeSource = async (stream: { url: string }, signal?: AbortSignal) => { const before = looks; await probeSource(stream, signal); return looks > before ? lateInfo : undefined; };
+  return { manager, looks: () => looks };
+};
+
+test("a link its host is still preparing is asked for until it is there, the way FFmpeg asks", async (t) => {
+  const ranges = sourceAnswers(t, 504, 503, 206);
+  assert.equal(await linkPrepared(lateFilm, 5_000, 1), true);
+  assert.deepEqual(ranges, ["bytes=0-", "bytes=0-", "bytes=0-"]);
 });
 
-test("waiting for a link ends with a refusal, with the time and with the viewer", async (t) => {
-  process.env.ALLOW_PRIVATE_ADDONS = "1";
-  t.after(() => { delete process.env.ALLOW_PRIVATE_ADDONS; });
-  t.after(() => setFetchTransport());
-  let asked = 0;
-  setFetchTransport(async () => { asked += 1; return new Response(null, { status: 404 }); });
-  assert.equal(await linkPrepared({ url: "https://cdn.example/movie.mkv" }, undefined, 5_000, 1), false);
-  assert.equal(asked, 1);
-  setFetchTransport(async () => new Response(null, { status: 504 }));
-  assert.equal(await linkPrepared({ url: "https://cdn.example/movie.mkv" }, undefined, 60, 1), false);
-  const controller = new AbortController();
-  setFetchTransport(async () => { controller.abort(); return new Response(null, { status: 504 }); });
-  await assert.rejects(linkPrepared({ url: "https://cdn.example/movie.mkv" }, controller.signal, 5_000, 1), aborted);
+test("waiting for a link ends with a refusal and with the time", async (t) => {
+  const refused = sourceAnswers(t, 404);
+  assert.equal(await linkPrepared(lateFilm, 5_000, 1), false);
+  assert.equal(refused.length, 1);
+  const silent = sourceAnswers(t, 504);
+  assert.equal(await linkPrepared(lateFilm, 60, 10), false);
+  assert.ok(silent.length <= 4, `the pauses grow, asked ${silent.length} times`);
+});
+
+test("a host that names a later time than the wait is not asked again", async (t) => {
+  const asked = sourceAnswers(t, () => new Response(null, { status: 503, headers: { "retry-after": "60" } }));
+  const started = Date.now();
+  assert.equal(await linkPrepared(lateFilm, 5_000, 1), false);
+  assert.equal(asked.length, 1);
+  assert.ok(Date.now() - started < 2_000);
 });
 
 test("a film whose link comes late is looked into and handed over whole", async (t) => {
-  process.env.ALLOW_PRIVATE_ADDONS = "1";
-  t.after(() => { delete process.env.ALLOW_PRIVATE_ADDONS; });
-  const answers = [504, 504, 206];
-  setFetchTransport(async () => new Response(null, { status: answers.shift() ?? 206 }));
-  t.after(() => setFetchTransport());
-  const manager = new PlaybackManager(tmp("test-late-link")) as any;
-  const probeSource = manager.probeSource.bind(manager);
-  const info = { container: "matroska,webm", video: { codec: "h264", pixelFormat: "yuv420p" }, audio: { codec: "ac3" }, audioTracks: [{ index: 0, codec: "ac3" }], subtitleTracks: [] };
-  manager.probeSource = async (stream: { url: string }, signal?: AbortSignal) => answers.length ? probeSource(stream, signal) : info;
-  const started = await manager.start({ url: "https://cdn.example/movie.mkv" }, { h264: true, aac: true, containers: ["mp4"], engine: engineCaps });
+  const ranges = sourceAnswers(t, 504, 206, 503);
+  const { manager, looks } = lateManager("test-late-link");
+  const started = await manager.start(lateFilm, { h264: true, aac: true, containers: ["mp4"], engine: engineCaps });
   assert.equal(started.mode, "direct");
   assert.equal(started.engine, true);
+  assert.equal(looks(), 1);
+  assert.equal(ranges.length, 2, "a link that is there is not checked once more");
   await manager.stop(started.id);
 });
 
-test("a film whose link never comes is not converted blind", async (t) => {
+test("everybody who waits for one link waits for the same one", async (t) => {
+  let give = () => {};
+  const there = new Promise<void>((resolve) => { give = resolve; });
   process.env.ALLOW_PRIVATE_ADDONS = "1";
-  t.after(() => { delete process.env.ALLOW_PRIVATE_ADDONS; });
-  setFetchTransport(async () => new Response(null, { status: 504 }));
-  t.after(() => setFetchTransport());
-  const manager = new PlaybackManager(tmp("test-lost-link")) as any;
+  let asked = 0;
+  setFetchTransport(async () => {
+    asked += 1;
+    if (asked === 1) return new Response(null, { status: 504 });
+    await there;
+    return new Response(null, { status: 206 });
+  });
+  t.after(() => { delete process.env.ALLOW_PRIVATE_ADDONS; setFetchTransport(); });
+  const { manager, looks } = lateManager("test-shared-link");
+  const page = new AbortController();
+  const opened = manager.inspectPatiently(lateFilm, page.signal);
+  const caps = { h264: true, aac: true, containers: ["mp4"], engine: engineCaps };
+  const first = manager.start(lateFilm, caps, {}, new AbortController().signal);
+  while (asked < 2) await new Promise((resolve) => setTimeout(resolve, 1));
+  // The page closes when Play is pressed; what it began goes on for the player.
+  page.abort();
+  await assert.rejects(opened, aborted);
+  const second = manager.start(lateFilm, caps, {}, new AbortController().signal);
+  give();
+  const both = await Promise.all([first, second]);
+  assert.deepEqual(both.map(({ mode, engine }) => [mode, engine]), [["direct", true], ["direct", true]]);
+  assert.equal(asked, 2);
+  assert.equal(looks(), 1);
+  for (const { id } of both) await manager.stop(id);
+});
+
+test("a film whose link never comes is not converted blind", async (t) => {
+  const asked = sourceAnswers(t, 504);
+  const { manager } = lateManager("test-lost-link");
   manager.linkWaitMs = 60;
   manager.spawnAt = async () => { throw new Error("nothing is converted"); };
-  await assert.rejects(manager.start({ url: "https://cdn.example/movie.mkv" }, { h264: true }), new RegExp(SOURCE_UNREACHABLE));
-  assert.equal(await manager.inspect({ url: "https://cdn.example/movie.mkv" }), undefined, "a pass over many sources does not wait");
+  await assert.rejects(manager.start(lateFilm, { h264: true }), new RegExp(SOURCE_UNREACHABLE));
+  assert.deepEqual(await manager.inspectPatiently(lateFilm), { lost: true });
+  const before = asked.length;
+  assert.equal(await manager.inspect(lateFilm), undefined);
+  assert.equal(asked.length, before + 1, "a pass over many sources asks once and does not wait");
 });
 
 test("inspect of different URLs is not coalesced", async () => {

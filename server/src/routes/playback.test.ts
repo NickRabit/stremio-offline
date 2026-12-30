@@ -116,7 +116,7 @@ const mount = async (remoteReadAhead = new RemoteReadAhead(), over: Partial<Play
     seek: async () => ({ id: ID, url: "u" }),
     escalate: async () => ({ id: ID, url: "u" }),
     track: async () => ({ id: ID, url: "u" }),
-    inspect: async () => undefined,
+    inspectPatiently: async () => ({}),
     start: async () => ({ id: "pb_started", url: "/api/playback/pb_started/0/master.m3u8" }),
     syncSource: () => ({
       url: "http://127.0.0.1:8080/api/media/sync",
@@ -2833,7 +2833,7 @@ test("a canceled inspect hands its signal to the manager and releases the prepar
   sources.authorize = async () => undefined;
   let seen: AbortSignal | undefined;
   let answer!: () => void;
-  harness.playback.inspect = (_stream: StreamItem, signal?: AbortSignal) => {
+  harness.playback.inspectPatiently = (_stream: StreamItem, signal?: AbortSignal) => {
     seen = signal;
     return new Promise((resolve) => { answer = () => resolve(undefined); });
   };
