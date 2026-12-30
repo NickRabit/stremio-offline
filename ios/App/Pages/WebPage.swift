@@ -25,6 +25,13 @@ struct BarState: Equatable {
 /// What of the web can lie over the whole page. A question is a small box in the middle of it.
 enum Cover: String { case player, dialog, question }
 
+struct PageLeave: Sendable {
+    let busy: Bool
+    let stand: PageStand?
+
+    static let free = PageLeave(busy: false, stand: nil)
+}
+
 @MainActor
 final class WebBrowser: NSObject, ObservableObject {
     let webView: WKWebView
@@ -35,7 +42,7 @@ final class WebBrowser: NSObject, ObservableObject {
     @Published private(set) var folded = false
     /// Where the web is, or was before a person or a row covered it.
     private(set) var activePage: Page
-    @Published private(set) var shown = false
+    @Published private(set) var loaded = false
     /// The page has not come to life for a while, though nobody says that the server is away.
     @Published private(set) var slow = false
     private var watch: Task<Void, Never>?
@@ -50,6 +57,8 @@ final class WebBrowser: NSObject, ObservableObject {
     private let base: String
     private let session: Session
     private let start: Page
+    private let entrance: Entrance
+    private weak var coordinator: FrameCoordinator?
     private let store: WKWebsiteDataStore
     private var messageBridge: MessageBridge!
     private var cookieBridge: CookieBridge!
@@ -60,15 +69,32 @@ final class WebBrowser: NSObject, ObservableObject {
     private var processEnded = false
     private var pending: URL?
     private var lastRequested: URL?
+    private var lastPlace: PagePlace?
+    private var reportedPlace: PagePlace?
     /// The account the page last said it shows; unknown before it speaks.
     private var said: (name: String?, id: String?)?
     private var foreign: Bool { if let said { !session.pocket && !session.shows(said.name, id: said.id) } else { false } }
+    private var namedRight = false
+    private var sessionHandled = false
+    private var fallbackElapsed = false
+    private var saidPlaced = false
+    private var placedWait: Task<Void, Never>?
+    private var arrived = false
+    private var recoveringCover = false
+    private var pageSentCover = false
+    @Published private(set) var isShown: Bool
+    /// A menu or a sheet of the app is open over the page, so the page cannot be changed under it.
+    var menuOpen = false
     private var pocketWaits = false
     private var downloads: [ObjectIdentifier: (file: URL, folder: URL)] = [:]
 
-    init(_ session: Session, start: Page, collapsed: Bool, initialQuery: String? = nil) {
+    init(_ session: Session, start: Page, collapsed: Bool, initialQuery: String? = nil,
+         shown: Bool, entrance: Entrance, coordinator: FrameCoordinator) {
         self.session = session
         self.start = start
+        self.entrance = entrance
+        self.coordinator = coordinator
+        isShown = shown
         activePage = start
         bars = BarState(selected: start, collapsed: collapsed)
         base = session.pocket ? PocketScheme.base : session.client.address.base
@@ -129,10 +155,39 @@ final class WebBrowser: NSObject, ObservableObject {
 
         if !session.pocket {
             session.cookiesChanged = { [weak self] in
-                Task { @MainActor in await self?.putCookies() }
+                Task { @MainActor in
+                    guard let self, self.belongs else { return }
+                    await self.putCookies()
+                }
             }
         }
         Task { await prepare(initialQuery: initialQuery) }
+    }
+
+    deinit {
+        placedWait?.cancel()
+        let store = store, bridge = cookieBridge
+        Task { @MainActor in if let bridge { store.httpCookieStore.remove(bridge) } }
+    }
+
+    private var belongs: Bool { entrance.contains(session) }
+
+    func setShown(_ value: Bool) {
+        guard isShown != value else { return }
+        isShown = value
+        if value {
+            reportPlace()
+            if let stand = entrance.takeStand(for: session) { handOver(stand) }
+        }
+    }
+
+    private func handOver(_ stand: PageStand) {
+        guard isShown, belongs else { return }
+        webView.callAsyncJavaScript(
+            "window.stremioOfflineStand?.(stand);",
+            arguments: ["stand": stand.json.raw], in: nil, in: .page,
+            completionHandler: { _ in }
+        )
     }
 
     func open(_ target: WebAddress.Target) {
@@ -164,6 +219,10 @@ final class WebBrowser: NSObject, ObservableObject {
         session.pocket ? URL(string: base + "/" + WebAddress.query(target)) : WebAddress.url(base, target)
     }
 
+    private func address(_ place: PagePlace) -> URL? {
+        session.pocket ? URL(string: base + "/" + WebAddress.query(place)) : WebAddress.url(base, place)
+    }
+
     private func stays(_ url: URL) -> Bool { session.pocket ? PocketScheme.holds(url) : WebAddress.stays(url, base) }
 
     private func tellButtons() {
@@ -180,6 +239,7 @@ final class WebBrowser: NSObject, ObservableObject {
     }
 
     func retry() async {
+        guard belongs else { return }
         offline = false
         if !prepared {
             await prepare()
@@ -195,6 +255,7 @@ final class WebBrowser: NSObject, ObservableObject {
 
     private func prepare(initialQuery: String? = nil) async {
         if prepared { return }
+        guard belongs else { return }
         let defaults = UserDefaults.standard
         if session.pocket {
             // The store is the account's own, so there is nobody else's data to clear and no cookie to give.
@@ -204,6 +265,7 @@ final class WebBrowser: NSObject, ObservableObject {
             await clearStore()
             defaults.set(session.account.name, forKey: ownerKey)
         }
+        guard belongs else { return }
         if !session.pocket { await putCookies() }
         prepared = true
         let target = pending ?? initialLoad(initialQuery)
@@ -215,7 +277,10 @@ final class WebBrowser: NSObject, ObservableObject {
     private var ownerKey: String { "web-owner " + session.client.address.base }
 
     private func initialLoad(_ query: String?) -> URL? {
-        if let query, let url = URL(string: base + (session.pocket ? "/?" : "?") + query) { return url }
+        if let query {
+            let suffix = query.hasPrefix("?") ? query : "?" + query
+            if let url = URL(string: base + (session.pocket ? "/" : "") + suffix) { return url }
+        }
         return address(.page(start))
     }
 
@@ -227,10 +292,25 @@ final class WebBrowser: NSObject, ObservableObject {
         lastRequested = url
         offline = false
         reported = false
-        cover = nil
+        if cover == .player {
+            recoveringCover = true
+            pageSentCover = false
+        } else {
+            cover = nil
+            recoveringCover = false
+        }
         folded = false
+        if processEnded { loaded = false }
         processEnded = false
         slow = false
+        said = nil
+        namedRight = false
+        sessionHandled = false
+        fallbackElapsed = false
+        saidPlaced = false
+        arrived = false
+        placedWait?.cancel()
+        placedWait = nil
         watch?.cancel()
         watch = Task { [weak self] in
             try? await Task.sleep(for: .seconds(5))
@@ -241,11 +321,13 @@ final class WebBrowser: NSObject, ObservableObject {
     }
 
     private func putCookies() async {
-        if session.pocket { return }
+        guard belongs, !session.pocket else { return }
         for cookie in session.cookiesForWeb() {
+            guard belongs else { return }
             await withCheckedContinuation { continuation in
                 store.httpCookieStore.setCookie(cookie) { continuation.resume() }
             }
+            guard belongs else { return }
         }
     }
 
@@ -274,21 +356,31 @@ final class WebBrowser: NSObject, ObservableObject {
     }
 
     fileprivate func cookiesChanged() {
-        if session.pocket { return }
-        Task { @MainActor in
-            session.take(webCookies: await allCookies())
+        guard belongs, !session.pocket else { return }
+        Task { @MainActor [weak self] in
+            guard let self, self.belongs else { return }
+            let cookies = await self.allCookies()
+            guard self.belongs else { return }
+            self.session.take(webCookies: cookies)
         }
     }
 
     fileprivate func received(_ message: WKScriptMessage) {
-        guard message.frameInfo.isMainFrame,
+        guard belongs, message.frameInfo.isMainFrame,
               let url = webView.url ?? message.frameInfo.request.url,
               stays(url),
               let body = message.body as? [String: Any],
               let type = body["type"] as? String else { return }
         // Another account in the page gets nothing of this one's until the app has followed it.
         if type == "session" {
-            said = (body["account"] as? String, body["id"] as? String)
+            let account = body["account"] as? String
+            let id = body["id"] as? String
+            if !isShown, !session.shows(account, id: id) {
+                failedArrival()
+                return
+            }
+            said = (account, id)
+            if session.shows(account, id: id) { pageNamed() }
             scheme?.closed = foreign
         }
         switch type {
@@ -298,7 +390,9 @@ final class WebBrowser: NSObject, ObservableObject {
         }
         switch type {
         case "session" where session.pocket:
-            (reported, shown, slow) = (true, true, false)
+            (reported, loaded, slow) = (true, true, false)
+            sessionHandled = true
+            finishArrivalIfReady()
         case "pocket":
             tellPocket()
         case "drop":
@@ -328,24 +422,47 @@ final class WebBrowser: NSObject, ObservableObject {
             session.keeper?.endTrip(keep: body["keep"] as? Bool == true)
         case "session":
             let account = body["account"] as? String
+            let id = body["id"] as? String
             let again = reported
-            Task { @MainActor in
-                let now = await allCookies()
-                let current = webView.url ?? url
-                guard stays(current) else { return }
-                session.take(webCookies: now)
-                reported = true
-                shown = true
-                slow = false
+            Task { @MainActor [weak self] in
+                guard let self, self.belongs else { return }
+                let now = await self.allCookies()
+                guard self.belongs else { return }
+                let current = self.webView.url ?? url
+                guard self.stays(current) else { return }
+                self.session.take(webCookies: now)
+                self.reported = true
+                self.loaded = true
+                self.slow = false
                 let signedOut = account == nil && !now.contains {
                     $0.name == Client.sessionCookie && !$0.value.isEmpty
                 }
                 if signedOut {
-                    await clearStore()
-                    await putCookies()
+                    await self.clearStore()
+                    guard self.belongs else { return }
+                    await self.putCookies()
                 }
-                await session.webSaid(account, id: body["id"] as? String, again: again)
+                guard self.belongs else { return }
+                if signedOut {
+                    await self.session.webSaid(account, id: id, again: again)
+                } else {
+                    self.sessionHandled = true
+                    self.finishArrivalIfReady()
+                    Task {
+                        await self.session.webSaid(account, id: id, again: again)
+                        self.finishArrivalIfReady()
+                    }
+                }
             }
+        case "place":
+            guard said != nil, !foreign,
+                  let place = PagePlace(JSON(body["place"] ?? NSNull())) else { return }
+            lastPlace = place
+            reportPlace()
+        case "placed":
+            guard !foreign else { return }
+            saidPlaced = true
+            finishArrivalIfReady()
         case "language":
             guard let language = body["language"] as? String else { return }
             Task { await session.webSpeaks(language) }
@@ -360,20 +477,61 @@ final class WebBrowser: NSObject, ObservableObject {
         case "fold":
             folded = body["folded"] as? Bool == true
         case "cover":
+            if recoveringCover { pageSentCover = true }
             cover = (body["by"] as? String).flatMap(Cover.init)
         default:
             break
         }
     }
 
-    /// Tells the web what is in this device, and again after every change, though not oftener than it can be read.
+    private func pageNamed() {
+        namedRight = true
+        guard !arrived, placedWait == nil else { return }
+        placedWait = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            guard let self, !Task.isCancelled, self.belongs, self.namedRight else { return }
+            self.fallbackElapsed = true
+            self.finishArrivalIfReady()
+        }
+    }
+
+    private func finishArrivalIfReady() {
+        guard namedRight, sessionHandled, saidPlaced || fallbackElapsed, !session.inDoubt else { return }
+        pageArrived()
+    }
+
+    private func pageArrived() {
+        guard !arrived, belongs else { return }
+        arrived = true
+        placedWait?.cancel()
+        placedWait = nil
+        if recoveringCover {
+            recoveringCover = false
+            if cover == .player, !pageSentCover { cover = nil }
+        }
+        coordinator?.ready(session)
+    }
+
+    private func failedArrival() {
+        guard !isShown, entrance.arriving === session else { return }
+        placedWait?.cancel()
+        placedWait = nil
+        coordinator?.failed(session)
+    }
+
+    private func reportPlace() {
+        guard isShown, belongs, let lastPlace, reportedPlace != lastPlace else { return }
+        reportedPlace = lastPlace
+        entrance.moved(to: lastPlace, in: session)
+    }
+
     private func tellPocket() {
-        guard !foreign, let keeper = session.keeper else { return }
+        guard belongs, !foreign, let keeper = session.keeper else { return }
         let words = withObservationTracking {
             String(decoding: JSON.object(["titles": keeper.listed, "network": keeper.network, "shows": keeper.followed, "lists": keeper.keptLists, "trip": keeper.tripTold]).data, as: UTF8.self)
         } onChange: { [weak self] in
             Task { @MainActor in
-                guard let self, !self.pocketWaits else { return }
+                guard let self, self.belongs, !self.pocketWaits else { return }
                 self.pocketWaits = true
                 try? await Task.sleep(for: .milliseconds(500))
                 self.pocketWaits = false
@@ -394,23 +552,53 @@ final class WebBrowser: NSObject, ObservableObject {
 
     /// Whether a message comes from the server's own page and nothing inside or instead of it.
     fileprivate func trusts(_ message: WKScriptMessage) -> Bool {
-        guard !foreign, message.frameInfo.isMainFrame, let url = webView.url ?? message.frameInfo.request.url else { return false }
+        guard belongs, !foreign, message.frameInfo.isMainFrame, let url = webView.url ?? message.frameInfo.request.url else { return false }
         return stays(url)
+    }
+
+    func asksToLeave() async -> PageLeave {
+        if menuOpen { return PageLeave(busy: true, stand: nil) }
+        guard isShown, belongs, webView.url != nil else { return .free }
+        return await withCheckedContinuation { continuation in
+            let answer = LeaveAnswer(continuation)
+            webView.callAsyncJavaScript(
+                """
+                const leave = window.stremioOfflineLeave;
+                if (typeof leave !== "function") return null;
+                return await leave();
+                """,
+                arguments: [:], in: nil, in: .page
+            ) { result in
+                switch result {
+                case .success(let value):
+                    let reply = JSON(value)
+                    let busy = reply["busy"].isTrue
+                    answer.finish(PageLeave(busy: busy, stand: busy ? nil : PageStand(reply)))
+                case .failure:
+                    answer.finish(.free)
+                }
+            }
+            Task {
+                try? await Task.sleep(for: .seconds(5))
+                answer.finish(.free)
+            }
+        }
     }
 
     /// What was watched from this device reaches the server before the page asks it again, unless the server takes long.
     fileprivate func tellServer() async {
-        guard let keeper = session.keeper else { return }
+        guard belongs, let keeper = session.keeper else { return }
         await PocketKeeper.wait(seconds: 4) { await keeper.report() }
     }
 
     /// Where a film was left on another device, asked before it starts from this one.
     fileprivate func askPlace(_ address: String) async {
-        guard let keeper = session.keeper, let key = PocketShelf.progressKey(address) else { return }
+        guard belongs, let keeper = session.keeper, let key = PocketShelf.progressKey(address) else { return }
         await PocketKeeper.wait(seconds: 3) { await keeper.refreshPlace(key) }
     }
 
     private func external(_ url: URL) {
+        guard belongs else { return }
         let allowed = ["http", "https", "mailto", "youtube", "webcal"]
         guard let scheme = url.scheme?.lowercased(), allowed.contains(scheme) else { return }
         UIApplication.shared.open(url)
@@ -423,6 +611,10 @@ final class WebBrowser: NSObject, ObservableObject {
     }
 
     private func present(_ alert: UIAlertController, completion: @escaping () -> Void) {
+        guard isShown, belongs else {
+            completion()
+            return
+        }
         guard let top = presenter() else {
             completion()
             return
@@ -436,6 +628,10 @@ final class WebBrowser: NSObject, ObservableObject {
 
     private func share(_ download: WKDownload) {
         guard let found = downloads.removeValue(forKey: ObjectIdentifier(download)) else { return }
+        guard isShown, belongs else {
+            try? FileManager.default.removeItem(at: found.folder)
+            return
+        }
         guard let top = presenter() else {
             try? FileManager.default.removeItem(at: found.folder)
             downloadError = session.texts("err_follow_download_failed")
@@ -478,7 +674,9 @@ extension WebBrowser: WKScriptMessageHandler {
 extension WebBrowser: WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        if action.shouldPerformDownload {
+        if !belongs {
+            decisionHandler(.cancel)
+        } else if action.shouldPerformDownload {
             decisionHandler(.download)
         } else if action.targetFrame?.isMainFrame == false {
             decisionHandler(.allow)
@@ -492,6 +690,10 @@ extension WebBrowser: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        guard belongs else {
+            decisionHandler(.cancel)
+            return
+        }
         let attachment = (response.response as? HTTPURLResponse)?
             .value(forHTTPHeaderField: "Content-Disposition")?.lowercased().contains("attachment") == true
         decisionHandler(attachment || !response.canShowMIMEType ? .download : .allow)
@@ -506,8 +708,9 @@ extension WebBrowser: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard belongs else { return }
         offline = false
-        shown = true
+        loaded = true
         if windowButtons > 0 { tellButtons() }
     }
 
@@ -520,17 +723,34 @@ extension WebBrowser: WKNavigationDelegate {
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard belongs else { return }
+        guard isShown else {
+            failedArrival()
+            return
+        }
         processEnded = true
-        let url = webView.url ?? lastRequested ?? address(.page(activePage))
-        Task { @MainActor in
-            await putCookies()
-            load(url)
+        let url = lastPlace.flatMap(address) ?? lastRequested ?? address(.page(activePage))
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.putCookies()
+            guard self.belongs, self.isShown else { return }
+            self.load(url)
         }
     }
 
     private func failed(_ error: Error) {
+        guard belongs else { return }
         let error = error as NSError
         guard error.code != NSURLErrorCancelled, error.code != 102 else { return }
+        guard isShown else {
+            failedArrival()
+            return
+        }
+        if recoveringCover {
+            // The film is over with the page it played in.
+            recoveringCover = false
+            cover = nil
+        }
         offline = true
     }
 }
@@ -538,7 +758,7 @@ extension WebBrowser: WKNavigationDelegate {
 extension WebBrowser: WKUIDelegate {
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        guard let url = action.request.url else { return nil }
+        guard belongs, let url = action.request.url else { return nil }
         if stays(url) {
             webView.load(action.request)
         } else {
@@ -549,6 +769,7 @@ extension WebBrowser: WKUIDelegate {
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        guard isShown else { completionHandler(); return }
         let alert = UIAlertController(title: message, message: nil, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: session.texts("common_close"), style: .default) { _ in completionHandler() })
         present(alert, completion: completionHandler)
@@ -556,6 +777,7 @@ extension WebBrowser: WKUIDelegate {
 
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        guard isShown else { completionHandler(false); return }
         let alert = UIAlertController(title: message, message: nil, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: session.texts("common_cancel"), style: .cancel) { _ in completionHandler(false) })
         alert.addAction(UIAlertAction(title: session.texts("pair_inspect"), style: .default) { _ in completionHandler(true) })
@@ -565,6 +787,7 @@ extension WebBrowser: WKUIDelegate {
     func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String,
                  defaultText: String?, initiatedByFrame frame: WKFrameInfo,
                  completionHandler: @escaping (String?) -> Void) {
+        guard isShown else { completionHandler(nil); return }
         let alert = UIAlertController(title: prompt, message: nil, preferredStyle: .alert)
         alert.addTextField { field in field.text = defaultText }
         alert.addAction(UIAlertAction(title: session.texts("common_cancel"), style: .cancel) { _ in completionHandler(nil) })
@@ -610,6 +833,26 @@ private final class MessageBridge: NSObject, WKScriptMessageHandler {
     }
 }
 
+private final class LeaveAnswer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<PageLeave, Never>?
+
+    init(_ continuation: CheckedContinuation<PageLeave, Never>) {
+        self.continuation = continuation
+    }
+
+    func finish(_ value: PageLeave) {
+        lock.lock()
+        guard let continuation else {
+            lock.unlock()
+            return
+        }
+        self.continuation = nil
+        lock.unlock()
+        continuation.resume(returning: value)
+    }
+}
+
 /// Answers the page's questions about what is in this device. The page cannot ask the device's address itself:
 /// a page that came over HTTPS may show pictures and films from it, but not read from it.
 private final class ShelfBridge: NSObject, WKScriptMessageHandlerWithReply {
@@ -645,7 +888,19 @@ private final class CookieBridge: NSObject, WKHTTPCookieStoreObserver {
 
 struct WebSurface: UIViewRepresentable {
     let browser: WebBrowser
+    let shown: Bool
 
-    func makeUIView(context: Context) -> WKWebView { browser.webView }
-    func updateUIView(_ webView: WKWebView, context: Context) {}
+    func makeUIView(context: Context) -> WKWebView {
+        update(browser.webView)
+        return browser.webView
+    }
+
+    func updateUIView(_ webView: WKWebView, context: Context) {
+        update(webView)
+    }
+
+    private func update(_ webView: WKWebView) {
+        webView.isUserInteractionEnabled = shown
+        webView.accessibilityElementsHidden = !shown
+    }
 }

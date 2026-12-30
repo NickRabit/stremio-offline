@@ -64,6 +64,7 @@ class PlayerTracksPanelTest {
   private var delayCalls = mutableListOf<Double>()
   private var closes = 0
   private var undoAutoSyncCalls = 0
+  private var understandCalls = mutableListOf<Boolean>()
 
   private fun mount(
     subtitle: SubtitleChoice = SubtitleChoice.Embedded(0),
@@ -71,6 +72,8 @@ class PlayerTracksPanelTest {
     autoSyncLine: String? = null,
     onUndoAutoSync: (() -> Unit)? = null,
     subtitleFailed: Boolean = false,
+    soundUnnamed: Boolean = false,
+    soundUnderstood: Boolean = false,
   ) {
     compose.setContent {
       PlayerTracksPanel(
@@ -87,6 +90,9 @@ class PlayerTracksPanelTest {
         subtitleFailed = subtitleFailed,
         onAudio = { audioCalls += it },
         onSubtitle = { subtitleCalls += it },
+        soundUnnamed = soundUnnamed,
+        soundUnderstood = soundUnderstood,
+        onSoundUnderstood = { understandCalls += it },
         onDelay = { delayCalls += it },
         onClose = { closes += 1 },
       )
@@ -113,6 +119,34 @@ class PlayerTracksPanelTest {
 
     compose.onNodeWithText("These subtitles could not be loaded. Choose others.").assertExists()
     compose.onNodeWithText("Czech · OpenSubtitles").assertExists()
+  }
+
+  @Test
+  fun `an unnamed sound has the understand switch under its rows`() {
+    mount(soundUnnamed = true)
+
+    compose.onNodeWithTag(TagUnderstandSoundRow).assertExists()
+    compose.onNodeWithText("I understand this sound").assertExists()
+    compose.onNodeWithText("Off · The file does not say what language it is in. Subtitles won't start by themselves for it.").assertExists()
+  }
+
+  @Test
+  fun `the understand switch says when it is on and takes the answer back`() {
+    mount(soundUnnamed = true, soundUnderstood = true)
+
+    compose.onNodeWithText("On · The file does not say what language it is in. Subtitles won't start by themselves for it.").assertExists()
+    compose.onNodeWithTag(TagUnderstandSoundRow).requestFocus()
+    compose.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
+    compose.waitForIdle()
+
+    assertEquals(listOf(false), understandCalls)
+  }
+
+  @Test
+  fun `a named or protected sound has no understand switch`() {
+    mount(soundUnnamed = false, soundUnderstood = false)
+
+    compose.onNodeWithTag(TagUnderstandSoundRow).assertDoesNotExist()
   }
 
   @Test

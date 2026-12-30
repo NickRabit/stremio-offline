@@ -59,7 +59,7 @@ class OnlineSourcesTest {
     server.enqueue(MockResponse().setResponseCode(201).setBody("""{"id":"p1","manifestUrl":"/api/online/p1/manifest.mpd","licenseUrl":"/api/online/p1/license","drm":"widevine","protocol":"dash"}"""))
     repeat(3) { server.enqueue(MockResponse().setBody("{}")) }
     val api = client()
-    val started = api.startPlayback("online:s1", ClientCapabilitiesDto(), 5.0, emptyList(), null, null, false, null, emptyList())
+    val started = api.startPlayback("online:s1", ClientCapabilitiesDto(), 5.0, emptyList(), null, null, false, null, null, emptyList())
     assertEquals(PlaybackDescriptorDto(id = "online:p1", mode = "online", url = "/api/online/p1/manifest.mpd", licenseUrl = "/api/online/p1/license"), started)
     api.pingPlayback(started.id, paused = true)
     api.deletePlayback(started.id)

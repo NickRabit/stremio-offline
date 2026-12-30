@@ -159,14 +159,40 @@ has a row on Home, the search finds it, and **Play** uses the copy in the device
 is one. Home videos keep their folders.
 
 - Start the app without the server and it opens the saved films by itself.
-- When the server goes away while the app is open, **Watch offline** appears at the top. It is
-  offered while the server is only slow, too, and it is always in the account menu, for when you
-  want to check everything before you leave.
-- **Back to the server** appears in the same place once the server answers again.
+- When the server stops answering while the app is open, **Watch offline** appears under the top
+  bar. After 30 seconds without the server, the app opens the saved films by itself. Without a
+  network connection, it opens them after 2 seconds.
+- On the saved films the app keeps checking the server. When the server answers again, it goes
+  back by itself. If you chose **Watch offline** by hand, **Back to the server** appears in the top
+  bar instead and waits for you.
+- Both actions are also in the account menu, so you can open the saved films before a flight or go
+  back when you are ready.
+- A film is never interrupted by either change. Before replacing the page, the app asks it to
+  finish its last save, for up to 5 seconds. If the page is busy, the app waits and asks again.
+- The title, folder or list you had open stays open, if it is saved in the device.
+- The text you typed in Search stays, and Favourites, Continue watching and Lists stay scrolled to where
+  you were. New in 0.9.53.
+
+Changing the pages by itself is new in 0.9.50.
 
 Offline you see the same pages with only the saved titles in them. Stars, ratings and settings
 need the server, so they are not there. The app remembers where you stopped and tells the
 server as soon as it can reach it.
+
+**Favourites**, **Continue watching** and **Lists** still open without the server. Favourites
+and Lists show the last complete copy from the server, or say that the page will be filled in
+next time the app connects. A title saved in the device opens from there. Anything else stays
+visible on Favourites and Lists, dimmed and marked **Not saved in this device**. These pages do
+not offer changes without the server. New in 0.9.51.
+
+For a dimmed film, open the menu on its poster and choose **Download when the server is back**. The
+film then waits in **Downloads** and comes by itself once the server answers and the app is open.
+A film from the catalogue uses your own rules for downloads, and its card says so when no source fits them. Series don't have this choice: without
+the server the app can't know which episodes you mean. **Downloads** also say when the device was
+last matched with the server. New in 0.9.52, and the server needs that version too.
+
+A title you match on the server only after you saved it stays dimmed in a list until the app talks to
+the server again. It learns about the match within an hour, since 0.9.53.
 
 To free some space, open **Downloads** and choose **Remove watched**. For single titles choose **Remove from this device** on the title, or select more of them in the
 library **In this device**. The files are deleted from the iPhone right away. Nothing changes on

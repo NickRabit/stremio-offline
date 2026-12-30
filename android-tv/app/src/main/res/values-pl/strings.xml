@@ -142,6 +142,8 @@
   <string name="player_play">Odtwórz</string>
   <string name="player_seek_restored">Nie udało się przewinąć. Zachowano poprzednią pozycję.</string>
   <string name="player_track_kept">Nie udało się przełączyć ścieżki. Zachowano obecną.</string>
+  <string name="player_understand_sound">Rozumiem ten dźwięk</string>
+  <string name="player_understand_sound_note">Plik nie podaje języka. Napisy nie będą się przy nim włączać same.</string>
   <string name="player_source_kept">Nie udało się uruchomić źródła. Nadal odtwarzane jest poprzednie.</string>
   <string name="player_source_replaced">Pierwotne źródło nie jest już dostępne. Odtwarzana jest podobna wersja.</string>
   <string name="favorite_add">Dodaj do ulubionych</string>
@@ -334,6 +336,8 @@
   <string name="settings_subtitle_menu_preferred">Tylko moje języki w menu napisów</string>
   <string name="settings_subtitle_auto_sync">Automatyczna synchronizacja napisów</string>
   <string name="settings_subtitle_auto_sync_hint">Raz porównuje napisy z dźwiękiem filmu z Twojej biblioteki i przesuwa je, gdy wynik jest pewny. Serwer potrzebuje na to do minuty na jedne napisy.</string>
+  <string name="settings_ask_understood">Pytaj o nieznany język</string>
+  <string name="settings_ask_understood_hint">Gdy plik nie podaje, w jakim języku mówią, odtwarzacz przez kilka sekund pyta, czy go rozumiesz. Zawsze możesz to zaznaczyć w ustawieniach dźwięku odtwarzacza.</string>
   <string name="player_subtitles_more_languages">Więcej języków…</string>
   <string name="settings_stream_sort">Domyślna kolejność źródeł</string>
   <string name="settings_default_rules_hint">„Zalecane” sortuje źródła według tych reguł, a Odtwórz wybiera pierwsze, które je spełnia.</string>

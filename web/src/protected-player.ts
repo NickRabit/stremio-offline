@@ -43,6 +43,24 @@ const VIDEO_ERROR = 3016;
 /** `MediaError.MEDIA_ERR_DECODE` */
 const DECODE_FAILED = 3;
 
+/** The key a FairPlay request is for, read out of the `tenc` box Safari was given; `undefined` for
+ *  the `skd://` names of HLS, which say it themselves. */
+export function keyIdOf(initDataType: string | null, initData: Uint8Array | null): string | undefined {
+  if (initDataType !== "sinf" || !initData?.byteLength) return undefined;
+  try {
+    const { sinf } = JSON.parse(new TextDecoder().decode(initData)) as { sinf: string[] };
+    const keys = new Set(sinf.map((one) => {
+      const box = atob(one);
+      // After the name: version and flags (4), reserved and pattern (2), protected (1), vector size (1).
+      const at = box.indexOf("tenc") + 12;
+      if (at < 12 || box.length < at + 16) return undefined;
+      return Array.from(box.slice(at, at + 16), (char) => char.charCodeAt(0).toString(16).padStart(2, "0")).join("");
+    }));
+    // One licence is for one key; with two there is no telling which.
+    return keys.size === 1 ? [...keys][0] : undefined;
+  } catch { return undefined; }
+}
+
 interface ShakaError { severity?: number; category?: number; code?: number; data?: unknown[] }
 
 /** The key of the message the server refused with, read out of the answer Shaka kept. */
@@ -153,7 +171,9 @@ export async function openProtected(video: HTMLVideoElement, access: OnlineAcces
   });
   left();
   const cues = new TextTrackCues(video);
-  const native = access.drm === "fairplay" ? new NativeSubtitles(video, cues, () => { if (!over) options.onTracks(); }) : undefined;
+  const native = access.drm === "fairplay" && access.protocol === "hls"
+    ? new NativeSubtitles(video, cues, () => { if (!over) options.onTracks(); })
+    : undefined;
   const player = new shaka.Player();
   let over = false;
   let failed = false;
@@ -174,8 +194,9 @@ export async function openProtected(video: HTMLVideoElement, access: OnlineAcces
     drm: {
       servers: { [system]: access.licenseUrl },
       ...(access.certificateUrl ? { advanced: { [system]: { serverCertificateUri: access.certificateUrl } } } : {}),
+      preferredKeySystems: access.drm === "fairplay" ? ["com.apple.fps"] : [],
     },
-    streaming: { useNativeHlsForFairPlay: true, bufferingGoal: 60, rebufferingGoal: 2 },
+    streaming: { useNativeHlsForFairPlay: access.protocol === "hls", bufferingGoal: 60, rebufferingGoal: 2 },
     // The player picks tracks by the viewer's own rules once they are known.
     accessibility: { handleForcedSubtitlesAutomatically: false },
     textDisplayFactory: () => ({
@@ -187,6 +208,11 @@ export async function openProtected(video: HTMLVideoElement, access: OnlineAcces
       setTextVisibility: (on: boolean) => { if (!over) cues.visible = on; },
       setTextLanguage: () => undefined,
     }),
+  });
+  player.getNetworkingEngine()?.registerRequestFilter((type, request) => {
+    if (type !== shaka.net.NetworkingEngine.RequestType.LICENSE) return;
+    const key = keyIdOf(request.initDataType, request.initData);
+    if (key) request.uris = request.uris.map((uri) => `${uri}${uri.includes("?") ? "&" : "?"}key=${key}`);
   });
   player.addEventListener("error", (event) => {
     const error = (event as Event & { detail?: ShakaError }).detail;

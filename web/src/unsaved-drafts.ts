@@ -4,7 +4,7 @@ const drafts = new Set<number>();
 let nextDraftId = 0;
 let editCount = 0;
 
-export function useUnsavedDraft(dirty: boolean, content: string): void {
+export function useUnsavedDraft(dirty: boolean, content: string): number {
   const id = useRef(0);
   if (id.current === 0) id.current = ++nextDraftId;
   const lastContent = useRef(content);
@@ -23,10 +23,11 @@ export function useUnsavedDraft(dirty: boolean, content: string): void {
     drafts.add(id.current);
     return () => { drafts.delete(id.current); };
   }, [dirty]);
+  return id.current;
 }
 
-export function hasUnsavedDrafts(): boolean {
-  return drafts.size > 0;
+export function hasUnsavedDrafts(besides?: number): boolean {
+  return [...drafts].some((id) => id !== besides);
 }
 
 export function draftEdits(): number {

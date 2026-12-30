@@ -982,6 +982,7 @@ open class FakeTvApi : TvApi, ProfileApi {
     settingsValue = when (field) {
       "skipSegmentsAuto" -> settingsValue.copy(skipSegmentsAuto = value)
       "subtitleAutoSync" -> settingsValue.copy(subtitleAutoSync = value)
+      "askUnderstood" -> settingsValue.copy(askUnderstood = value)
       "hideSpoilers" -> settingsValue.copy(hideSpoilers = value)
       "skipBackSubtitles" -> settingsValue.copy(skipBackSubtitles = value)
       "subtitleMenuPreferredOnly" -> settingsValue.copy(subtitleMenuPreferredOnly = value)
@@ -1329,6 +1330,7 @@ open class FakeTvApi : TvApi, ProfileApi {
     audioLanguage: String?,
     subtitleLanguage: String?,
     subtitleOff: Boolean,
+    subtitleForced: Boolean?,
     quality: Int?,
     addonSubtitleLanguages: List<String>,
   ): PlaybackDescriptorDto {
@@ -1336,7 +1338,7 @@ open class FakeTvApi : TvApi, ProfileApi {
     startedTimes += time
     startedCapabilities += capabilities
     startedSubtitleIds += subtitleIds
-    startedLanguages += StartLanguages(audioLanguage, subtitleLanguage, subtitleOff)
+    startedLanguages += StartLanguages(audioLanguage, subtitleLanguage, subtitleOff, subtitleForced)
     startGates[sourceId]?.await()
     startFailures.remove(sourceId)?.let { throw it }
     return startAnswers[sourceId] ?: startAnswer
@@ -1363,6 +1365,8 @@ open class FakeTvApi : TvApi, ProfileApi {
     trackChanges += change
     return trackAnswer ?: PlaybackDescriptorDto(id = id, url = "stream.mp4")
   }
+
+  override suspend fun understoodSound(id: String, audioTrack: Int, understood: Boolean) {}
 
   var trackAnswer: PlaybackDescriptorDto? = null
   val trackChanges: MutableList<TrackChange> = mutableListOf()
@@ -1581,7 +1585,12 @@ fun catalogPageKey(addonKey: String, type: String, id: String, extra: Map<String
     .joinToString("|")
 
 /** What one start asked the server for: a null language is one the account's settings decide. */
-data class StartLanguages(val audio: String?, val subtitle: String?, val subtitleOff: Boolean)
+data class StartLanguages(
+  val audio: String?,
+  val subtitle: String?,
+  val subtitleOff: Boolean,
+  val subtitleForced: Boolean? = null,
+)
 
 data class SubtitleSyncCall(
   val sessionId: String,

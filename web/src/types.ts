@@ -14,9 +14,25 @@ import type { MediaServerConfigurationExport } from "../../server/src/media-serv
 import type { DownloadRules as ServerDownloadRules, RulePreference, RuleResolution } from "../../server/src/download-rules";
 import type { SourcePolicyV1 } from "../../server/src/source-policy";
 import type { SubtitleStyle } from "./subtitle-style";
-export type { FavoriteCatalogItem, FavoriteItem, FavoriteLibraryItem, FavoriteRemoteItem } from "../../server/src/favorites";
+import type {
+  FavoriteCatalogItem as ServerFavoriteCatalogItem,
+  FavoriteLibraryItem as ServerFavoriteLibraryItem,
+  FavoriteRemoteItem as ServerFavoriteRemoteItem,
+} from "../../server/src/favorites";
+import type {
+  ListItemView as ServerListItemView,
+  ListSort as ServerListSort,
+  ListSummary as ServerListSummary,
+} from "../../server/src/lists";
 export type { RemoteHomeCard, ResumeCard } from "../../server/src/home";
-export type { ListItemView, ListSort, ListSummary } from "../../server/src/lists";
+export interface PocketHere { path: string; folder: boolean; episodes?: number }
+export type FavoriteLibraryItem = ServerFavoriteLibraryItem & { here?: PocketHere };
+export type FavoriteCatalogItem = ServerFavoriteCatalogItem & { here?: PocketHere };
+export type FavoriteRemoteItem = ServerFavoriteRemoteItem & { here?: PocketHere };
+export type FavoriteItem = FavoriteLibraryItem | FavoriteCatalogItem | FavoriteRemoteItem;
+export type ListItemView = ServerListItemView & { here?: PocketHere };
+export type ListSort = ServerListSort;
+export type ListSummary = ServerListSummary;
 /** What the interface offers: the kind of title. The server keeps answering the card kinds an
  *  older TV build asks for, and the web app never sends them. */
 export type FavoriteFilter = "all" | "movies" | "series";
@@ -342,7 +358,7 @@ export interface Stream {
   shuffle?: true;
   subtitles?: Subtitle[]; audioLanguages?: string[]; subtitleLanguages?: string[]; audioLanguagesGuessed?: boolean; addonKey?: string; addonName?: string;
   behaviorHints?: { notWebReady?: boolean; filename?: string; videoSize?: number; bingeGroup?: string };
-  online?: { version: 1; kind: "online-clear" | "online-drm"; provider: string; assetId: string; sourceId: string; drm?: OnlineDrm[] };
+  online?: { version: 1; kind: "online-clear" | "online-drm"; provider: string; assetId: string; sourceId: string; drm?: OnlineDrm[]; variants?: OnlineVariant[] };
   /** Plays only while the service is online; `kind` is "online" where this browser can play it. */
   onlineOnly?: true;
   /** The same source's handle in every session, minted by the server: a position stored with it
@@ -739,7 +755,7 @@ export interface ActiveStream {
 export interface Settings {
   concurrentDownloads: number; parallelPerProvider: number; downloadSegments: number; uiLanguage: Locale; audioLanguage: string; secondAudioLanguage?: string; subtitleLanguage: string; secondSubtitleLanguage?: string; downloadTitleLanguage: "ui" | string;
   mergeByName: boolean; streamSort: string; streamSortAway?: string; defaultRulesProfileId?: string; trackProgress: boolean; showResumeRow: boolean; libraryAutoScan: boolean; libraryScanPauseOnDownload: boolean;
-  upNextAt: UpNextAt; skipSegmentsAuto: boolean; subtitleAutoSync?: boolean; styledSubtitles?: boolean; hideSpoilers?: boolean; skipBackSubtitles?: boolean; subtitleMenuPreferredOnly?: boolean; stillWatching?: StillWatching;
+  upNextAt: UpNextAt; skipSegmentsAuto: boolean; subtitleAutoSync?: boolean; askUnderstood?: boolean; styledSubtitles?: boolean; hideSpoilers?: boolean; skipBackSubtitles?: boolean; subtitleMenuPreferredOnly?: boolean; stillWatching?: StillWatching;
   /** This account's subtitle appearance; absent keeps the player's original look. */
   subtitleStyle?: SubtitleStyle;
   /** The HDR-specific subtitle appearance; absent follows `subtitleStyle`. */
@@ -851,8 +867,10 @@ export interface PlaybackFacts {
 export interface SegmentRange { start: number; end: number }
 export interface IntroSegments { intro?: SegmentRange; recap?: SegmentRange; outro?: SegmentRange }
 export type OnlineDrm = "widevine" | "fairplay";
+export type OnlineProtocol = "dash" | "hls";
+export interface OnlineVariant { drm: OnlineDrm; protocol: OnlineProtocol }
 /** Where the browser's own protection finds an online film, all of it on this server. */
-export interface OnlineAccess { drm: OnlineDrm; protocol: "dash" | "hls"; manifestUrl: string; licenseUrl: string; certificateUrl?: string }
+export interface OnlineAccess { drm: OnlineDrm; protocol: OnlineProtocol; manifestUrl: string; licenseUrl: string; certificateUrl?: string; /** Seconds of something else before the film itself. */ leadIn?: number }
 export interface PlaybackSession {
   /** An encrypted film played by the browser's own protection. The server only passes it on:
    *  nothing about it can be converted, and its tracks are known once it is loaded. */
@@ -865,7 +883,8 @@ export interface PlaybackSession {
   quality: number | null; limit?: number; sidecarUrl?: string; subtitleIds?: Record<string, string>;
   chapters?: PlaybackChapter[]; playing?: PlaybackFacts;
   copy?: { video: boolean; audio: boolean };
-  /** Film time of the stream's first frame, when a copied picture starts on the keyframe before `offset`. */
+  /** Film time of the stream's first frame, when a copied picture starts on the keyframe before `offset`.
+   *  Below zero when an online service plays something else before the film. */
   streamStart?: number;
   /** `url` addresses a playlist, so the element cannot simply be handed it. */
   playlist?: boolean;

@@ -38,6 +38,7 @@ public struct PocketAnswer: Sendable {
         .json(["error": .string(words), "messageKey": .string(key)], status: status)
     }
     static let missing = refused(404, "err.itemNotFound", "The item was not found.")
+    static let storage = refused(507, "err.noSpace", "")
     /// What only the real server can do. The page takes it for a server that does not answer.
     static let away = refused(503, "err.serverUnavailable", "This needs the server.")
 }
@@ -93,6 +94,10 @@ public final class PocketServer: @unchecked Sendable {
         case ("GET", "addons"), ("GET", "catalogs"), ("GET", "watchlist"), ("GET", "source-profiles"): return .json([])
         case ("GET", "languages"), ("GET", "views"): return .json(store.read(parts[0]))
         case ("GET", "home") where rest.isEmpty: return .json(home(request))
+        case ("GET", "resume") where rest.isEmpty: return .json(resumeIndex(request.query))
+        case ("GET", "favorites") where rest.isEmpty: return .json(favoriteIndex(request.query))
+        case ("GET", "lists") where rest.isEmpty: return .json(listIndex())
+        case ("GET", "lists") where rest.count == 1: return listPage(rest[0], request.query)
         case ("GET", "local-streams") where rest.count == 2: return .json(.array(copies(rest[0], rest[1])))
         case ("GET", "meta") where rest.count == 5 && rest[2] == "seasons" && rest[4] == "ratings": return facts(rest)
         case ("GET", "meta") where rest.count == 2 || (rest.count == 3 && rest[2] == "extras"): return about(rest)
@@ -394,71 +399,85 @@ public final class PocketServer: @unchecked Sendable {
             let rows = (store.read("progress").fields ?? [:]).filter { !$0.value["finished"].isTrue }
             return .json(.array(rows.map { $0.value.with("key", .string($0.key)) }.sorted { $0["updatedAt"].words > $1["updatedAt"].words }))
         case ("GET", let asked?):
-            let row = store.read("progress")[key(asked)]
+            let row = store.together { store.read("progress")[key(asked)] }
             return .json(row["finished"].isTrue ? .null : row)
         case ("POST", nil):
-            save(request.body)
+            return store.together { save(request.body) } ? .done : .storage
         case ("POST", "forget"):
-            for asked in request.body["keys"].items.compactMap(\.text) { forget(asked, request.query) }
+            var saved = true
+            for asked in request.body["keys"].items.compactMap(\.text) { saved = store.together { forget(asked, request.query) } && saved }
+            return saved ? .done : .storage
         case ("DELETE", let asked?):
-            forget(asked, request.query)
+            return store.together { forget(asked, request.query) } ? .done : .storage
         default:
             return .away
         }
-        return .done
     }
 
-    private func save(_ said: JSON) {
-        guard store.read("settings")["trackProgress"].bool != false, let asked = said["key"].text, let position = said["position"].double, let duration = said["duration"].double else { return }
+    private func save(_ said: JSON) -> Bool {
+        guard store.read("settings")["trackProgress"].bool != false, let asked = said["key"].text, let position = said["position"].double, let duration = said["duration"].double else { return true }
         let done = duration > 0 && position / duration > PocketServer.done
         // The very beginning says nothing, as on the server.
-        guard done || duration <= 0 || position >= 30 else { return }
-        let spoken = store.spoken(asked), key = spoken?.title.progressKey ?? asked, at = time
-        // A removed film has no place here any more, but the server learns where it ended.
-        let left = spoken?.gone == true && !store.titles.contains { $0.progressKey == key }
+        guard done || duration <= 0 || position >= 30 else { return true }
+        let spoken = store.spoken(asked), key = spoken?.title.progressKey ?? asked
+        // A place the server's page put aside happened when that page first sent it.
+        let sent = said["at"].text.flatMap(Self.date).map(Self.stamp)
+        let at = min(sent ?? time, time), said = said.with("at", .null)
+        // A removed film has no place here any more, nor has one that the server's page played, but the server learns where it ended.
+        let left = spoken?.gone != false && !store.titles.contains { $0.progressKey == key }
         // What the server must hear is written first: the app can be closed between the two.
-        defer {
-            if !left { store.change("progress") { rows in
-                let row: JSON = done ? ["finished": true, "updatedAt": .string(at), "path": said["path"], "title": said["title"]] : said.with("key", .string(key)).with("final", .null).with("updatedAt", .string(at))
-                return (rows.isObject ? rows : .object([:])).with(key, row)
-            } }
+        let notified: Bool
+        if let title = spoken?.title {
+            // The pictures' addresses mean nothing outside this device, nor does the path of a title that came from a source.
+            var body = said.with("key", .string(title.serverKey)).with("poster", .null)
+            if title.isCatalogue {
+                body = body.with("path", .null).with("poster", title["wish"]["poster"]).with("title", title["wish"]["title"].isNull ? said["title"] : title["wish"]["title"])
+            }
+            notified = later("progress", key: title.serverKey, at: at, body: body)
+        } else {
+            notified = later("progress", key: key, at: at, body: said)
         }
-        guard let title = spoken?.title else { return later("progress", key: key, at: at, body: said) }
-        // The pictures' addresses mean nothing outside this device, nor does the path of a title that came from a source.
-        var body = said.with("key", .string(title.serverKey)).with("poster", .null)
-        if title.isCatalogue {
-            body = body.with("path", .null).with("poster", title["wish"]["poster"]).with("title", title["wish"]["title"].isNull ? said["title"] : title["wish"]["title"])
+        guard !left else { return notified }
+        let kept = store.change("progress") { rows in
+            let row: JSON = done ? ["finished": true, "updatedAt": .string(at), "path": said["path"], "title": said["title"]] : said.with("key", .string(key)).with("final", .null).with("updatedAt", .string(at))
+            return (rows.isObject ? rows : .object([:])).with(key, row)
         }
-        later("progress", key: title.serverKey, at: at, body: body)
+        return notified && kept
     }
 
-    private func forget(_ asked: String, _ query: [String: String]) {
+    private func forget(_ asked: String, _ query: [String: String]) -> Bool {
         let key = key(asked)
-        later("forget", key: store.spoken(asked)?.title.serverKey ?? key, at: time, body: ["unwatched": .bool(query["unwatched"] == "1"), "seen": .bool(query["seen"] == "1")])
-        store.change("progress") { rows in
+        let notified = later("forget", key: store.spoken(asked)?.title.serverKey ?? key, at: time, body: ["unwatched": .bool(query["unwatched"] == "1"), "seen": .bool(query["seen"] == "1")])
+        let kept = store.change("progress") { rows in
             guard case .object(var known) = rows else { return rows }
             if query["seen"] == "1" { known[key] = ["finished": true, "updatedAt": .string(time)] } else { known[key] = nil }
             return .object(known)
         }
+        return notified && kept
     }
 
     /// What the server hears about when it answers again. A newer place in the same title replaces the older one, a finished play stays.
-    private func later(_ kind: String, key: String, at: String, body: JSON) {
+    private func later(_ kind: String, key: String, at: String, body: JSON) -> Bool {
         let position = body["position"].double ?? 0, duration = body["duration"].double ?? 0
         let finished = kind == "progress" && duration > 0 && position / duration > PocketServer.done
         let recent = Self.stamp(now().addingTimeInterval(-max(duration, 60)))
-        let told = kind == "progress" && store.ends(key, at: finished ? at : nil, after: recent)
-        store.change("events") { events in
-            let mine = { (event: JSON) in event["key"].string == key && event["kind"].string == "progress" }
-            // The credits report the same play again and again. A place in between belongs to a new one.
-            let last = events.items.last(where: mine), same = finished && last?["finished"].isTrue == true && (last?["at"].words ?? "") > recent
-            // The first word about the end keeps its name and time, or a lost answer would make it two plays.
-            if told || same { return events }
-            let kept = events.items.filter { event in
-                kind != "progress" || !mine(event) || event["finished"].isTrue
+        return store.together {
+            let before = kind == "progress" ? store.ends(key, at: finished ? at : nil) : nil
+            let told = finished && (before ?? "") > recent
+            let stored = store.change("events") { events in
+                let mine = { (event: JSON) in event["key"].string == key && event["kind"].string == "progress" }
+                // The credits report the same play again and again. A place in between belongs to a new one.
+                let last = events.items.last(where: mine), same = finished && last?["finished"].isTrue == true && (last?["at"].words ?? "") > recent
+                // The first word about the end keeps its name and time, or a lost answer would make it two plays.
+                if told || same { return events }
+                let kept = events.items.filter { event in
+                    kind != "progress" || !mine(event) || event["finished"].isTrue
+                }
+                return .array(kept + [["id": .string(UUID().uuidString), "kind": .string(kind), "key": .string(key), "at": .string(at), "body": body,
+                                       "finished": .bool(finished)]])
             }
-            return .array(kept + [["id": .string(UUID().uuidString), "kind": .string(kind), "key": .string(key), "at": .string(at), "body": body,
-                                   "finished": .bool(finished)]])
+            if !stored, kind == "progress" { store.ends(key, at: before) }
+            return stored
         }
     }
 
@@ -497,18 +516,19 @@ public final class PocketServer: @unchecked Sendable {
         }
         let at = time
         // A title that came from a source has no folder on the server, only its place in the catalogue.
-        var told: Set<String> = []
+        var told: Set<String> = [], saved = true
         for title in marked.isEmpty ? [nil] : marked.map(Optional.some) {
             let own = title.flatMap { $0.isCatalogue ? $0.subject : nil } ?? (type, id)
             guard told.insert(own.0 + ":" + own.1).inserted else { continue }
-            later("watched", key: own.0 + ":" + own.1, at: at, body: said.with("type", .string(own.0)).with("id", .string(own.1)))
+            saved = later("watched", key: own.0 + ":" + own.1, at: at,
+                          body: said.with("type", .string(own.0)).with("id", .string(own.1))) && saved
         }
-        store.change("progress") { rows in
+        let kept = store.change("progress") { rows in
             var known = rows.fields ?? [:]
             for title in marked { known[title.progressKey] = watched ? ["finished": true, "updatedAt": .string(at), "path": .string(title.path)] : nil }
             return .object(known)
         }
-        return .json(self.watched(type, id))
+        return saved && kept ? .json(self.watched(type, id)) : .storage
     }
 
     // MARK: Home
@@ -554,10 +574,10 @@ public final class PocketServer: @unchecked Sendable {
     private func resume(_ ready: [PocketTitle]) -> [JSON] {
         let positions = store.read("progress")
         var found: [(at: String, card: JSON)] = []
-        var shows: Set<String> = []
+        var shows: Set<String> = [], played: Set<String> = []
         for title in ready.sorted(by: { positions[$0.progressKey]["updatedAt"].words > positions[$1.progressKey]["updatedAt"].words }) {
             let row = positions[title.progressKey]
-            guard let at = row["updatedAt"].text else { continue }
+            guard let at = row["updatedAt"].text, played.insert(title.progressKey).inserted else { continue }
             let show = title.showFolder?["path"].text
             if let show, !shows.insert(show).inserted { continue }
             var shown = title, place: JSON = ["position": row["position"], "duration": row["duration"]]
@@ -577,6 +597,87 @@ public final class PocketServer: @unchecked Sendable {
                 .with("progress", shownPlace(.null)).with("updatedAt", .string(title.addedAt)).with("forgetKeys", [])))
         }
         return found.map(\.card)
+    }
+
+    private func resumeIndex(_ query: [String: String]) -> JSON {
+        let asked = query["filter"] ?? ""
+        let filter = ["movies", "series"].contains(asked) ? asked : "all"
+        let cards = resume(store.ready).filter { card in
+            guard filter != "all" else { return true }
+            let type = card["identity"]["type"].text ?? (card["season"].isNull ? "movie" : "series")
+            return type == (filter == "movies" ? "movie" : "series")
+        }
+        let skip = max(0, query["skip"].flatMap(Int.init) ?? 0)
+        let limit = pageLimit(query, most: 120)
+        return ["items": .array(Array(cards.dropFirst(skip).prefix(limit))), "total": .number(Double(cards.count)), "pending": false]
+    }
+
+    private func favoriteIndex(_ query: [String: String]) -> JSON {
+        let copy = store.read("copy-favorites")
+        guard let at = copy["at"].text, copy["items"].list != nil else {
+            return ["items": [], "total": 0, "pending": false]
+        }
+        let asked = query["filter"] ?? "all"
+        let filter = ["all", "movies", "series", "library", "catalog", "remote"].contains(asked) ? asked : "all"
+        let lookup = PocketPlayable(store.ready)
+        let clean = copy["items"].items.compactMap { PocketSnapshots.favorite($0, store: store) }
+        let kept = clean.filter { item in
+            switch filter {
+            case "movies":
+                if item["kind"].string == "library" { return item["title"]["type"].string == "movie" }
+                if item["kind"].string == "remote" { return item["itemType"].string == "movie" }
+                return item["type"].string == "movie"
+            case "series":
+                if item["kind"].string == "library" { return item["title"]["type"].string == "series" }
+                if item["kind"].string == "remote" { return ["series", "episode"].contains(item["itemType"].string ?? "") }
+                return item["type"].string == "series"
+            case "library", "catalog", "remote":
+                return item["kind"].string == filter || (filter == "catalog" && item["kind"].string == "library" && !item["catalogId"].isNull)
+            default:
+                return true
+            }
+        }
+        let skip = max(0, query["skip"].flatMap(Int.init) ?? 0)
+        let limit = pageLimit(query, most: 120)
+        let items = kept.dropFirst(skip).prefix(limit).map { item -> JSON in
+            lookup.dressed(item, lookup.favorite(item))
+        }
+        return ["items": .array(Array(items)), "total": .number(Double(kept.count)), "pending": false, "syncedAt": .string(at)]
+    }
+
+    private func listIndex() -> JSON {
+        let copy = store.read("copy-lists")
+        guard let at = copy["at"].text, copy["lists"].list != nil else {
+            return ["lists": [], "available": false, "mdblist": false, "tmdb": false]
+        }
+        let lookup = PocketPlayable(store.ready)
+        let lists = copy["lists"].items.compactMap { item -> JSON? in
+            guard let clean = PocketSnapshots.listSummary(item, store: store), let id = clean["id"].text else { return nil }
+            let posters = copy["items"][id]["items"].items.lazy.compactMap { lookup.dressed($0, lookup.item($0))["poster"].text }.prefix(4)
+            return clean.with("editable", false).with("posters", .array(posters.map(JSON.string)))
+        }
+        return ["lists": .array(lists), "available": true, "mdblist": false, "tmdb": false, "syncedAt": .string(at)]
+    }
+
+    private func listPage(_ id: String, _ query: [String: String]) -> PocketAnswer {
+        let copy = store.read("copy-lists")
+        guard let summary = copy["lists"].items.first(where: { $0["id"].string == id }),
+              let clean = PocketSnapshots.listSummary(summary, store: store),
+              let saved = copy["items"][id].fields, let at = saved["at"]?.text, let rows = saved["items"]?.list else { return .missing }
+        let lookup = PocketPlayable(store.ready)
+        let all = rows.compactMap { PocketSnapshots.listItem($0, store: store) }.map { item -> JSON in
+            lookup.dressed(item, lookup.item(item))
+        }
+        let offset = max(0, query["offset"].flatMap(Int.init) ?? 0)
+        let limit = pageLimit(query, most: 200)
+        return .json(["list": clean.with("editable", false),
+                      "items": .array(Array(all.dropFirst(offset).prefix(limit))), "total": .number(Double(all.count)),
+                      "syncedAt": .string(at)])
+    }
+
+    private func pageLimit(_ query: [String: String], most: Int) -> Int {
+        let asked = query["limit"].flatMap(Int.init) ?? 0
+        return min(most, max(1, asked == 0 ? 60 : asked))
     }
 
     private func shownPlace(_ row: JSON) -> JSON {

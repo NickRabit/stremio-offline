@@ -29,6 +29,36 @@ final class PocketTests: XCTestCase {
                  ["titleType": id == nil ? .null : "movie", "titleId": id.map(JSON.string) ?? .null], state: state, file: file, size: size)
     }
 
+    func testAPlaceTheServerDidNotTakeWaitsForItButIsNoFilmOfTheDevice() {
+        let answer = shelf("POST", "/api/progress", ["key": "movie:tt9", "path": "Films/Nine.mkv", "position": 600, "duration": 1200, "final": true])
+        XCTAssertEqual(answer.status, 204)
+        XCTAssertEqual(store.read("events").items.map { $0["body"]["position"] }, [600])
+        XCTAssertEqual(store.read("events").items.map { $0["body"]["path"] }, ["Films/Nine.mkv"])
+        XCTAssertTrue(read("/api/progress").items.isEmpty)
+    }
+
+    func testAPlacePutAsideKeepsTheTimeItWasSentAt() {
+        let earlier = PocketServer.stamp(clock.now.addingTimeInterval(-5)), later = PocketServer.stamp(clock.now.addingTimeInterval(60))
+        let body: JSON = ["key": "movie:tt9", "position": 600, "duration": 1200, "final": true]
+        _ = shelf("POST", "/api/progress", body.with("at", .string(earlier)))
+        _ = shelf("POST", "/api/progress", body.with("key", "movie:tt8").with("at", .string(later)))
+        let events = store.read("events").items
+        XCTAssertEqual(events.map { $0["at"].words }, [earlier, PocketServer.stamp(clock.now)])
+        XCTAssertTrue(events.allSatisfy { $0["body"]["at"].isNull })
+    }
+
+    func testAnEndThatCouldNotBeWrittenIsWrittenTheNextTime() throws {
+        try film("Films/One.mp4")
+        let body: JSON = ["key": "file:Films/One.mp4", "path": "Films/One.mp4", "position": 99, "duration": 100, "final": true]
+        let file = store.folder(of: "x").deletingLastPathComponent().deletingLastPathComponent().appending(path: "events.json")
+        try FileManager.default.createDirectory(at: file.appending(path: "in the way"), withIntermediateDirectories: true)
+        _ = server.answer(PocketRequest("POST", ["api", "progress"], [:], body))
+        XCTAssertTrue(store.read("events").items.isEmpty)
+        try FileManager.default.removeItem(at: file)
+        _ = server.answer(PocketRequest("POST", ["api", "progress"], [:], body))
+        XCTAssertEqual(store.read("events").items.count, 1)
+    }
+
     @discardableResult
     func testASoundTheViewerUnderstandsIsKeptWithTheFilmAndCanBeTakenBack() throws {
         var title = try film("Films/One.mp4")
@@ -122,6 +152,28 @@ final class PocketTests: XCTestCase {
         XCTAssertEqual(paths("/api/library/browse"), ["lib_1/Arrival/Arrival.mp4", "lib_2/Sintel/Sintel.mp4"])
         XCTAssertEqual(shelf("GET", "/api/library/browse?path=\(PocketShelf.mark)").said["items"].items.map { $0["path"].words },
                        paths("/api/library/browse").map { PocketShelf.mark + "/" + $0 })
+    }
+
+    func testAnUnsavedListIsReportedAndProgressAnswers507() throws {
+        let blocked = store.folder.appending(path: "blocked.json")
+        try FileManager.default.createDirectory(at: blocked, withIntermediateDirectories: true)
+        XCTAssertFalse(store.write("blocked", ["saved": true]))
+        XCTAssertFalse(store.change("blocked") { _ in ["saved": true] })
+
+        try film("Films/One.mp4", id: "tt1")
+        let progress = store.folder.appending(path: "progress.json")
+        try FileManager.default.createDirectory(at: progress, withIntermediateDirectories: true)
+        let answer = ask("POST", "/api/progress", ["key": "movie:tt1", "position": 40, "duration": 100])
+        XCTAssertEqual(answer.status, 507)
+    }
+
+    func testBulkMarksAndForgettingAnswer507WhenProgressWasNotWritten() throws {
+        let progress = store.folder.appending(path: "progress.json")
+        try FileManager.default.createDirectory(at: progress, withIntermediateDirectories: true)
+        let marked = ask("POST", "/api/watched", ["type": "movie", "id": "tt1", "watched": true])
+        XCTAssertEqual(marked.status, 507)
+        let forgotten = ask("POST", "/api/progress/forget", ["keys": ["movie:tt1"]])
+        XCTAssertEqual(forgotten.status, 507)
     }
 
     func testAKnownShowSaysSoAndItsSeasonsDoNot() throws {
@@ -304,6 +356,34 @@ final class PocketTests: XCTestCase {
         XCTAssertEqual(home("resume")[0]["series"], "Show")
     }
 
+    func testResumeReachesPastHomeAndFiltersBeforePaging() throws {
+        store.write("progress", [:])
+        for number in 1...24 {
+            let title = try film("Films/Film \(number).mp4", id: "movie\(number)")
+            store.change("progress") { rows in
+                rows.with(title.progressKey, ["updatedAt": .string(String(format: "2026-01-01T00:%02d:00.000Z", number)),
+                                               "position": 40, "duration": 100])
+            }
+        }
+        for (name, id) in [("Show One", "one"), ("Show Two", "two")] {
+            let title = try keep("\(name)/Season 1/S01E01.mp4",
+                                 [["kind": "folder", "path": .string(name), "name": .string(name),
+                                   "titleType": "series", "titleId": .string("series-\(id)")]],
+                                 ["season": 1, "episode": 1, "titleType": "series", "titleId": .string("series-\(id)")])
+            store.change("progress") { rows in
+                rows.with(title.progressKey, ["updatedAt": "2026-01-01T00:30:00.000Z", "position": 40, "duration": 100])
+            }
+        }
+
+        XCTAssertEqual(home("resume").count, 20)
+        XCTAssertEqual(read("/api/resume?limit=120")["items"].items.count, 26)
+        XCTAssertEqual(read("/api/resume?filter=series&skip=1&limit=1")["total"], 2)
+        XCTAssertEqual(read("/api/resume?filter=series&skip=1&limit=1")["items"].items.count, 1)
+        XCTAssertEqual(read("/api/resume?filter=movies&skip=23&limit=1")["items"].items[0]["identity"]["id"].string, "movie1",
+                       "the filter applies before skip and limit")
+        XCTAssertEqual(read("/api/resume?limit=999")["items"].items.count, 26)
+    }
+
     func testAnEpisodeOnHomeShowsItsOwnPicture() throws {
         var title = try episode("Show", 1, 1)
         title["about"] = ["meta": ["videos": [["season": 1, "episode": 1, "thumbnail": "/api/library/thumb?kept=x.still.jpg"]]]]
@@ -371,6 +451,14 @@ final class PocketTests: XCTestCase {
     }
 
     // MARK: One more library beside the server's
+
+    func testTwoFilesOfOneFilmGoOnAsOneCard() throws {
+        try film("Films/Arrival 1080p.mp4", id: "tt1")
+        try film("Films/Arrival 4K.mp4", id: "tt1")
+        store.write("progress", ["movie:tt1": ["position": 40, "duration": 100, "updatedAt": "2026-01-01T00:30:00.000Z"]])
+        XCTAssertEqual(home("resume").count, 1)
+        XCTAssertEqual(read("/api/resume")["total"], 1)
+    }
 
     private func shelf(_ method: String, _ path: String, _ body: JSON = .null) -> (status: Int, said: JSON) {
         let answer = PocketShelf(server, base: "pocket://phone").answer(method, path, body)

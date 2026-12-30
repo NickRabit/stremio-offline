@@ -142,6 +142,8 @@
   <string name="player_play">Reproducir</string>
   <string name="player_seek_restored">No se pudo cambiar de posición. Se mantuvo la posición anterior.</string>
   <string name="player_track_kept">No se pudo cambiar de pista. Se mantuvo la actual.</string>
+  <string name="player_understand_sound">Entiendo este audio</string>
+  <string name="player_understand_sound_note">El archivo no indica el idioma. Los subtítulos no se activarán solos con él.</string>
   <string name="player_source_kept">No se pudo iniciar la fuente. Sigue la original.</string>
   <string name="player_source_replaced">La fuente original ya no está disponible. Se reproduce una versión similar.</string>
   <string name="favorite_add">Añadir a favoritos</string>
@@ -328,6 +330,8 @@
   <string name="settings_subtitle_menu_preferred">Solo mis idiomas en el menú de subtítulos</string>
   <string name="settings_subtitle_auto_sync">Sincronización automática de subtítulos</string>
   <string name="settings_subtitle_auto_sync_hint">Compara una vez los subtítulos con el audio de una película de tu biblioteca y los desplaza cuando está seguro. El servidor tarda hasta un minuto por subtítulo.</string>
+  <string name="settings_ask_understood">Preguntar por un idioma desconocido</string>
+  <string name="settings_ask_understood_hint">Si un archivo no indica en qué idioma se habla, el reproductor pregunta durante unos segundos si lo entiendes. También puedes indicarlo cuando quieras en los ajustes de sonido del reproductor.</string>
   <string name="player_subtitles_more_languages">Más idiomas…</string>
   <string name="settings_stream_sort">Orden de origen predeterminado</string>
   <string name="settings_default_rules_hint">«Recomendado» ordena las fuentes según estas reglas y Reproducir elige la primera que las cumple.</string>

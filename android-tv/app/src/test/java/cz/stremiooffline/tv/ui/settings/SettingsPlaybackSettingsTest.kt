@@ -147,6 +147,18 @@ class SettingsPlaybackSettingsTest {
   }
 
   @Test
+  fun `the question about an unknown language is off until it is turned on`() {
+    val api = FakeTvApi()
+    mount(api)
+    compose.goToSetting(TagSettingsRowAskUnderstood)
+    compose.onNodeWithTag(TagSettingsRowAskUnderstood).assertTextContains("Off", substring = true)
+    press(Key.DirectionCenter)
+
+    assertEquals(listOf("askUnderstood" to true), api.settingFlagPatches)
+    compose.onNodeWithTag(TagSettingsRowAskUnderstood).assertTextContains("On", substring = true)
+  }
+
+  @Test
   fun `a switch shows its value in the same column as a choice, beside its label`() {
     mount(FakeTvApi().apply { settingsValue = SettingsResponse(upNextAt = "end") })
     compose.goToSetting(TagSettingsRowUpNext)

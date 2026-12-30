@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Player } from "./Player";
 import type { PlayerSources } from "./Player";
@@ -9,6 +9,7 @@ import { setLocale } from "./i18n";
 import { en } from "./i18n/en";
 import type { LibrarySourceGroup } from "./library-sources";
 import { STILL_WATCHING_TIMEOUT_MS } from "./still-watching";
+import { resetProgressWaitsForTests, waitForProgressSaves } from "./progress-wait";
 import type { SubtitleStyle } from "./subtitle-style";
 import type { RemoteCapabilities, Stream, Subtitle } from "./types";
 
@@ -227,6 +228,7 @@ function overrideNavigatorMediaSession(value: MediaSession | undefined) {
 
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  resetProgressWaitsForTests();
   setLocale("en");
   localStorage.removeItem("player-speed");
   localStorage.removeItem("player-sound");
@@ -433,6 +435,7 @@ beforeEach(() => {
 
 afterEach(() => {
   act(() => root.unmount());
+  resetProgressWaitsForTests();
   vi.restoreAllMocks();
   restoreNavigatorMediaSession?.();
   restoreNavigatorMediaSession = null;
@@ -1133,7 +1136,7 @@ describe("Player with a sound nothing names", () => {
   const subtitleSelect = () => host.querySelector<HTMLSelectElement>('select[aria-label="Subtitles"]');
   const toggle = () => host.querySelector<HTMLInputElement>('input[aria-label="I understand this sound"]');
   const czech: Subtitle = { subtitleId: "cs", lang: "cs" };
-  const shared = { stream: addonRow(), subtitles: [czech], subtitleLanguage: "cs", secondSubtitleLanguage: "en", audioLanguage: "cs" };
+  const shared = { stream: addonRow(), subtitles: [czech], subtitleLanguage: "cs", secondSubtitleLanguage: "en", audioLanguage: "cs", askUnderstood: true };
   const sound = (over: Record<string, unknown> = {}) => [{ index: 0, codec: "aac", ...over }];
   const start = async (shape: Record<string, unknown> = {}, over: Partial<Parameters<typeof Player>[0]> = {}) => {
     sessionShape = { audioTracks: sound(), ...shape };
@@ -1142,6 +1145,17 @@ describe("Player with a sound nothing names", () => {
     await settle();
   };
   beforeEach(() => { understoodPosts = []; understoodFails = false; });
+
+  it("asks nothing until somebody turns the question on, and keeps the switch", async () => {
+    await start({}, { askUnderstood: undefined });
+    expect(offer()).toBeNull();
+    await openSettings();
+    expect(subtitleSelect()!.value).toBe("addon:0");
+    await click(toggle()!);
+    await settle();
+    expect(understoodPosts).toEqual([{ audioTrack: 0, understood: true }]);
+    expect(subtitleSelect()!.value).toBe("off");
+  });
 
   it("asks whether the viewer understands it, and an answer takes the subtitles that came by themselves away", async () => {
     const preferences = vi.fn();
@@ -2690,6 +2704,45 @@ describe("Player progress reporting", () => {
     await flush();
     expect(onProgressSaved).toHaveBeenCalledTimes(1);
     expect(onProgressSaved).toHaveBeenCalledWith("movie:tt5000");
+  });
+
+  it("owns its final progress save until the closing effect hands that save on", async () => {
+    let leaving: Promise<void> | undefined;
+    function Closing() {
+      const [open, setOpen] = useState(true);
+      return <ChildModeProvider child={false} catalogue>
+        <Player {...props({
+          stream: addonRow(), progressKey: "movie:tt5000", open,
+          onClose: () => {
+            leaving = waitForProgressSaves();
+            window.setTimeout(() => setOpen(false), 20);
+          },
+        })}/>
+      </ChildModeProvider>;
+    }
+    await act(async () => { root.render(<Closing/>); });
+    await flush();
+    const video = host.querySelector<HTMLVideoElement>(".player-overlay video")!;
+    await act(async () => { video.currentTime = 120; video.dispatchEvent(new Event("timeupdate", { bubbles: true })); });
+    expect(progressPosts).toEqual([]);
+    let release!: (response: Response) => void;
+    heldWrite = new Promise<Response>((resolve) => { release = resolve; });
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>(`.player-overlay button[aria-label="${en["player.close"]}"]`)!.click();
+    });
+    let waited = false;
+    void leaving!.then(() => { waited = true; });
+    await act(async () => { await new Promise((done) => setTimeout(done, 5)); });
+    expect(waited).toBe(false);
+    await act(async () => { await new Promise((done) => setTimeout(done, 25)); });
+    expect(progressPosts).toHaveLength(1);
+    expect(waited).toBe(false);
+    await act(async () => {
+      release(new Response(null, { status: 204 }));
+      await leaving;
+    });
+    expect(waited).toBe(true);
+    expect(progressPosts.filter(({ final }) => final === true)).toHaveLength(1);
   });
 
   it("names the media source itself for a remote version, so another version's store is never refreshed", async () => {

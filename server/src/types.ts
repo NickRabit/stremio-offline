@@ -117,10 +117,13 @@ export interface OnlineSourceRef {
   sourceId: string;
   /** The protections the title can be had under, when the addon says so. */
   drm?: OnlineDrm[];
+  /** The exact protection and protocol pairs, when a protection has more than its default protocol. */
+  variants?: OnlineVariant[];
 }
 
-/** Widevine comes as DASH, FairPlay as HLS. */
 export type OnlineDrm = "widevine" | "fairplay";
+export type OnlineProtocol = "dash" | "hls";
+export interface OnlineVariant { drm: OnlineDrm; protocol: OnlineProtocol }
 
 export interface SubtitleItem {
   id?: string;

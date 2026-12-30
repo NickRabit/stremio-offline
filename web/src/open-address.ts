@@ -1,10 +1,13 @@
 import type { View } from "./App";
 import type { SettingsSectionId } from "./settings-sections";
+import type { FavoriteFilter, ResumeFilter } from "./types";
+
+type AddressFilter = ResumeFilter | FavoriteFilter;
 
 export type OpenAddress =
-  | { kind: "view"; view: View }
+  | { kind: "view"; view: View; list?: string; filter?: AddressFilter }
   | { kind: "settings"; section?: SettingsSectionId }
-  | { kind: "title"; type: "movie" | "series"; id: string; season?: number; episode?: number }
+  | { kind: "title"; type: "movie" | "series"; id: string; season?: number; episode?: number; under?: View; list?: string; filter?: AddressFilter }
   | { kind: "file"; path: string }
   | { kind: "folder"; path: string }
   | { kind: "item"; libraryId: string; itemId: string }
@@ -18,8 +21,9 @@ const SETTINGS_SECTIONS: readonly SettingsSectionId[] = [
   "general", "appearance", "home", "playback", "sources", "privacy", "notify", "account",
   "libraries", "addons", "rules", "downloads", "remote", "users", "security", "services", "backup", "diagnostics",
 ];
+const FILTERS: readonly AddressFilter[] = ["all", "movies", "series"];
 const ADDRESS_PARAMETERS = new Set([
-  "open", "section", "type", "id", "season", "episode", "path", "library", "item",
+  "open", "section", "type", "id", "season", "episode", "path", "library", "item", "under", "list", "filter",
 ]);
 
 const MAX_VALUE_LENGTH = 1024;
@@ -29,6 +33,8 @@ const validPath = (value: string | null): value is string =>
   nonEmpty(value) && !value.includes("\0") && !value.split(/[\\/]/).includes("..");
 const wholeNumber = (value: string | null): value is string =>
   value !== null && /^\d+$/.test(value) && Number.isSafeInteger(Number(value));
+const chosen = <T extends string>(values: readonly T[], value: string | null): T | undefined =>
+  values.find((candidate) => candidate === value);
 
 function rawParameterName(part: string): string | undefined {
   const raw = part.split("=", 1)[0]!;
@@ -43,6 +49,15 @@ export function readOpenAddress(search: string): OpenAddress | null {
   const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
   const open = params.get("open");
   if (!open) return null;
+  const under = chosen(VIEWS, params.get("under"));
+  const listValue = params.get("list");
+  const list = nonEmpty(listValue) ? listValue : undefined;
+  const filter = chosen(FILTERS, params.get("filter"));
+  const underTitle = {
+    ...(under ? { under } : {}),
+    ...(list ? { list } : {}),
+    ...(filter ? { filter } : {}),
+  };
 
   if (open === "settings") {
     const section = params.get("section");
@@ -51,7 +66,16 @@ export function readOpenAddress(search: string): OpenAddress | null {
       ...(SETTINGS_SECTIONS.includes(section as SettingsSectionId) ? { section: section as SettingsSectionId } : {}),
     };
   }
-  if (VIEWS.includes(open as View)) return { kind: "view", view: open as View };
+  if (VIEWS.includes(open as View)) {
+    const view = open as View;
+    const pageFilter = chosen(FILTERS, params.get("filter"));
+    return {
+      kind: "view",
+      view,
+      ...(view === "lists" && list ? { list } : {}),
+      ...((view === "resume" || view === "favorites") && pageFilter ? { filter: pageFilter } : {}),
+    };
+  }
   if (open === "title") {
     const type = params.get("type");
     const id = params.get("id");
@@ -61,9 +85,9 @@ export function readOpenAddress(search: string): OpenAddress | null {
     if ((season === null) !== (episode === null)) return null;
     if (season !== null && episode !== null) {
       if (!wholeNumber(season) || !wholeNumber(episode)) return null;
-      return { kind: "title", type, id, season: Number(season), episode: Number(episode) };
+      return { kind: "title", type, id, season: Number(season), episode: Number(episode), ...underTitle };
     }
-    return { kind: "title", type, id };
+    return { kind: "title", type, id, ...underTitle };
   }
   if (open === "file" || open === "folder") {
     const path = params.get("path");

@@ -27,6 +27,17 @@ test("an online source is only data, even when an addon also supplies an address
   ]) assert.equal(onlineSourceOf({ onlineSource: bad }), undefined);
 });
 
+test("a protection in an unusual format is named only where an older app does not look", () => {
+  const read = (drm: string[], variants: unknown[]) => onlineSourceOf({ onlineSource: { ...reference, drm, variants } })!;
+  const widevine = { drm: "widevine", protocol: "dash" }, dash = { drm: "fairplay", protocol: "dash" }, hls = { drm: "fairplay", protocol: "hls" };
+  const both = read(["widevine", "fairplay"], [widevine, dash]);
+  assert.deepEqual([both.drm, both.variants], [["widevine"], [widevine, dash]]);
+  assert.deepEqual(onlineSourceOf({ onlineSource: both }), both, "reading it again changes nothing");
+  assert.deepEqual(read(["fairplay"], [dash]).drm, [], "left out it would mean Widevine");
+  assert.deepEqual(read(["fairplay"], [dash, hls]).drm, ["fairplay"]);
+  assert.deepEqual(read(["fairplay"], [null, { drm: "none", protocol: "dash" }, { drm: "widevine", protocol: "hls" }]), { ...reference, drm: ["fairplay"] });
+});
+
 test("a listed online source keeps its opaque handle and loses every media address", () => {
   const registry = new MediaResources(() => 0);
   const listed = registry.listing([{

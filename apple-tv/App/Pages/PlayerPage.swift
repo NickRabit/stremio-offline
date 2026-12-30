@@ -24,7 +24,7 @@ struct PlayerPage: View {
     @FocusState private var focus: Control?
 
     enum Panel: String, Identifiable { case tracks, sources, quality, chapters, facts, party; var id: String { rawValue } }
-    enum Control: Hashable { case picture, timeline, back, play, forward, tracks, sources, quality, chapters, next, party, skip, facts, retry }
+    enum Control: Hashable { case picture, timeline, back, play, forward, tracks, sources, quality, chapters, next, party, skip, understand, facts, retry }
     private struct HideClock: Equatable {
         let touched: Int
         let running: Bool
@@ -178,7 +178,11 @@ struct PlayerPage: View {
     private var hasSources: Bool { title.everySource.filter(\.plays).count > 1 }
     /// Another version is offered in place of the skip while the lengths differ.
     private var offersOther: Bool { seat?.offersCut == true && hasSources }
-    private var corner: String? { offersOther ? texts("player_choose_other_source") : player.skip?.label }
+    private var corner: String? {
+        if offersOther { return texts("player_choose_other_source") }
+        if let skip = player.skip { return skip.label }
+        return player.offersSound ? texts("player_understand_sound") : nil
+    }
     private var cutIsFree: Bool { seat?.says(texts) == nil && session.room.notice == nil && panel != .party }
 
     private func show() {
@@ -222,7 +226,11 @@ struct PlayerPage: View {
         case .left(let step): seek(-step)
         case .right(let step): seek(step)
         case .up, .down: show()
-        case .click: offersOther ? panel = .sources : player.skip == nil ? show() : player.takeSkip()
+        case .click:
+            if offersOther { panel = .sources }
+            else if player.skip != nil { player.takeSkip() }
+            else if player.offersSound { player.tell(understood: true) }
+            else { show() }
         }
     }
 
@@ -291,6 +299,11 @@ struct PlayerPage: View {
                         }
                     }
                     if let skip = player.skip { round(.skip, skip.label, skip.label) { player.takeSkip(); focus = .play; touched += 1 } }
+                    else if player.offersSound, panel == nil {
+                        round(.understand, texts("player_understand_sound"), texts("player_understand_sound")) {
+                            player.tell(understood: true)
+                        }
+                    }
                     round(.facts, "i", texts("diag_title")) { panel = .facts }
                 }
                 .focusSection()
@@ -535,8 +548,16 @@ struct PanelList<Place: Hashable, Inside: View>: View {
     }
 }
 
+private extension PlayerModel {
+    /// The answer is about the sound that played when the button was pressed.
+    func tell(understood: Bool) {
+        let mark = soundMark
+        Task { await sayUnderstood(understood, about: mark) }
+    }
+}
+
 private struct TracksPanel: View {
-    enum Place: Hashable { case track(PlayerModel.Track.Kind), more, timing, delay }
+    enum Place: Hashable { case track(PlayerModel.Track.Kind), understand, more, timing, delay }
     let player: PlayerModel
     @Environment(Session.self) private var session
     @State private var all = false
@@ -548,6 +569,14 @@ private struct TracksPanel: View {
                 Text(texts("tv_audio_section")).type(12, .bold, .muted)
                 ForEach(player.sounds) { option($0, $0.id == .sound(player.sound), focus) }
                 if player.sounds.isEmpty { Text("—").type(13, .regular, .muted) }
+                if player.canUnderstandSound {
+                    PanelOption(
+                        texts("player_understand_sound"),
+                        under: "\(texts(player.understandsSound ? "tv_on" : "tv_off")) · \(texts("player_understand_sound_note"))",
+                        selected: player.understandsSound,
+                    ) { player.tell(understood: !player.understandsSound) }
+                        .focused(focus, equals: .understand)
+                }
                 Text(texts("player_subtitles")).type(12, .bold, .muted).padding(.top, 6.dp)
                 ForEach(shown) { one in
                     option(one, one.id == player.subtitle, focus)

@@ -572,6 +572,9 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       else {
         options.subtitleLanguage = normalizeLanguage(String(req.body.subtitleLanguage)) ?? settings.subtitleLanguage;
         options.subtitleAsked = true;
+        if (typeof req.body.subtitleLanguage === "string" && typeof req.body.subtitleForced === "boolean") {
+          options.subtitleForced = req.body.subtitleForced;
+        }
       }
     }
     if (req.body.audioTrack !== undefined) options.audioTrack = Number(req.body.audioTrack);
