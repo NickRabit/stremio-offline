@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { sourcePace } from "./conversion-pace.js";
-import { DOLBY_VISION_UNITS_FILTER, PlaybackManager, fitsQuality, SOURCE_UNREACHABLE, SerialOperations, clientCapabilities, describeFailure, hlsCanStart, hlsPlaylistFiles, isPlaylistSource, shortConversion, sourceReachable, nvencBusy } from "./playback.js";
+import { DOLBY_VISION_UNITS_FILTER, PlaybackManager, fitsQuality, SOURCE_UNREACHABLE, SerialOperations, clientCapabilities, describeFailure, hlsCanStart, hlsPlaylistFiles, isPlaylistSource, shortConversion, sourceReachable, linkPrepared, nvencBusy } from "./playback.js";
 import { AppError } from "./errors.js";
 import { mediaResources as registry, type ResourceOwner } from "./media-resources.js";
 import { setFetchTransport } from "./security.js";
@@ -1073,6 +1073,59 @@ test("an unreachable source is never handed to ffprobe", async (t) => {
   const manager = new PlaybackManager(tmp("test-playback")) as any;
   const info = await manager.inspect({ url: "https://cdn.example/movie.mkv" });
   assert.equal(info, undefined);
+});
+
+test("a link its host is still preparing is asked for until it is there", async (t) => {
+  process.env.ALLOW_PRIVATE_ADDONS = "1";
+  t.after(() => { delete process.env.ALLOW_PRIVATE_ADDONS; });
+  const answers = [504, 503, 206];
+  setFetchTransport(async () => new Response(null, { status: answers.shift() ?? 500 }));
+  t.after(() => setFetchTransport());
+  assert.equal(await linkPrepared({ url: "https://cdn.example/movie.mkv" }, undefined, 5_000, 1), true);
+  assert.deepEqual(answers, []);
+});
+
+test("waiting for a link ends with a refusal, with the time and with the viewer", async (t) => {
+  process.env.ALLOW_PRIVATE_ADDONS = "1";
+  t.after(() => { delete process.env.ALLOW_PRIVATE_ADDONS; });
+  t.after(() => setFetchTransport());
+  let asked = 0;
+  setFetchTransport(async () => { asked += 1; return new Response(null, { status: 404 }); });
+  assert.equal(await linkPrepared({ url: "https://cdn.example/movie.mkv" }, undefined, 5_000, 1), false);
+  assert.equal(asked, 1);
+  setFetchTransport(async () => new Response(null, { status: 504 }));
+  assert.equal(await linkPrepared({ url: "https://cdn.example/movie.mkv" }, undefined, 60, 1), false);
+  const controller = new AbortController();
+  setFetchTransport(async () => { controller.abort(); return new Response(null, { status: 504 }); });
+  await assert.rejects(linkPrepared({ url: "https://cdn.example/movie.mkv" }, controller.signal, 5_000, 1), aborted);
+});
+
+test("a film whose link comes late is looked into and handed over whole", async (t) => {
+  process.env.ALLOW_PRIVATE_ADDONS = "1";
+  t.after(() => { delete process.env.ALLOW_PRIVATE_ADDONS; });
+  const answers = [504, 504, 206];
+  setFetchTransport(async () => new Response(null, { status: answers.shift() ?? 206 }));
+  t.after(() => setFetchTransport());
+  const manager = new PlaybackManager(tmp("test-late-link")) as any;
+  const probeSource = manager.probeSource.bind(manager);
+  const info = { container: "matroska,webm", video: { codec: "h264", pixelFormat: "yuv420p" }, audio: { codec: "ac3" }, audioTracks: [{ index: 0, codec: "ac3" }], subtitleTracks: [] };
+  manager.probeSource = async (stream: { url: string }, signal?: AbortSignal) => answers.length ? probeSource(stream, signal) : info;
+  const started = await manager.start({ url: "https://cdn.example/movie.mkv" }, { h264: true, aac: true, containers: ["mp4"], engine: engineCaps });
+  assert.equal(started.mode, "direct");
+  assert.equal(started.engine, true);
+  await manager.stop(started.id);
+});
+
+test("a film whose link never comes is not converted blind", async (t) => {
+  process.env.ALLOW_PRIVATE_ADDONS = "1";
+  t.after(() => { delete process.env.ALLOW_PRIVATE_ADDONS; });
+  setFetchTransport(async () => new Response(null, { status: 504 }));
+  t.after(() => setFetchTransport());
+  const manager = new PlaybackManager(tmp("test-lost-link")) as any;
+  manager.linkWaitMs = 60;
+  manager.spawnAt = async () => { throw new Error("nothing is converted"); };
+  await assert.rejects(manager.start({ url: "https://cdn.example/movie.mkv" }, { h264: true }), new RegExp(SOURCE_UNREACHABLE));
+  assert.equal(await manager.inspect({ url: "https://cdn.example/movie.mkv" }), undefined, "a pass over many sources does not wait");
 });
 
 test("inspect of different URLs is not coalesced", async () => {

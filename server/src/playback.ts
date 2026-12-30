@@ -26,6 +26,12 @@ import { videoResolutionClass } from "./video-resolution.js";
 import type { RemoteQualityTier } from "./remote-quality.js";
 
 const REACHABILITY_TIMEOUT_MS = 8_000;
+/** Some hosts prepare a link only once somebody asks for it, which takes them up to half a minute. A film somebody waits for
+ *  gets that long; a pass over many sources does not. */
+const LINK_WAIT_MS = 30_000;
+const LINK_PAUSE_MS = 1_000;
+/** What a host says while the link is not ready yet. */
+const NOT_READY = new Set([502, 503, 504]);
 /** The whole layout check, all its header reads together. */
 const LAYOUT_TIMEOUT_MS = 3_000;
 const LAYOUT_TTL_MS = 10 * 60_000;
@@ -36,8 +42,14 @@ const MAX_CONVERSIONS_PER_ACCOUNT = 8;
  *  a plain HTTP(S) address can be checked this way; a local file has nothing to connect to.
  *  A caller that aborts gets its abort back; an ordinary failure is still just `false`. */
 export async function sourceReachable(stream: StreamItem, timeoutMs = REACHABILITY_TIMEOUT_MS, signal?: AbortSignal): Promise<boolean> {
+  return await askSource(stream, timeoutMs, signal) === "ready";
+}
+
+type SourceAnswer = "ready" | "slow" | "refused";
+
+async function askSource(stream: StreamItem, timeoutMs: number, signal?: AbortSignal): Promise<SourceAnswer> {
   signal?.throwIfAborted();
-  if (!stream.url || !/^https?:\/\//i.test(stream.url)) return true;
+  if (!stream.url || !/^https?:\/\//i.test(stream.url)) return "ready";
   const deadline = AbortSignal.timeout(timeoutMs);
   try {
     const response = await safeFetch(stream.url, {
@@ -46,11 +58,23 @@ export async function sourceReachable(stream: StreamItem, timeoutMs = REACHABILI
     });
     await response.body?.cancel().catch(() => undefined);
     signal?.throwIfAborted();
-    return response.ok;
+    return response.ok ? "ready" : NOT_READY.has(response.status) ? "slow" : "refused";
   } catch (error) {
     if (signal?.aborted) throw signal.reason ?? error;
-    return false;
+    return deadline.aborted ? "slow" : "refused";
   }
+}
+
+/** Asks for a link the host is still preparing until it is there. The request stays open, because some hosts start over
+ *  when it is dropped. */
+export async function linkPrepared(stream: StreamItem, signal?: AbortSignal, waitMs = LINK_WAIT_MS, pauseMs = LINK_PAUSE_MS): Promise<boolean> {
+  const until = Date.now() + waitMs;
+  for (let left = waitMs; left > 0; left = until - Date.now()) {
+    const answer = await askSource(stream, left, signal);
+    if (answer !== "slow") return answer === "ready";
+    await sleep(Math.min(pauseMs, Math.max(0, until - Date.now())));
+  }
+  return false;
 }
 
 /** direct = the browser plays the file as is, remux = repackaging without re-encoding video, transcode = a real conversion. */
@@ -558,6 +582,9 @@ function overlaps(a: string, b: string): boolean {
 export class PlaybackManager {
   private previews = new PlayerPreviews();
   private sessions = new Map<string, Session>();
+  /** Sources whose last look inside ended with the host still preparing the link. */
+  private slowLinks = new Set<string>();
+  private linkWaitMs = LINK_WAIT_MS;
   private readonly stopListeners = new Map<string, Set<() => void>>();
   /** Conversions this manager SIGKILLed after they timed out. Their exit event can lag behind the
    *  retry, and a process already sent SIGKILL is not one the purge has to protect. */
@@ -844,6 +871,18 @@ export class PlaybackManager {
     return pending;
   }
 
+  /** For a film somebody waits for: a file nobody could look into is converted blind, or not at all. */
+  private async inspectPatiently(stream: StreamItem, signal?: AbortSignal): Promise<MediaInfo | undefined> {
+    const key = this.inspectionKey(stream);
+    const info = await this.inspect(stream, signal);
+    if (info || !this.slowLinks.delete(key)) return info;
+    const started = Date.now();
+    const ready = await linkPrepared(stream, signal, this.linkWaitMs);
+    log(ready ? "INFO" : "WARN", ready ? "The source prepared its link" : "The source did not prepare its link", { host: this.hostOf(stream.url), ms: Date.now() - started });
+    if (!ready) throw new Error(SOURCE_UNREACHABLE);
+    return this.inspect(stream, signal);
+  }
+
   /** The guarded loopback address FFmpeg may open for this source. */
   deviceInput(stream: StreamItem): string {
     return this.localUrl(this.proxyPath(stream));
@@ -1015,8 +1054,13 @@ export class PlaybackManager {
 
   private async probeSource(stream: StreamItem, signal?: AbortSignal) {
     signal?.throwIfAborted();
-    if (!(await sourceReachable(stream, REACHABILITY_TIMEOUT_MS, signal))) {
-      log("INFO", "Source unreachable, ffprobe was skipped", { host: this.hostOf(stream.url) });
+    const key = this.inspectionKey(stream);
+    this.slowLinks.delete(key);
+    const answer = await askSource(stream, REACHABILITY_TIMEOUT_MS, signal);
+    if (answer !== "ready") {
+      if (this.slowLinks.size > 200) this.slowLinks.clear();
+      if (answer === "slow") this.slowLinks.add(key);
+      log("INFO", "Source unreachable, ffprobe was skipped", { host: this.hostOf(stream.url), answer });
       return undefined;
     }
     signal?.throwIfAborted();
@@ -1038,7 +1082,7 @@ export class PlaybackManager {
     const source = this.proxyPath(stream);
     // Through inspect(), so the source list and the player never disagree about what the file holds.
     // Direct play needs nothing from the FFmpeg capability probe; a conversion waits for it in spawnAt.
-    const info = withUnderstoodSound(withListedSound(await this.inspect(stream, signal), stream), options.understoodSounds);
+    const info = withUnderstoodSound(withListedSound(await this.inspectPatiently(stream, signal), stream), options.understoodSounds);
     signal?.throwIfAborted();
     const audioTracks = info?.audioTracks ?? [];
     const subtitleTracks = info?.subtitleTracks ?? [];
