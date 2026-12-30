@@ -1154,6 +1154,27 @@ test("GET /api/watched/title reads films through aliases and series with their m
   }]);
 });
 
+test("watched batches share the keyed read, deduplicate titles and isolate inaccessible paths", async (t) => {
+  const harness = await mount([lost, granted]);
+  t.after(harness.close);
+  harness.data(ALICE).watchedFloors = { tt1: { season: 2, episode: 5, at: "2026-01-01T00:00:00.000Z" } };
+  const film = { type: "movie", id: "tmdb:603" }, series = { type: "series", id: "tt1" };
+  const batch = (titles: unknown) => api(harness.base, "/api/watched/batch", { method: "POST", user: ALICE, body: { titles } });
+  const result = await batch([film, series, film, { type: "movie", id: "local:lib_00000001/Films/Heat.mkv" }]);
+  assert.equal(result.status, 200);
+  assert.equal(result.headers.get("cache-control"), "no-store");
+  const { items } = await result.json() as { items: Array<{ state: unknown }> };
+  assert.equal(items.length, 3);
+  for (const [at, title] of [film, series].entries()) {
+    const single = await api(harness.base, `/api/watched/title/${title.type}/${title.id}`, { user: ALICE });
+    assert.deepEqual(items[at], { ...title, state: await single.json() });
+  }
+  assert.equal(items[2]?.state, null);
+  for (const invalid of [[], [null], [{ type: "other", id: "tt1" }], [film, { type: "movie", id: "" }], Array(101).fill(film)]) {
+    assert.equal((await batch(invalid)).status, 400);
+  }
+});
+
 test("GET /api/watched/title rejects an unknown type", async (t) => {
   const harness = await mount();
   t.after(harness.close);

@@ -94,6 +94,7 @@ export const ALLOWED_MUTATIONS: Rule[] = [
   { method: "DELETE", pattern: /^\/search\/catalog\/[^/]+$/ },
   { method: "POST", pattern: /^\/progress$/ },
   { method: "POST", pattern: /^\/progress\/batch$/ },
+  { method: "POST", pattern: /^\/watched\/batch$/ },
   { method: "POST", pattern: /^\/progress\/offline$/ },
   { method: "POST", pattern: /^\/progress\/forget$/ },
   { method: "DELETE", pattern: /^\/progress\/[^/]+$/ },
