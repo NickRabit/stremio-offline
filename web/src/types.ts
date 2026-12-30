@@ -871,8 +871,10 @@ export interface IntroSegments { intro?: SegmentRange; recap?: SegmentRange; out
 export type OnlineDrm = "widevine" | "fairplay";
 export type OnlineProtocol = "dash" | "hls";
 export interface OnlineVariant { drm: OnlineDrm; protocol: OnlineProtocol }
+/** What this device can show, for the addon to pick the form of the film by. */
+export interface OnlineDevice { secure?: true; hevc?: true; hdr?: ("hdr10" | "dolby-vision")[] }
 /** Where the browser's own protection finds an online film, all of it on this server. */
-export interface OnlineAccess { drm: OnlineDrm; protocol: OnlineProtocol; manifestUrl: string; licenseUrl: string; certificateUrl?: string; /** Seconds of something else before the film itself. */ leadIn?: number }
+export interface OnlineAccess { drm: OnlineDrm; protocol: OnlineProtocol; manifestUrl: string; licenseUrl: string; certificateUrl?: string; /** The service wants the key named without `skd://`. */ keyName?: "bare"; /** Seconds of something else before the film itself. */ leadIn?: number }
 export interface PlaybackSession {
   /** An encrypted film played by the browser's own protection. The server only passes it on:
    *  nothing about it can be converted, and its tracks are known once it is loaded. */

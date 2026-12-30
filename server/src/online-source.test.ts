@@ -6,7 +6,7 @@ import test from "node:test";
 
 import { DownloadQueue } from "./downloads.js";
 import { MediaResources, stableSourceKey, streamKind } from "./media-resources.js";
-import { onlineSourceOf } from "./online-source.js";
+import { onlineDeviceOf, onlineSourceOf } from "./online-source.js";
 import { streams } from "./addons.js";
 import { setDnsLookup, setFetchTransport } from "./security.js";
 import type { AddonRecord } from "./types.js";
@@ -35,7 +35,15 @@ test("a protection in an unusual format is named only where an older app does no
   assert.deepEqual(onlineSourceOf({ onlineSource: both }), both, "reading it again changes nothing");
   assert.deepEqual(read(["fairplay"], [dash]).drm, [], "left out it would mean Widevine");
   assert.deepEqual(read(["fairplay"], [dash, hls]).drm, ["fairplay"]);
-  assert.deepEqual(read(["fairplay"], [null, { drm: "none", protocol: "dash" }, { drm: "widevine", protocol: "hls" }]), { ...reference, drm: ["fairplay"] });
+  assert.deepEqual(read(["fairplay"], [null, { drm: "none", protocol: "dash" }, { drm: "widevine", protocol: "mss" }]), { ...reference, drm: ["fairplay"] });
+  const lists = read(["widevine", "fairplay"], [{ drm: "widevine", protocol: "hls" }, hls]);
+  assert.deepEqual([lists.drm, lists.variants], [["fairplay"], [{ drm: "widevine", protocol: "hls" }, hls]]);
+});
+
+test("only what is known about a device goes on to the addon", () => {
+  assert.deepEqual(onlineDeviceOf({ secure: true, hevc: true, hdr: ["dolby-vision", "hdr10", "https://secret.example"], name: "Ada's television" }),
+    { secure: true, hevc: true, hdr: ["hdr10", "dolby-vision"] });
+  for (const nothing of [undefined, null, "secure", [], {}, { secure: 1, hevc: "yes", hdr: "hdr10" }, { hdr: ["none"] }]) assert.equal(onlineDeviceOf(nothing), undefined);
 });
 
 test("a listed online source keeps its opaque handle and loses every media address", () => {

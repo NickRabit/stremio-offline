@@ -1,4 +1,5 @@
 import { ManifestRefused, resolveAddress } from "./dash-manifest.js";
+import type { OnlineDrm } from "./types.js";
 
 /**
  * An HLS film whose every address leads back to this server.
@@ -13,7 +14,11 @@ const MAX_PIECES = 200_000;
 /** What one film may keep in memory, in characters read and written. */
 const MAX_TEXT = 64 * 1024 * 1024;
 
-const FAIRPLAY = "com.apple.streamingkeydelivery";
+/** How each protection names its keys in a list, and the only form of address such a key may have. */
+const KEYS: Readonly<Record<OnlineDrm, { format: string; uri: RegExp; named: string }>> = {
+  fairplay: { format: "com.apple.streamingkeydelivery", uri: /^skd:\/\/[\x21\x23-\x7e]{1,2048}$/, named: "FairPlay" },
+  widevine: { format: "urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed", uri: /^data:text\/plain;(?:charset=UTF-16;)?base64,[A-Za-z0-9+/]{4,8192}={0,2}$/i, named: "Widevine" },
+};
 const KEY = ["METHOD", "URI", "IV", "KEYFORMAT", "KEYFORMATVERSIONS"];
 /** What is kept. Anything else is dropped: reports, clocks and addresses of other services. */
 const KEPT: Record<string, readonly string[]> = {
@@ -27,7 +32,24 @@ const NUMBERS = new Set(["EXT-X-VERSION", "EXT-X-TARGETDURATION", "EXT-X-MEDIA-S
 const FLAGS = new Set(["EXT-X-ENDLIST", "EXT-X-DISCONTINUITY", "EXT-X-GAP", "EXT-X-INDEPENDENT-SEGMENTS"]);
 /** The codecs that make a variant one with a picture. */
 const PICTURE = /(?:^|,)\s*(?:avc|hvc|hev|dva|dvh|av01|vp0?[89])/i;
-const ENDING = /\.(ts|m4s|mp4|m4v|m4a|m4f|cmf[vatm]|aac|ac3|ec3|vtt|webvtt)$/i;
+const ENDING = /\.(ts|m4s|mp4|mp4a|mp4v|m4v|m4a|m4f|cmf[vatm]|aac|ac3|ec3|vtt|webvtt)$/i;
+
+const WIDEVINE_SYSTEM = Buffer.from("edef8ba979d64acea3c827dcd51d21ed", "hex");
+
+/** Whether an address of a key holds only what Widevine asks for the key with, never a key itself. */
+function asksWidevine(uri: string): boolean {
+  const data = Buffer.from(uri.slice(uri.indexOf(",") + 1), "base64");
+  let at = 0;
+  while (at + 32 <= data.length) {
+    const size = data.readUInt32BE(at);
+    const version = data[at + 8];
+    const listed = version === 1 ? 4 + 16 * data.readUInt32BE(at + 28) : 0;
+    if (size < 32 + listed || at + size > data.length || version > 1 || data.toString("latin1", at + 4, at + 8) !== "pssh"
+      || !data.subarray(at + 12, at + 28).equals(WIDEVINE_SYSTEM) || data.readUInt32BE(at + 28 + listed) !== size - 32 - listed) return false;
+    at += size;
+  }
+  return at > 0 && at === data.length;
+}
 
 interface Address { reference: string; base: string }
 interface Piece extends Address { name: string }
@@ -54,7 +76,7 @@ export class HlsFilm {
   private size = 0;
 
   /** Where this server answers for the film, as seen from its first list and from the lists that one names. */
-  constructor(text: string, address: string, private prefix: string, nested = prefix) {
+  constructor(text: string, address: string, private prefix: string, nested = prefix, private readonly drm: OnlineDrm = "fairplay") {
     this.text = this.rewrite(text, address, true, true);
     this.prefix = nested;
   }
@@ -65,7 +87,9 @@ export class HlsFilm {
     const known = named.get(address);
     if (known) return known;
     if (this.pieces.length >= MAX_PIECES) throw new ManifestRefused("The list is too long.");
-    const name = `f${ENDING.exec(new URL(address).pathname)?.[0].toLowerCase() ?? ""}`;
+    // By the ending the player tells what a piece is; the old spelling of two of them it does not know.
+    const ending = ENDING.exec(new URL(address).pathname)?.[0].toLowerCase().replace(/^\.mp4(?=[av]$)/, ".m4") ?? "";
+    const name = `f${ending}`;
     const path = `${this.prefix}/media/${this.pieces.push({ reference, base, name }) - 1}/${name}`;
     named.set(address, path);
     return path;
@@ -83,9 +107,11 @@ export class HlsFilm {
     if (key) {
       if (attributes.get("METHOD") === "NONE") return name === "EXT-X-KEY" ? "#EXT-X-KEY:METHOD=NONE" : undefined;
       // The same piece may carry keys of several protections; the player has this one.
-      if (unquoted(attributes.get("KEYFORMAT")).toLowerCase() !== FAIRPLAY) return undefined;
-      if (!/^(?:SAMPLE-AES(?:-CTR)?|AES-128)$/.test(attributes.get("METHOD") ?? "")
-        || !/^skd:\/\/[\x21\x23-\x7e]{1,2048}$/.test(unquoted(attributes.get("URI")))) throw new ManifestRefused("The list names a key that is not FairPlay.");
+      const { format, uri, named: protection } = KEYS[this.drm];
+      if (unquoted(attributes.get("KEYFORMAT")).toLowerCase() !== format) return undefined;
+      if (!/^SAMPLE-AES(?:-CTR)?$/.test(attributes.get("METHOD") ?? "")
+        || !uri.test(unquoted(attributes.get("URI")))
+        || (this.drm === "widevine" && !asksWidevine(unquoted(attributes.get("URI"))))) throw new ManifestRefused(`The list names a key that is not ${protection}.`);
     }
     const kept = KEPT[name].flatMap((attribute) => {
       const given = attributes.get(attribute);
@@ -95,6 +121,8 @@ export class HlsFilm {
         const address = unquoted(given);
         return [`URI="${name === "EXT-X-MAP" ? this.piece(address, base, named) : this.playlist(address, base, attributes.get("TYPE") === "VIDEO")}"`];
       }
+      // Players know the name in small letters only.
+      if (attribute === "KEYFORMAT") return [`KEYFORMAT="${KEYS[this.drm].format}"`];
       return given.includes("//") || given.length > 1024 ? [] : [`${attribute}=${given}`];
     });
     return `#${name}:${kept.join(",")}`;
@@ -155,7 +183,7 @@ export class HlsFilm {
       return kept ? [kept] : [];
     });
     // Sound and subtitles may come in the clear; a picture that does is not the protected film.
-    if (!keyed && (dropped || (picture && !master))) throw new ManifestRefused("The list has no key for FairPlay.");
+    if (!keyed && (dropped || (picture && !master))) throw new ManifestRefused(`The list has no key for ${KEYS[this.drm].named}.`);
     return `${output.join("\n")}\n`;
   }
 

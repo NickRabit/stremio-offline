@@ -9,7 +9,7 @@ import type { HomeLayoutResponse, HomeResponse, HomeRowId } from "../../server/s
 import { deviceName } from "./device-name";
 import { markSignedOut } from "./signed-out-notice";
 import { noteNetwork } from "./network-place";
-import { browserDrm, offerOnline, variantFor } from "./online-playback";
+import { browserDevice, browserDrm, offerOnline, variantFor } from "./online-playback";
 import { tellApp, type CatalogueKeepRequest, type KeepRemote, type KeepSource } from "./embedded";
 import { catalogueKeepRequest, keepInPocket, pocketTitles } from "./pocket";
 import { askDevice, deviceAnswers, deviceCopies, forDevice, inDevice, withoutServer } from "./device-library";
@@ -683,9 +683,10 @@ export const api = {
   startOnline: async (stream: Stream): Promise<PlaybackSession> => {
     const variant = variantFor(stream, await browserDrm());
     if (!variant) throw new Error(t("sources.onlineNoProtection"));
+    const device = await browserDevice(variant.drm);
     const { id, ...online } = await request<OnlineAccess & { id: string }>("/api/online", {
       method: "POST",
-      body: JSON.stringify({ sourceId: stream.sourceId, ...variant }),
+      body: JSON.stringify({ sourceId: stream.sourceId, ...variant, ...(device ? { device } : {}) }),
       timeoutMs: PLAYBACK_START_MS,
     });
     return {

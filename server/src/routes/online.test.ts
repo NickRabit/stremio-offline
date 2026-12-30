@@ -111,8 +111,8 @@ const mount = async (t: TestContext) => {
     fetch(`${base}${path}`, { method, headers: { "x-sid": sid, ...headers }, body });
   const list = (sid: string, stream: Partial<StreamItem> = {}) =>
     mediaResources.add({ onlineSource: HANDLE, name: "Demo", addonKey: addon.key, addonName: "Films", ...stream } as StreamItem, ownerOf({ get: () => sid } as unknown as express.Request), "source");
-  const start = (sid: string, sourceId = list(sid), drm?: unknown, protocol?: unknown) =>
-    call(sid, "POST", "/api/online", JSON.stringify({ sourceId, drm, protocol }), { "content-type": "application/json" });
+  const start = (sid: string, sourceId = list(sid), drm?: unknown, protocol?: unknown, device?: unknown) =>
+    call(sid, "POST", "/api/online", JSON.stringify({ sourceId, drm, protocol, device }), { "content-type": "application/json" });
   const started = async (sid: string) => {
     const response = await start(sid);
     assert.equal(response.status, 201);
@@ -190,6 +190,10 @@ test("Safari gets FairPlay: its own lists, the certificate and the licence, all 
   assert.ok((await list.text()).includes(`#EXTINF:6,\n../media/0/f.m4s\n`));
   assert.equal(await (await h.call("ada-phone", "GET", `${base}/media/0/f.m4s`)).text(), "encrypted");
   assert.equal(h.asked.at(-1)!.url, "https://cdn.example/one/1080/1.m4s");
+  const served = h.upstream.public;
+  h.upstream.public = () => new Response("sound", { headers: { "content-type": "audio/x-m4a" } });
+  assert.equal((await h.call("ada-phone", "GET", `${base}/media/0/f.m4s`)).headers.get("content-type"), "audio/mp4", "the old name of the type is one no browser plays");
+  h.upstream.public = served;
   assert.equal(await (await h.call("ada-phone", "GET", rest.certificateUrl)).text(), "certificate");
   assert.equal(await (await h.license("ada-phone", id)).text(), "licence-bytes");
   assert.equal(h.asked.at(-1)!.url, "https://licence.example/fairplay");
@@ -350,6 +354,43 @@ test("a licence exchange that is not known starts nothing", async (t) => {
   assert.equal((await h.start("ada-phone", h.list("ada-phone", { onlineSource: source }), "fairplay", "dash")).status, 502);
 });
 
+test("the player is told when a service wants the key named without its prefix", async (t) => {
+  const h = await mount(t);
+  h.upstream.public = (url) => new Response(url.endsWith("master.m3u8") ? MASTER : "certificate");
+  const start = (keyName?: unknown) => {
+    h.upstream.addon = () => Response.json({ ...FAIRPLAY_ANSWER, license: { ...FAIRPLAY_ANSWER.license, ...(keyName === undefined ? {} : { keyName }) } });
+    return h.start("ada-phone", h.list("ada-phone"), "fairplay");
+  };
+  assert.equal((await (await start("bare")).json() as { keyName?: string }).keyName, "bare");
+  assert.equal("keyName" in (await (await start()).json() as object), false);
+  assert.equal((await start("short")).status, 502);
+  h.upstream.addon = () => Response.json({ ...ANSWER, license: { ...ANSWER.license, keyName: "bare" } });
+  assert.equal((await h.start("ada-phone")).status, 502, "only FairPlay names its keys so");
+});
+
+test("a film under Widevine plays from HLS lists, in the form the device can show", async (t) => {
+  const h = await mount(t);
+  const PSSH = "AAAAOHBzc2gAAAAA7e+LqXnWSs6jyCfc1R0h7QAAABgSEAAAAAAAAAAAAAAAAAAAAABI49yVmwY=";
+  const KEYS = `#EXT-X-KEY:METHOD=SAMPLE-AES-CTR,KEYFORMAT="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed",URI="data:text/plain;base64,${PSSH}"`;
+  h.upstream.addon = () => Response.json({ ...ANSWER, protocol: "hls", manifestUrl: "https://cdn.example/one/master.m3u8", expiresAt: new Date(h.state.now - 1).toISOString() });
+  h.upstream.public = (url) => new Response(url.endsWith("master.m3u8")
+    ? '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1,CODECS="avc1.64001f",RESOLUTION=1280x720\n720.m3u8\n'
+    : url.endsWith("720.m3u8") ? `#EXTM3U\n#EXT-X-TARGETDURATION:6\n${KEYS}\n#EXTINF:6,\nseg.mp4\n#EXT-X-ENDLIST\n` : "bytes");
+  const source = { ...HANDLE, variants: [{ drm: "widevine" as const, protocol: "hls" as const }] };
+  const response = await h.start("ada-phone", h.list("ada-phone", { onlineSource: source }), "widevine", "hls", { secure: true, hevc: true, hdr: ["hdr10"], name: "Ada" });
+  assert.equal(response.status, 201);
+  const { id, ...rest } = await response.json() as { id: string };
+  const base = `/api/online/${id}`;
+  assert.deepEqual(rest, { drm: "widevine", protocol: "hls", manifestUrl: `${base}/manifest.m3u8`, licenseUrl: `${base}/license` });
+  assert.match(await (await h.call("ada-phone", "GET", `${base}/manifest.m3u8`)).text(), /\nplaylist\/0\.m3u8|\n\.\/playlist\/0\.m3u8/);
+  const list = await (await h.call("ada-phone", "GET", `${base}/playlist/0.m3u8`)).text();
+  assert.ok(list.includes(PSSH), list);
+  assert.equal(await (await h.call("ada-phone", "GET", `${base}/media/0/f.mp4`)).text(), "bytes");
+  assert.equal((await h.license("ada-phone", id)).status, 200);
+  const questions = h.asked.filter(({ url }) => url.endsWith("online/resolve")).map(({ init }) => JSON.parse(String(init.body)) as { device?: unknown; protocol: string });
+  assert.deepEqual(questions.map(({ device, protocol }) => [device, protocol]), Array(2).fill([{ secure: true, hevc: true, hdr: ["hdr10"] }, "hls"]), "a renewed licence is for the same form");
+});
+
 test("a protection the film or the player does not have starts nothing", async (t) => {
   const h = await mount(t);
   const only = h.list("ada-phone", { onlineSource: { ...HANDLE, drm: ["widevine"] } });
@@ -357,7 +398,8 @@ test("a protection the film or the player does not have starts nothing", async (
   const widevineOnly = h.list("ada-phone", { onlineSource: { ...HANDLE, variants: [{ drm: "widevine", protocol: "dash" }] } });
   assert.equal((await h.start("ada-phone", widevineOnly, "fairplay", "hls")).status, 409);
   for (const drm of ["none", "", 1, ["fairplay"]]) assert.equal((await h.start("ada-phone", h.list("ada-phone"), drm)).status, 400);
-  assert.equal((await h.start("ada-phone", h.list("ada-phone"), "widevine", "hls")).status, 400);
+  assert.equal((await h.start("ada-phone", h.list("ada-phone"), "widevine", "hls")).status, 409, "the film does not come in that one");
+  assert.equal((await h.start("ada-phone", h.list("ada-phone"), "widevine", "mss")).status, 400);
   assert.equal(h.asked.length, 0, "the addon is not asked");
   const { drm: _, ...older } = HANDLE;
   assert.equal((await h.start("ada-phone", h.list("ada-phone", { onlineSource: older }), "fairplay")).status, 409, "a film that names none comes under Widevine");

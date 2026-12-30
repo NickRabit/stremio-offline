@@ -16,6 +16,7 @@ import androidx.media3.exoplayer.drm.ExoMediaDrm
 import androidx.media3.exoplayer.drm.FrameworkMediaDrm
 import androidx.media3.exoplayer.drm.HttpMediaDrmCallback
 import androidx.media3.exoplayer.drm.MediaDrmCallback
+import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
@@ -42,7 +43,11 @@ internal fun onlineMediaSource(http: OkHttpClient, manifestUrl: String, licenseU
     .setPlayClearSamplesWithoutKeys(true)
     .setLoadErrorHandlingPolicy(RefusalsAreFinal)
     .build(LicenceDesk(http, licenseUrl))
-  return DashMediaSource.Factory(network).setDrmSessionManagerProvider { drm }.createMediaSource(MediaItem.fromUri(manifestUrl))
+  val film = MediaItem.fromUri(manifestUrl)
+  if (manifestUrl.toHttpUrl().encodedPath.endsWith(".m3u8")) {
+    return HlsMediaSource.Factory(network).setAllowChunklessPreparation(true).setDrmSessionManagerProvider { drm }.createMediaSource(film)
+  }
+  return DashMediaSource.Factory(network).setDrmSessionManagerProvider { drm }.createMediaSource(film)
 }
 
 /** Licences come from this server alone, whatever address the film names or an answer points to. */

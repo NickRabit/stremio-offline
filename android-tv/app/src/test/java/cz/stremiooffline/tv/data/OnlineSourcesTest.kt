@@ -11,13 +11,19 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+// Which films are offered depends on the version of Android.
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class OnlineSourcesTest {
   private val server = MockWebServer()
 
   @After fun shutdown() = server.shutdown()
 
-  private fun client(widevine: Boolean = true): ApiClient {
+  private fun client(widevine: Boolean = true, device: OnlineDeviceDto? = null): ApiClient {
     server.start()
     val address = ServerAddress.parse(server.url("/").toString())!!
     val memory = object : SessionPersistence {
@@ -26,7 +32,7 @@ class OnlineSourcesTest {
       override fun loadDevice(origin: String): String? = null
       override fun saveDevice(origin: String, token: String?) = Unit
     }
-    return ApiClient(address, CookieStore(address.origin, memory), protectedPlayback = { widevine })
+    return ApiClient(address, CookieStore(address.origin, memory), protectedPlayback = { widevine }, onlineDevice = { device })
   }
 
   private val listing = """[
@@ -67,6 +73,29 @@ class OnlineSourcesTest {
     val sent = List(4) { server.takeRequest() }
     assertEquals(listOf("POST /api/online", "POST /api/online/p1/ping", "DELETE /api/online/p1", "POST /api/playback/p2/ping"), sent.map { "${it.method} ${it.path}" })
     assertEquals("""{"sourceId":"s1","drm":"widevine"}""", sent.first().body.readUtf8())
+  }
+
+  @Test
+  fun `a film described in HLS is started in it, with what the television can show`() = runTest {
+    fun film(id: String, variants: String) =
+      """{"sourceId":"$id","kind":"unsupported","playable":false,"onlineOnly":true,"online":{"version":1,"kind":"online-drm","provider":"demo","assetId":"a","sourceId":"film","drm":["fairplay"],"variants":[$variants]}}"""
+    val hls = """{"drm":"widevine","protocol":"hls"}"""
+    val apple = """{"drm":"fairplay","protocol":"hls"}"""
+    server.enqueue(MockResponse().setBody("[${film("s1", "$hls,$apple")},${film("s2", apple)},${film("s3", """$hls,{"drm":"widevine","protocol":"dash"}""")}]"))
+    server.enqueue(MockResponse().setResponseCode(201).setBody("""{"id":"p1","manifestUrl":"/api/online/p1/manifest.m3u8","licenseUrl":"/api/online/p1/license","drm":"widevine","protocol":"hls"}"""))
+    val api = client(device = onlineDeviceOf(hevc = true, hdr10 = true, dolbyVision = true))
+    val offered = Streams.offeredStreams(api.streams("movie", "tt1", null)).map { it.sourceId }
+    assertEquals(listOf("online:hls:s1", "online:s3"), offered)
+    val started = api.startPlayback(offered.first(), ClientCapabilitiesDto(), 5.0, emptyList(), null, null, false, null, null, emptyList())
+    assertEquals("/api/online/p1/manifest.m3u8", started.url)
+    server.takeRequest()
+    assertEquals("""{"sourceId":"s1","drm":"widevine","protocol":"hls","device":{"secure":true,"hevc":true,"hdr":["hdr10","dolby-vision"]}}""", server.takeRequest().body.readUtf8())
+  }
+
+  @Test
+  fun `a television claims no more than it can show`() {
+    assertEquals(OnlineDeviceDto(secure = true), onlineDeviceOf(hevc = false, hdr10 = true, dolbyVision = true))
+    assertEquals(OnlineDeviceDto(secure = true, hevc = true), onlineDeviceOf(hevc = true, hdr10 = false, dolbyVision = false))
   }
 
   @Test

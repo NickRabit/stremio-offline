@@ -39,7 +39,7 @@ Older TV apps may leave the source out.
 
 | Browser | Protection | Format |
 | --- | --- | --- |
-| Chrome, Edge, Firefox | Widevine | DASH |
+| Chrome, Edge, Firefox | Widevine | DASH or HLS |
 | Safari | FairPlay | HLS or DASH |
 
 Chrome and Edge hand their protection only to a page opened over HTTPS or on
@@ -50,7 +50,7 @@ browser or device. The web page
 asks the browser what it has and requests that one; it never tries the other after
 a refusal.
 
-The Android TV app plays them with the Widevine of the television, in DASH. A television
+The Android TV app plays them with the Widevine of the television, in DASH or HLS. A television
 without it says so in the list of sources. The Apple TV app plays them with FairPlay, in
 HLS, and says the same about a film the service has under another protection only. Neither
 needs HTTPS. The Kodi add-on [does not](tv-clients.md#reasons).
@@ -69,10 +69,22 @@ manifest:
 POST <addon>/online/resolve
 { "version": 1, "kind": "online-drm", "provider": "demo",
   "assetId": "movie-123", "sourceId": "film",
-  "drm": ["widevine", "fairplay"], "want": "widevine" }
+  "drm": ["widevine", "fairplay"], "want": "widevine",
+  "device": { "secure": true, "hevc": true, "hdr": ["hdr10"] } }
 ```
 
 `want` is the protection the viewer's browser has. The answer has to come in it.
+
+`device` says what the player can show, so that the addon can ask its service for the best
+form the device gets a licence for. Every part is optional, and an unsaid one means no:
+
+| Part | Meaning |
+| --- | --- |
+| `secure` | the protection keeps keys and pictures in hardware. Services often want that for more than 720p; Chrome and Firefox do not have it |
+| `hevc` | it plays protected H.265 |
+| `hdr` | the kinds of HDR it shows on its present screen: `hdr10`, `dolby-vision` |
+
+An older app sends no `device`. Answer it with the plainest form.
 
 ```json
 {
@@ -106,7 +118,13 @@ The picture has to be encrypted: a description or a variant list that marks no p
 as protected is refused. A clear introduction, clear sound and clear subtitles are fine.
 Subtitles of a clear introduction are offered only in the languages the film has too.
 
-Widevine comes as DASH. For FairPlay the answer has `"drm": "fairplay"`,
+Widevine comes as DASH, or as HLS when the source lists `{"drm": "widevine", "protocol": "hls"}`
+among its `variants` and the segments are encrypted with `cenc` or `cbcs`. The playlists
+of the picture have to carry the Widevine key data (`EXT-X-KEY` with the key format
+`urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed`); keys of other protections are left out.
+Apps older than 0.9.77 do not play this form.
+
+For FairPlay the answer has `"drm": "fairplay"`,
 `"protocol": "hls"`, a master playlist in `manifestUrl` and the service's certificate
 in `license.certificateUrl`, which is required:
 
@@ -123,6 +141,13 @@ named by `"exchange": "json"` in `license`, for FairPlay over DASH only: the ser
 `{"assetId": "<key id, 32 hex digits>", "spc": "<base64>"}` and expects
 `{"ckc": "<base64>"}`. The player tells it the key id in `?key=` of the licence address.
 
+A FairPlay request names its key as the list does, `skd://` included. A service that wants the
+name without it is marked by `"keyName": "bare"` in `license`, for FairPlay over HLS only. The
+Apple TV app then leaves the prefix out, and Safari plays the film through the same engine as
+other browsers instead of reading the lists itself. That engine takes the name from the first
+part of the pieces, so this is only for films that carry it there, and Safari needs iOS 17.1 or
+newer on an iPhone. Apple TV apps older than 0.9.77 ignore the mark and get no licence.
+
 FairPlay may also come as `"protocol": "dash"`, when the description is encrypted with
 `cbcs` and the source lists `{"drm": "fairplay", "protocol": "dash"}` among its
 `variants`. Safari plays it through the same engine as other browsers. The Apple TV app
@@ -137,7 +162,7 @@ passes on, `drm` therefore names only the protections that come in their usual f
 newer apps look at `variants`.
 
 Playlists have to be of a finished
-film, and their keys FairPlay ones (`skd://`). The name of such a key reaches the
+film. Under FairPlay their keys have to be `skd://` ones. The name of such a key reaches the
 browser unchanged, because the key exchange needs it. An addon must not offer a film
 whose key name carries a token.
 
@@ -155,7 +180,7 @@ Anything else counts as an outage.
 
 | Address | Purpose |
 | --- | --- |
-| `POST /api/online` | starts a playback from `sourceId` of a listed source; `drm` is `widevine` (default) or `fairplay`, `protocol` is `dash` or `hls` |
+| `POST /api/online` | starts a playback from `sourceId` of a listed source; `drm` is `widevine` (default) or `fairplay`, `protocol` is `dash` or `hls`, `device` is what the player can show, as above |
 | `GET /api/online/:id/manifest.mpd` | the DASH manifest, rewritten |
 | `GET /api/online/:id/manifest.m3u8` | the HLS master playlist, rewritten |
 | `GET /api/online/:id/playlist/:n.m3u8` | the playlists it names, rewritten or made from a DASH manifest |

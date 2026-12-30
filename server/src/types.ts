@@ -124,6 +124,14 @@ export interface OnlineSourceRef {
 export type OnlineDrm = "widevine" | "fairplay";
 export type OnlineProtocol = "dash" | "hls";
 export interface OnlineVariant { drm: OnlineDrm; protocol: OnlineProtocol }
+/** What the device that plays can show. An addon picks the form of the film by it; unsaid means the plainest one. */
+export interface OnlineDevice {
+  /** The protection keeps keys and pictures in hardware, which services want for more than 720p. */
+  secure?: true;
+  hevc?: true;
+  hdr?: OnlineHdr[];
+}
+export type OnlineHdr = "hdr10" | "dolby-vision";
 
 export interface SubtitleItem {
   id?: string;

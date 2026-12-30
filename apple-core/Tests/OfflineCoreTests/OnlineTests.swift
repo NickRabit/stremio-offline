@@ -43,10 +43,21 @@ import XCTest
         XCTAssertEqual(offered(["drm": "widevine", "protocol": "dash"]), [])
     }
 
+    func testTheServerIsToldWhatTheTelevisionShows() async throws {
+        server.on("POST /api/online", ["id": "p1", "manifestUrl": "/m", "licenseUrl": "/l"])
+        let shows: JSON = ["secure": true, "hevc": true, "hdr": ["hdr10"]]
+        let one = Client(client(server).address, transport: server, protectedPlayback: true, onlineDevice: { shows })
+        _ = try await one.staged().startOnline("s1")
+        XCTAssertEqual(server.bodies("POST /api/online").first, ["sourceId": "s1", "drm": "fairplay", "protocol": "hls", "device": shows])
+    }
+
     func testTheLicenceIsAskedForWithTheKeyTheListNames() async throws {
         let id = "0123456789abcdef0123456789abcdef"
         XCTAssertEqual(OnlineLicence.key("skd://" + id.uppercased()), id)
         XCTAssertNil(OnlineLicence.key("skd://film-1"))
+        let made = client(server)
+        XCTAssertEqual(made.licence(["licenseUrl": "/l", "keyName": "bare"]).content("skd://film-1"), Data("film-1".utf8))
+        XCTAssertEqual(made.licence(["licenseUrl": "/l"]).content("skd://film-1"), Data("skd://film-1".utf8))
         XCTAssertNil(OnlineLicence.key("skd://\(id)&more=1"))
         _ = await player()
         server.on("POST /api/online/p1/license", "key")
