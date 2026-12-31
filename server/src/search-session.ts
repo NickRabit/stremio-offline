@@ -162,6 +162,8 @@ interface ManagedSession {
   records: Map<string, StoredRecord>;
   sequence: number;
   recordBytes: number;
+  maxRecords: number;
+  maxRecordBytes: number;
   limitReached: boolean;
   lastActivity: number;
   tracker: ClusterKeyTracker;
@@ -367,6 +369,10 @@ export class SearchSessionManager {
       throw new SearchError("search-capacity-limit", 503);
     }
 
+    // Every source gets room for its first page, or the last ones to answer would be left out,
+    // and a library for a page of further copies looked up by id.
+    const pages = sources.length + sources.filter((source) => source.expand !== undefined).length;
+    const maxRecords = Math.max(this.limits.recordsPerSession, pages * this.limits.recordsPerPage);
     const session: ManagedSession = {
       id,
       userId: authority.userId,
@@ -383,6 +389,8 @@ export class SearchSessionManager {
       records: new Map(),
       sequence: 0,
       recordBytes: 0,
+      maxRecords,
+      maxRecordBytes: this.limits.recordBytesPerSession * (maxRecords / this.limits.recordsPerSession),
       limitReached: false,
       lastActivity: this.now(),
       tracker: new ClusterKeyTracker(),
@@ -899,7 +907,7 @@ export class SearchSessionManager {
       const serializedLength = JSON.stringify(record).length;
       const nextCount = session.records.size + (existing === undefined ? 1 : 0);
       const nextBytes = session.recordBytes - (existing?.serializedLength ?? 0) + serializedLength;
-      if (nextCount > this.limits.recordsPerSession || nextBytes > this.limits.recordBytesPerSession) {
+      if (nextCount > session.maxRecords || nextBytes > session.maxRecordBytes) {
         session.limitReached = true;
         break;
       }
@@ -1501,7 +1509,7 @@ export class SearchSessionManager {
       const serializedLength = JSON.stringify(record).length;
       const nextCount = session.records.size + (existing === undefined ? 1 : 0);
       const nextBytes = session.recordBytes - (existing?.serializedLength ?? 0) + serializedLength;
-      if (nextCount > this.limits.recordsPerSession || nextBytes > this.limits.recordBytesPerSession) {
+      if (nextCount > session.maxRecords || nextBytes > session.maxRecordBytes) {
         session.limitReached = true;
         changed = true;
         break;

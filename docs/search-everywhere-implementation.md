@@ -659,10 +659,10 @@ Initial budgets:
 | Active remote jobs per session | 8 |
 | Active jobs per remote connection | 2 |
 | Active source jobs server-wide | 32 |
-| Search targets per session | 60 |
-| Retained source records per session | 1,200 |
+| Search targets per session | 150 |
+| Retained source records per session | 1,200, or 20 per source and 20 more per library when that is more |
 | Records accepted from one source page | 20 |
-| Serialized search data per session | 4 MiB |
+| Serialized search data per session | 4 MiB, growing with the record ceiling |
 | Search artwork bytes per session | 16 MiB |
 | Search artwork bytes server-wide | 128 MiB |
 | Sessions per authenticated session | 2 |
@@ -725,7 +725,7 @@ successive pages add no new member key, the source becomes `stalled` with
 `continuation: "blocked"` and a fixed error code. It is not marked exhausted and
 an explicit retry resumes from the unchanged raw offset and buffer.
 
-If discovery finds more than 60 targets, start fails with a fixed
+If discovery finds more than 150 targets, start fails with a fixed
 `search-too-broad` response containing the class counts. Silently searching only
 an arbitrary subset and calling it "everywhere" would be worse than asking the
 user to narrow the source class. A retry is rate-limited to one attempt per
@@ -853,7 +853,7 @@ are edges; Y-Z is not. Step 4 merges X with whichever of Y or Z has the lower
 `memberKey` and leaves the other record alone. It never puts Y and Z together.
 
 When records are replaced by a retry or a later page, rebuild the affected
-evidence components from the retained records. At the 1,200-record cap this is
+evidence components from the retained records. At the record cap this is
 bounded and easier to audit than incremental graph surgery. Rebuild once per
 material source mutation, not once per poll; a poll with no changed revision
 serializes the previous snapshot.
@@ -1320,11 +1320,11 @@ but search result mappings do not.
 | Remote cursor is stale | Source restarts that page or reports a fixed retry state; no duplicate cards. |
 | Source returns only duplicates | Continue up to three no-progress pages, then `stalled`; never call it exhausted. |
 | Cluster IDs conflict | Records stay separate; no availability badge is invented. |
-| More than 60 sources are discovered | Refuse the start with `search-too-broad`; never search a silent subset. |
+| More than 150 sources are discovered | Refuse the start with `search-too-broad`; never search a silent subset. |
 | This account already has two sessions and the new start is not a slot replacement | `429 search-session-limit`. The existing sessions stay. |
 | The server already holds 50 sessions | `503 search-capacity-limit`. Nothing is evicted. |
 | Retry arrives within one second | `429 search-retry-limited`. The source is unchanged. |
-| Volume crosses 1,200 records | Stop paging, show `limitReached`, and ask the user to refine the query. |
+| Volume crosses the record ceiling | Stop paging, show `limitReached`, and ask the user to refine the query. |
 | A cluster has more members than one detail page | Return 100 members and `nextFrom`. Do not claim the page is the whole cluster. |
 
 ## Tests and release gates
@@ -1375,7 +1375,7 @@ but search result mappings do not.
 - Two fake catalog sources: one answers in 100 ms and one in 10 seconds. The
   first snapshot contains the fast source, and the slow source can complete or
   be retried later.
-- Sixty sources returning 20 distinct records each stay within the record,
+- As many sources as a search accepts, returning 20 distinct records each, stay within the record,
   snapshot and member-detail byte bounds; crossing a bound sets
   `limitReached` rather than hiding already loaded results.
 - A queued request is removed when its session is deleted or replaced.

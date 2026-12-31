@@ -211,6 +211,71 @@ const mergeCrossNamespaceNames = (
   });
 };
 
+interface Partition {
+  members: IdentityInput[];
+  /** Sorted, so the key of a union is one pass over both. */
+  keys: string[];
+  /** The partitions this one has an edge to, with the key of their union when it is legal. */
+  near: Map<Partition, string | undefined>;
+}
+
+const mergeSorted = (left: string[], right: string[]): string[] => {
+  const result: string[] = [];
+  let a = 0;
+  let b = 0;
+  while (a < left.length && b < right.length) {
+    result.push(compareText(left[a]!, right[b]!) <= 0 ? left[a++]! : right[b++]!);
+  }
+  while (a < left.length) result.push(left[a++]!);
+  while (b < right.length) result.push(right[b++]!);
+  return result;
+};
+
+/** Joins the legal pair with the lowest key until none is left. A union changes only the pairs
+ *  it takes part in, so the others keep their key; this runs again for every page that arrives. */
+const splitContradicted = (members: IdentityInput[], edges: number[][], component: number[]): IdentityInput[][] => {
+  const partitions: Partition[] = members.map((member) => ({ members: [member], keys: [member.memberKey], near: new Map() }));
+  const position = new Map(component.map((index, at) => [index, at]));
+  const connect = (left: Partition, right: Partition): void => {
+    const key = compatibleUnion([...left.members, ...right.members])
+      ? mergeSorted(left.keys, right.keys).join("\n")
+      : undefined;
+    left.near.set(right, key);
+    right.near.set(left, key);
+  };
+  edges.forEach((list, at) => {
+    for (const index of list) {
+      const other = position.get(index)!;
+      if (at < other) connect(partitions[at]!, partitions[other]!);
+    }
+  });
+  for (;;) {
+    let best: { left: Partition; right: Partition; key: string } | undefined;
+    for (const left of partitions) {
+      for (const [right, key] of left.near) {
+        if (key !== undefined && (best === undefined || key < best.key)) best = { left, right, key };
+      }
+    }
+    if (best === undefined) return partitions.map((partition) => partition.members);
+    const { left, right } = best;
+    const neighbours = new Set([...left.near.keys(), ...right.near.keys()]);
+    neighbours.delete(left);
+    neighbours.delete(right);
+    const union: Partition = {
+      members: [...left.members, ...right.members],
+      keys: mergeSorted(left.keys, right.keys),
+      near: new Map(),
+    };
+    for (const neighbour of neighbours) {
+      neighbour.near.delete(left);
+      neighbour.near.delete(right);
+      connect(union, neighbour);
+    }
+    partitions[partitions.indexOf(left)] = union;
+    partitions.splice(partitions.indexOf(right), 1);
+  }
+};
+
 export function clusterIdentities(records: IdentityInput[]): IdentityGroup[] {
   const ordered = [...records].sort(
     (left, right) => left.sequence - right.sequence || compareText(left.memberKey, right.memberKey),
@@ -273,29 +338,10 @@ export function clusterIdentities(records: IdentityInput[]): IdentityGroup[] {
       continue;
     }
 
-    let partitions = members.map((_, index) => [index]);
-    const partitionEdge = (left: number[], right: number[]): boolean =>
-      left.some((a) =>
-        right.some((b) => edges[component[a]!]!.includes(component[b]!)),
-      );
-    for (;;) {
-      let best: { left: number; right: number; key: string } | undefined;
-      for (let left = 0; left < partitions.length; left += 1) {
-        for (let right = left + 1; right < partitions.length; right += 1) {
-          if (!partitionEdge(partitions[left]!, partitions[right]!)) continue;
-          const merged = [...partitions[left]!, ...partitions[right]!];
-          if (!compatibleUnion(merged.map((index) => members[index]!))) continue;
-          const key = merged.map((index) => members[index]!.memberKey).sort(compareText).join("\n");
-          if (best === undefined || key < best.key) best = { left, right, key };
-        }
-      }
-      if (best === undefined) break;
-      partitions[best.left] = [...partitions[best.left]!, ...partitions[best.right]!];
-      partitions.splice(best.right, 1);
-    }
+    const partitions = splitContradicted(members, component.map((index) => edges[index]!), component);
     for (const partition of partitions) {
       groups.push({
-        memberKeys: sortedKeys(partition.map((index) => members[index]!), sequenceOf),
+        memberKeys: sortedKeys(partition, sequenceOf),
         conflict: true,
       });
     }
