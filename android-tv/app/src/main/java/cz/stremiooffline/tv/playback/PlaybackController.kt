@@ -267,11 +267,16 @@ class PlaybackController(
   private val api: PlaybackApi,
   private val scope: CoroutineScope,
   private val clock: () -> Long,
-  private val capabilities: ClientCapabilitiesDto,
+  private var capabilities: ClientCapabilitiesDto,
   /** What the start declares. "Prefer server conversion" empties the native lists here only;
    *  [capabilities] keeps the device's real decoders for the routing and the labels. */
-  private val startCapabilities: ClientCapabilitiesDto = capabilities,
+  private var startCapabilities: ClientCapabilitiesDto = capabilities,
 ) {
+  fun updateCapabilities(device: ClientCapabilitiesDto, start: ClientCapabilitiesDto) {
+    capabilities = device
+    startCapabilities = start
+  }
+
   private val _state = MutableStateFlow(PlaybackState())
   val state: StateFlow<PlaybackState> = _state.asStateFlow()
 

@@ -45,7 +45,7 @@ public final class FileEngine: OfflineCore.Engine {
                 try await inner.load(url: url, startPosition: at, options: options)
                 guard mine == turn else { return }
                 tells(Self.started, ["route": route])
-                if let sound, !takeSound(sound), sound > 0 { happened(.soundMissing(sound)) }
+                if let sound, !takeSound(sound) { happened(.soundMissing(sound)); return }
                 if seeks == 0 || aim == nil { settled() }
             } catch {
                 guard mine == turn, !(error is CancellationError) else { return }

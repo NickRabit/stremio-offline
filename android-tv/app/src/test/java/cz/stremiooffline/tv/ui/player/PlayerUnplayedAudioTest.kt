@@ -31,6 +31,12 @@ class PlayerUnplayedAudioTest {
   )
 
   @Test
+  fun `a missing expected sound needs a selected picture before recovery`() {
+    assertNull(unplayedAudio(Tracks.EMPTY, expected = true))
+    assertEquals("missing", unplayedAudio(Tracks(listOf(video)), expected = true))
+  }
+
+  @Test
   fun `a source whose every audio track was refused is reported with each track`() {
     val tracks = Tracks(
       listOf(

@@ -25,15 +25,22 @@ public final class RoutedEngine: Engine {
     public var tells: (String, [String: String]) -> Void = { _, _ in }
 
     private let wait: @Sendable (Double) async throws -> Void
-    /// How long the second engine may stand without a picture, at the start and later.
+    /// How long either engine may go without advancing the clock.
     private let patience: Double
     private var speed = 1.0, wanted = false, gone = false
     private var watch: Task<Void, Never>?
+    private var monitored = false
+    private var waiting = false
+    private var lastTime: Double?
 
     public init(_ usual: Engine, second make: @autoclosure @escaping () throws -> Engine, patience: Double = 15,
                 wait: @escaping @Sendable (Double) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }) {
         (self.usual, self.make, self.patience, self.wait) = (usual, make, patience, wait)
-        usual.happened = { [weak self] in if self?.isSecond == false { self?.happened($0) } }
+        usual.happened = { [weak self] event in
+            guard let self, !self.isSecond else { return }
+            if self.monitored { self.observe(event) }
+            self.happened(event)
+        }
     }
 
     private var now: Engine { isSecond ? second ?? usual : usual }
@@ -41,12 +48,17 @@ public final class RoutedEngine: Engine {
     /// The usual engine swaps its own films itself.
     private func take(second wants: Bool) {
         calm()
+        monitored = false
+        waiting = false
+        lastTime = nil
         if isSecond { second?.close() } else if wants { usual.close() }
         isSecond = wants
     }
 
     public func open(_ url: URL, cookies: [HTTPCookie], at: Double, sound: Int?, playing: Bool, picture: Bool) {
         take(second: false)
+        (wanted, gone, monitored) = (playing, false, true)
+        guardStart()
         usual.open(url, cookies: cookies, at: at, sound: sound, playing: playing, picture: picture)
     }
     /// A protected film never comes near the second engine.
@@ -62,16 +74,20 @@ public final class RoutedEngine: Engine {
         }
         take(second: second != nil)
         guard let second else { usual.close(); return giveUp("not made") }
-        (wanted, gone) = (playing, false)
+        (wanted, gone, monitored) = (playing, false, true)
         guardStart()
         second.open(whole: url, cookies: cookies, at: at, sound: sound, playing: playing)
     }
 
-    public func play() { wanted = true; now.play() }
-    public func pause() { wanted = false; now.pause() }
+    public func play() {
+        wanted = true
+        if watch == nil { guardStart() }
+        now.play()
+    }
+    public func pause() { wanted = false; calm(); now.pause() }
     public func seek(_ at: Double, exact: Bool) {
         now.seek(at, exact: exact)
-        if isSecond, !gone { guardStart() }
+        guardStart()
     }
     public func setSpeed(_ speed: Double) {
         self.speed = speed
@@ -96,11 +112,23 @@ public final class RoutedEngine: Engine {
         guard isSecond, !gone else { return }
         switch event {
         case .unreadable, .lost, .refused: return giveUp(String(describing: event))
-        case .waiting(true): if watch == nil, wanted { guardStart() }
-        case .time, .playing(true), .waiting(false): calm()
-        default: break
+        default: observe(event)
         }
         happened(event)
+    }
+
+    private func observe(_ event: EngineEvent) {
+        switch event {
+        case .time(let at): if at.isFinite { lastTime = at }
+        case .waiting(let buffering):
+            waiting = buffering
+            if buffering, watch == nil { guardStart() }
+        case .playing(let on):
+            if on, watch == nil { guardStart() }
+            if !on, !waiting, lastTime != nil { calm() }
+        case .ended, .unreadable, .lost, .refused, .soundMissing: calm()
+        case .tracks: break
+        }
     }
 
     private func calm() {
@@ -111,9 +139,15 @@ public final class RoutedEngine: Engine {
     /// No picture for too long counts as a failure, whatever the engine still hopes for.
     private func guardStart() {
         calm()
-        watch = Task { [weak self, wait, patience] in
-            guard (try? await wait(patience)) != nil, !Task.isCancelled, let self, isSecond, !gone else { return }
-            giveUp("stalled")
+        guard monitored, wanted, !gone else { return }
+        watch = Task { [weak self, wait, patience, lastTime] in
+            guard (try? await wait(patience)) != nil, !Task.isCancelled, let self, self.wanted, !self.gone else { return }
+            if self.lastTime != lastTime { return self.guardStart() }
+            if self.isSecond { return self.giveUp("stalled") }
+            self.calm()
+            self.monitored = false
+            self.tells("System player stopped advancing", [:])
+            self.happened(.unreadable)
         }
     }
 

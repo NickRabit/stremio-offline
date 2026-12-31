@@ -26,23 +26,41 @@ export function writeDeviceFiles(on: boolean): void {
 
 /** The app opens the file and answers with an address of its own that the element can play. */
 export async function openDeviceFile(file: DeviceFile): Promise<string> {
-  const { address } = await handler()!.postMessage({ open: file });
-  if (typeof address !== "string" || !address.startsWith("http://127.0.0.1:")) throw new Error("no address");
-  return address;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const { address } = await Promise.race([
+      handler()!.postMessage({ open: file }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("device file did not open")), 15_000);
+      }),
+    ]);
+    if (typeof address !== "string" || !address.startsWith("http://127.0.0.1:")) throw new Error("no address");
+    return address;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export function closeDeviceFile(): void {
   void handler()?.postMessage({ close: true }).catch(() => undefined);
 }
 
-type StandingVideo = Pick<HTMLVideoElement, "paused" | "ended" | "currentTime">;
+type StandingVideo = Pick<HTMLVideoElement, "paused" | "ended" | "currentTime"> & { audioTracks?: { length: number } };
 
 /** The engine can stop giving data without the element ever calling it a failure. */
-export function watchStanding(video: StandingVideo, onStanding: () => void, patienceMs = 15_000): () => void {
+export function watchStanding(video: StandingVideo, onStanding: () => void, patienceMs = 15_000, onSilent?: () => void): () => void {
   const tick = 1_000;
-  let stood = 0;
+  let stood = 0, silent = 0;
   let last = video.currentTime;
   const timer = setInterval(() => {
+    if (onSilent && !video.paused && !video.ended && video.currentTime > last && video.audioTracks?.length === 0) {
+      silent += tick;
+      if (silent >= 5_000) {
+        clearInterval(timer);
+        onSilent();
+        return;
+      }
+    } else silent = 0;
     if (video.paused || video.ended || video.currentTime !== last) { stood = 0; last = video.currentTime; return; }
     stood += tick;
     if (stood < patienceMs) return;

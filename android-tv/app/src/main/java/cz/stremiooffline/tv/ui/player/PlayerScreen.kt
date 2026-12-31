@@ -7,6 +7,9 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.os.Build
 import android.os.PowerManager
 import android.view.Gravity
@@ -119,6 +122,7 @@ import cz.stremiooffline.tv.playback.absoluteCues
 import cz.stremiooffline.tv.playback.activeCue
 import cz.stremiooffline.tv.playback.browserCapabilities
 import cz.stremiooffline.tv.playback.detectCapabilities
+import cz.stremiooffline.tv.playback.speakerOutput
 import cz.stremiooffline.tv.playback.diagPath
 import cz.stremiooffline.tv.playback.introQueryOf
 import cz.stremiooffline.tv.playback.ChosenAudio
@@ -204,7 +208,8 @@ fun PlayerScreen(
   val lifecycle = LocalLifecycleOwner.current.lifecycle
   // The device's own decoders decide the routing and the labels; "Prefer server conversion" only
   // changes the lists the start sends, so the server treats the TV like a browser.
-  val capabilities = remember { detectCapabilities(context) }
+  var capabilities by remember { mutableStateOf(detectCapabilities(context)) }
+  var speakers by remember { mutableStateOf(speakerOutput(context)) }
   val startCapabilities = remember(capabilities) {
     if (TvPreferences(context).preferConversion) browserCapabilities(capabilities) else capabilities
   }
@@ -212,6 +217,7 @@ fun PlayerScreen(
   // scope rather than the one Compose cancels on dispose.
   val sessionScope = remember { CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) }
   val controller = remember(api) { PlaybackController(api, sessionScope, System::currentTimeMillis, capabilities, startCapabilities) }
+  SideEffect { controller.updateCapabilities(capabilities, startCapabilities) }
   // Interactive calls (a source switch, Try again) must die with the screen, so a late account read
   // can never start a session after the viewer left.
   val scope = rememberCoroutineScope()
@@ -1278,6 +1284,35 @@ fun PlayerScreen(
     onSource = { chooseSource(it) },
   )
 
+  val switchSound = { toggle: () -> Unit ->
+    // An answer not in the player yet names its own place; the picture still stands at the old one.
+    val snapshot = controller.state.value
+    val loaded = snapshot.url != null && seat.applied == snapshot.revision
+    if (loaded) controller.onPlayerPosition(exoPlayer.currentPosition / 1000.0)
+    playerStartAt = if (loaded) absolutePlayerPosition(exoPlayer.currentPosition, snapshot.streamStart) else null
+    startPaused = !wantsPlay
+    toggle()
+  }
+
+  DisposableEffect(context, exoPlayer) {
+    val manager = context.getSystemService(AudioManager::class.java)
+    val callback = object : AudioDeviceCallback() {
+      override fun onAudioDevicesAdded(devices: Array<out AudioDeviceInfo>) = refresh()
+      override fun onAudioDevicesRemoved(devices: Array<out AudioDeviceInfo>) = refresh()
+
+      private fun refresh() {
+        val next = detectCapabilities(context)
+        val pcm = speakerOutput(context)
+        if (next == capabilities && pcm == speakers) return
+        speakers = pcm
+        capabilities = next
+        switchSound { nightAudio.rebuild() }
+      }
+    }
+    manager.registerAudioDeviceCallback(callback, null)
+    onDispose { manager.unregisterAudioDeviceCallback(callback) }
+  }
+
   LaunchedEffect(exoPlayer, state.revision) {
     val url = state.url?.let(api::url) ?: return@LaunchedEffect
     if (url != loadedUrl) screenRate.match(state.playing?.frameRate)
@@ -1314,6 +1349,24 @@ fun PlayerScreen(
     applyTracks()
   }
 
+  LaunchedEffect(exoPlayer, state.revision, wantsPlay, resumed, state.error) {
+    if (!wantsPlay || !resumed || state.error != null || state.url == null || state.mode == PlaybackMode.Online) return@LaunchedEffect
+    val revision = state.revision
+    var last = exoPlayer.currentPosition
+    while (isActive) {
+      delay(15_000)
+      val current = controller.state.value
+      if (current.revision != revision || current.url?.let(api::url) != loadedUrl || current.error != null) break
+      val at = exoPlayer.currentPosition
+      if (!controller.movingOnServer && stalledPlayer(last, at, exoPlayer.playWhenReady,
+          exoPlayer.playbackSuppressionReason, exoPlayer.playbackState)) {
+        controller.onDecoderError(mapOf("reason" to "playback without progress", "positionMs" to at.toString()), container = true)
+        break
+      }
+      last = at
+    }
+  }
+
   // A subtitle the viewer picks ends a replay, and so does a skip the server refused or failed:
   // the playhead stayed where it was. trackRevision is not the signal, because every seek the
   // server answers for a playlist bumps it too.
@@ -1331,6 +1384,22 @@ fun PlayerScreen(
   DisposableEffect(exoPlayer) {
     // What the player still says about a stream the controller has already replaced is not news.
     fun outdated() = loadedUrl != controller.state.value.url?.let(api::url)
+    var refusedAudio: Int? = null
+    fun checkAudio() {
+      if (outdated() || exoPlayer.playbackState != Player.STATE_READY || controller.movingOnServer) return
+      val snapshot = controller.state.value
+      if (snapshot.error != null || snapshot.revision == refusedAudio || !snapshot.started) return
+      val missing = unplayedAudio(exoPlayer.currentTracks, snapshot.audioTracks.isNotEmpty()) ?: return
+      refusedAudio = snapshot.revision
+      val details = mapOf("tracks" to missing)
+      if (AppLog.allowWarn("audio:none")) {
+        AppLog.warn("No playable audio track", details)
+        scope.launch { api.clientLog("WARN", "No playable audio track", details) }
+      }
+      if (!exoPlayer.playWhenReady) startPaused = true
+      controller.onDecoderError(details)
+    }
+
     val listener = object : Player.Listener {
       override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
         wantsPlay = playWhenReady
@@ -1344,6 +1413,7 @@ fun PlayerScreen(
       override fun onPlaybackStateChanged(playbackState: Int) {
         if (playbackState == Player.STATE_READY) {
           controller.onPlayerReady()
+          checkAudio()
           if (exoPlayer.duration != C.TIME_UNSET) controller.onOnlineDuration(exoPlayer.duration / 1000.0)
         }
         if (playbackState == Player.STATE_ENDED) {
@@ -1357,10 +1427,7 @@ fun PlayerScreen(
       override fun onTracksChanged(tracks: Tracks) {
         if (!outdated()) controller.nameOnlineTracks(tracks)
         applyTracks()
-        val unplayed = unplayedAudio(tracks) ?: return
-        if (!AppLog.allowWarn("audio:none")) return
-        AppLog.warn("No playable audio track", mapOf("tracks" to unplayed))
-        scope.launch { api.clientLog("WARN", "No playable audio track", mapOf("tracks" to unplayed)) }
+        checkAudio()
       }
 
       override fun onRenderedFirstFrame() {
@@ -1374,7 +1441,10 @@ fun PlayerScreen(
         when {
           isShortLibraryRead(error, currentTarget.path, controller.state.value.mode) ->
             controller.onDecoderError(details, container = true)
-          isDecoderError(error) -> controller.onDecoderError(details, isContainerError(error))
+          isDecoderError(error) -> {
+            if (!exoPlayer.playWhenReady) startPaused = true
+            controller.onDecoderError(details, isContainerError(error))
+          }
           isMediaLost(error) -> {
             // A viewer who paused, or a screensaver, keeps the picture still through the restart.
             if (!exoPlayer.playWhenReady) startPaused = true
@@ -1859,15 +1929,6 @@ fun PlayerScreen(
       }
 
       if (tracksOpen && state.error == null) {
-        // Either switch rebuilds the player, which then starts where this one stood.
-        val switchSound = { toggle: () -> Unit ->
-          // An answer not in the player yet names its own place; the picture still stands at the old one.
-          val loaded = seat.applied == controller.state.value.revision
-          if (loaded) controller.onPlayerPosition(exoPlayer.currentPosition / 1000.0)
-          playerStartAt = if (loaded) absolutePlayerPosition(exoPlayer.currentPosition, state.streamStart) else null
-          startPaused = !wantsPlay
-          toggle()
-        }
         PlayerTracksPanel(
           audioTracks = state.audioTracks,
           audioTrackIndex = state.audioTrackIndex,
@@ -2182,9 +2243,10 @@ internal fun buildExoPlayer(context: Context, http: okhttp3.OkHttpClient, nightA
  * The audio tracks, when the source has some and the device can play none of them, so the
  * picture runs silent with no error. Null while any audio track plays or could play.
  */
-internal fun unplayedAudio(tracks: Tracks): String? {
+internal fun unplayedAudio(tracks: Tracks, expected: Boolean = false): String? {
   val audio = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
-  if (audio.isEmpty() || audio.any { it.isSelected || it.isSupported }) return null
+  if (audio.isEmpty()) return "missing".takeIf { expected && tracks.isTypeSelected(C.TRACK_TYPE_VIDEO) }
+  if (audio.any { it.isSelected || it.isSupported }) return null
   return audio.flatMap { group ->
     (0 until group.length).map { i ->
       val format = group.getTrackFormat(i)
@@ -2194,6 +2256,10 @@ internal fun unplayedAudio(tracks: Tracks): String? {
     }
   }.joinToString("; ")
 }
+
+internal fun stalledPlayer(previous: Long, now: Long, wants: Boolean, suppression: Int, state: Int): Boolean =
+  previous == now && wants && suppression == Player.PLAYBACK_SUPPRESSION_REASON_NONE &&
+    (state == Player.STATE_BUFFERING || state == Player.STATE_READY)
 
 internal fun enabledNightAudio(processor: NightAudioProcessor?): NightAudioProcessor? =
   processor?.takeIf { it.enabled }
@@ -2237,6 +2303,8 @@ internal fun playbackErrorText(error: PlaybackError): Int = when ((error as? Pla
 // A container the player cannot parse is handed to the server like a codec it cannot decode:
 // ffmpeg rewrites a damaged or unusual file that ExoPlayer's extractors refuse.
 internal fun isDecoderError(error: PlaybackException): Boolean = isContainerError(error) || error.errorCode in setOf(
+  PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
+  PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
   PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
   PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
   PlaybackException.ERROR_CODE_DECODING_FAILED,

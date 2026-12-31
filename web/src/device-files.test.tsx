@@ -41,6 +41,27 @@ describe("files the app opens itself", () => {
     await expect(openDeviceFile(file)).rejects.toThrow();
   });
 
+  it("times out even before the device has returned an address", async () => {
+    vi.useFakeTimers();
+    insideTheApp(new Promise(() => {}));
+    const result = expect(openDeviceFile({ url: "/film", at: 0, sound: 0, sounds: 1 })).rejects.toThrow("did not open");
+    await vi.advanceTimersByTimeAsync(15_000);
+    await result;
+  });
+
+  it("requires sustained missing audio while the video advances", () => {
+    vi.useFakeTimers();
+    const video = { paused: false, ended: false, currentTime: 0, audioTracks: { length: 0 } };
+    const silent = vi.fn();
+    watchStanding(video, vi.fn(), 15_000, silent);
+    for (let n = 1; n <= 10; n++) {
+      video.currentTime = n;
+      video.audioTracks.length = n === 5 ? 1 : 0;
+      vi.advanceTimersByTime(1000);
+      expect(silent).toHaveBeenCalledTimes(n === 10 ? 1 : 0);
+    }
+  });
+
   it("are given up when the picture stands while it should play", () => {
     vi.useFakeTimers();
     const video = { paused: false, ended: false, currentTime: 0 };
