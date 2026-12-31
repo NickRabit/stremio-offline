@@ -62,6 +62,9 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.Loader
 import androidx.media3.session.MediaSession
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -1292,7 +1295,9 @@ fun PlayerScreen(
           HlsMediaSource.Factory(factory).setAllowChunklessPreparation(true).createMediaSource(MediaItem.fromUri(url))
         )
       } else {
-        exoPlayer.setMediaItem(MediaItem.fromUri(url))
+        val item = MediaItem.Builder().setUri(url)
+        if (currentTarget.path != null && state.mode == PlaybackMode.Direct) item.setTag(LibraryReadPolicy)
+        exoPlayer.setMediaItem(item.build())
       }
       // The preference has to be in place before the first selection, which `prepare` starts.
       applyTracks()
@@ -2157,10 +2162,18 @@ internal fun buildExoPlayer(context: Context, http: okhttp3.OkHttpClient, nightA
       ),
     )
   }
+  val data = OkHttpDataSource.Factory(http)
+  val standard = DefaultMediaSourceFactory(data)
+  val library = DefaultMediaSourceFactory(data).setLoadErrorHandlingPolicy(LibraryReadPolicy)
+  val sources = object : MediaSource.Factory by standard {
+    override fun createMediaSource(mediaItem: MediaItem): MediaSource =
+      if (mediaItem.localConfiguration?.tag === LibraryReadPolicy) library.createMediaSource(mediaItem)
+      else standard.createMediaSource(mediaItem)
+  }
   return ExoPlayer.Builder(context)
     .setRenderersFactory(renderers)
     .setTrackSelector(ChosenAudioTrackSelector(context))
-    .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(http)))
+    .setMediaSourceFactory(sources)
     .setLoadControl(DefaultLoadControl.Builder().setTargetBufferBytes(targetBufferBytes).build())
     .build()
 }
@@ -2243,6 +2256,12 @@ internal fun isContainerError(error: PlaybackException): Boolean =
     PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
     PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
   )
+
+// Retrying a short MKV read can spend tens of seconds skipping the same missing bytes.
+internal object LibraryReadPolicy : DefaultLoadErrorHandlingPolicy() {
+  override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long =
+    if (info.exception is java.io.EOFException) C.TIME_UNSET else super.getRetryDelayMsFor(info)
+}
 
 internal fun isShortLibraryRead(error: PlaybackException, path: String?, mode: PlaybackMode): Boolean =
   path != null && mode == PlaybackMode.Direct &&
