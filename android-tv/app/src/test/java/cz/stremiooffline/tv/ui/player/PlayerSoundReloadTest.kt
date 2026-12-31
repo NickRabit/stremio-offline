@@ -15,8 +15,10 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.util.Clock
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.drm.DrmSessionManagerProvider
 import androidx.media3.exoplayer.source.MediaSource
@@ -64,6 +66,7 @@ class PlayerSoundReloadTest {
   }
 
   private val players = mutableListOf<ExoPlayer>()
+  private var audible = false
   private var leftAt = 0L
   private val startedAt = mutableListOf<Long>()
 
@@ -71,9 +74,14 @@ class PlayerSoundReloadTest {
   private fun build(context: Context): ExoPlayer {
     players.lastOrNull()?.let { leftAt = it.currentPosition }
     startedAt.clear()
-    return TestExoPlayerBuilder(context).setMediaSourceFactory(FakeMedia()).build().also { player ->
+    // A self-advancing FakeClock can leave the playback thread buffering while the main looper waits.
+    return TestExoPlayerBuilder(context).setClock(Clock.DEFAULT).setMediaSourceFactory(FakeMedia()).build().also { player ->
       players += player
       player.addListener(object : Player.Listener {
+        override fun onEvents(player: Player, events: Player.Events) {
+          audible = player.playbackState == Player.STATE_READY && player.currentTracks.isTypeSelected(C.TRACK_TYPE_AUDIO)
+        }
+
         override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
           if (reason == Player.DISCONTINUITY_REASON_SEEK) startedAt += new.positionMs
         }
@@ -124,10 +132,10 @@ class PlayerSoundReloadTest {
       audioTracks = listOf(Json.parseToJsonElement("""{"index":0,"codec":"aac"}""").jsonObject),
     )
     mount(api)
-    advanceUntil { api.escalatedTimes.isNotEmpty() }
-    advanceUntil {
-      val player = players.single()
-      player.playbackState == Player.STATE_READY && player.currentTracks.isTypeSelected(androidx.media3.common.C.TRACK_TYPE_AUDIO)
+    // The playback thread runs independently of the simulated Compose clock.
+    compose.waitUntil(5_000) {
+      shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
+      audible
     }
     assertEquals(1, api.escalatedTimes.size)
   }
