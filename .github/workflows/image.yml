@@ -430,7 +430,7 @@ jobs:
           docker buildx imagetools inspect "$DOCKER_IMAGE:$COMMIT" --raw > "$RUNNER_TEMP/published.json"
           node scripts/image-scan-gate.mjs same-digest "$RUNNER_TEMP/published.json" "$INDEX_DIGEST"
       - name: Update Docker Hub description
-        uses: peter-evans/dockerhub-description@1b9a80c056b620d92cedb9d9b5a223409c68ddfa # v5.0.0
+        uses: peter-evans/dockerhub-description@19aa72802ae6730a0c3106ae5a7927a91d2177d4 # v5.0.1
         with:
           username: nickrabit
           password: ${{ secrets.DOCKER_TOKEN }}
