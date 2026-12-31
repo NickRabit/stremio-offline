@@ -1,10 +1,15 @@
 package cz.stremiooffline.tv.ui.player
 
 import android.net.Uri
+import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.source.LoadEventInfo
+import androidx.media3.exoplayer.source.MediaLoadData
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.Loader
+import cz.stremiooffline.tv.playback.PlaybackMode
 import java.io.IOException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -17,6 +22,26 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class PlayerErrorDetailsTest {
+
+  @Test
+  fun `a library extractor EOF goes straight to repacking but transport failures still retry`() {
+    fun delay(error: IOException) = LibraryReadPolicy.getRetryDelayMsFor(
+      LoadErrorHandlingPolicy.LoadErrorInfo(LoadEventInfo(1, DataSpec(Uri.EMPTY), 0), MediaLoadData(C.DATA_TYPE_MEDIA), error, 1),
+    )
+    assertEquals(C.TIME_UNSET, delay(java.io.EOFException()))
+    assertTrue(delay(IOException("connection reset")) >= 0)
+    assertTrue(delay(IOException(java.io.EOFException())) >= 0)
+  }
+
+  @Test
+  fun `only a short direct library read requests repacking`() {
+    val error = PlaybackException("load", IOException(java.io.EOFException()), PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
+    assertTrue(isShortLibraryRead(error, "episode.mkv", PlaybackMode.Direct))
+    assertFalse(isShortLibraryRead(error, null, PlaybackMode.Direct))
+    assertFalse(isShortLibraryRead(error, "episode.mkv", PlaybackMode.Online))
+    val reset = PlaybackException("load", IOException("reset"), PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
+    assertFalse(isShortLibraryRead(reset, "episode.mkv", PlaybackMode.Direct))
+  }
 
   @Test
   fun `an HTTP response code and error code reach the player log details`() {

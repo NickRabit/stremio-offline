@@ -39,6 +39,7 @@ internal fun asEac3FiveOne(format: Format): Format =
 @OptIn(UnstableApi::class)
 class Eac3LayoutAudioSink(
   sink: AudioSink,
+  private val pcmOnly: Boolean = false,
   /** Every bitstream the sink is configured for: the source's format and the one sent. */
   private val onBitstream: (source: Format, sent: Format) -> Unit = { _, _ -> },
 ) : ForwardingAudioSink(sink) {
@@ -50,10 +51,15 @@ class Eac3LayoutAudioSink(
     }
 
   override fun supportsFormat(format: Format): Boolean =
-    fiveOneLayout(format) != null || super.supportsFormat(format)
+    if (pcmOnly && format.sampleMimeType != MimeTypes.AUDIO_RAW) false
+    else fiveOneLayout(format) != null || super.supportsFormat(format)
 
   override fun getFormatSupport(format: Format): Int =
-    if (fiveOneLayout(format) != null) AudioSink.SINK_FORMAT_SUPPORTED_DIRECTLY else super.getFormatSupport(format)
+    when {
+      pcmOnly && format.sampleMimeType != MimeTypes.AUDIO_RAW -> AudioSink.SINK_FORMAT_UNSUPPORTED
+      fiveOneLayout(format) != null -> AudioSink.SINK_FORMAT_SUPPORTED_DIRECTLY
+      else -> super.getFormatSupport(format)
+    }
 
   @Suppress("DEPRECATION")
   override fun configure(audioSinkConfig: AudioSink.AudioSinkConfig) {
@@ -90,6 +96,6 @@ class TvRenderersFactory(
       .setEnableFloatOutput(enableFloatOutput)
       .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParameters)
     nightAudio?.let { builder.setAudioProcessors(arrayOf<AudioProcessor>(it)) }
-    return Eac3LayoutAudioSink(builder.build(), onBitstream)
+    return Eac3LayoutAudioSink(builder.build(), speakerOutput(context), onBitstream)
   }
 }

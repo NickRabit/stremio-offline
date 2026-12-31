@@ -62,6 +62,9 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.Loader
 import androidx.media3.session.MediaSession
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -1292,7 +1295,9 @@ fun PlayerScreen(
           HlsMediaSource.Factory(factory).setAllowChunklessPreparation(true).createMediaSource(MediaItem.fromUri(url))
         )
       } else {
-        exoPlayer.setMediaItem(MediaItem.fromUri(url))
+        val item = MediaItem.Builder().setUri(url)
+        if (currentTarget.path != null && state.mode == PlaybackMode.Direct) item.setTag(LibraryReadPolicy)
+        exoPlayer.setMediaItem(item.build())
       }
       // The preference has to be in place before the first selection, which `prepare` starts.
       applyTracks()
@@ -1358,11 +1363,17 @@ fun PlayerScreen(
         scope.launch { api.clientLog("WARN", "No playable audio track", mapOf("tracks" to unplayed)) }
       }
 
+      override fun onRenderedFirstFrame() {
+        if (!outdated()) AppLog.info("First video frame", mapOf("positionMs" to exoPlayer.currentPosition.toString()))
+      }
+
       override fun onPlayerError(error: PlaybackException) {
         if (outdated()) return
         val details = playerErrorDetails(error, controller.position.toLong())
         if (controller.onOnlineError(error, details)) return
         when {
+          isShortLibraryRead(error, currentTarget.path, controller.state.value.mode) ->
+            controller.onDecoderError(details, container = true)
           isDecoderError(error) -> controller.onDecoderError(details, isContainerError(error))
           isMediaLost(error) -> {
             // A viewer who paused, or a screensaver, keeps the picture still through the restart.
@@ -2151,10 +2162,18 @@ internal fun buildExoPlayer(context: Context, http: okhttp3.OkHttpClient, nightA
       ),
     )
   }
+  val data = OkHttpDataSource.Factory(http)
+  val standard = DefaultMediaSourceFactory(data)
+  val library = DefaultMediaSourceFactory(data).setLoadErrorHandlingPolicy(LibraryReadPolicy)
+  val sources = object : MediaSource.Factory by standard {
+    override fun createMediaSource(mediaItem: MediaItem): MediaSource =
+      if (mediaItem.localConfiguration?.tag === LibraryReadPolicy) library.createMediaSource(mediaItem)
+      else standard.createMediaSource(mediaItem)
+  }
   return ExoPlayer.Builder(context)
     .setRenderersFactory(renderers)
     .setTrackSelector(ChosenAudioTrackSelector(context))
-    .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(http)))
+    .setMediaSourceFactory(sources)
     .setLoadControl(DefaultLoadControl.Builder().setTargetBufferBytes(targetBufferBytes).build())
     .build()
 }
@@ -2237,6 +2256,16 @@ internal fun isContainerError(error: PlaybackException): Boolean =
     PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
     PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
   )
+
+// Retrying a short MKV read can spend tens of seconds skipping the same missing bytes.
+internal object LibraryReadPolicy : DefaultLoadErrorHandlingPolicy() {
+  override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long =
+    if (info.exception is java.io.EOFException) C.TIME_UNSET else super.getRetryDelayMsFor(info)
+}
+
+internal fun isShortLibraryRead(error: PlaybackException, path: String?, mode: PlaybackMode): Boolean =
+  path != null && mode == PlaybackMode.Direct &&
+    error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED && rootCause(error) is java.io.EOFException
 
 private fun extractorThrew(error: PlaybackException): Boolean =
   generateSequence<Throwable>(error) { it.cause }.take(8)
