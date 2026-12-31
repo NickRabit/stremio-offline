@@ -440,6 +440,7 @@ export const ptBR: Catalog = {
   "player.playbackFailed": "Falha na reprodução: {details} ({type})",
   "player.sourceStoppedEarly": "A fonte parou de enviar o filme antes do fim.",
   "player.slowSource": "O carregamento está demorando mais que o normal.",
+  "player.serverTooSlow": "O servidor não consegue converter este filme rápido o bastante.",
   "player.chooseOtherSource": "Escolher outra fonte",
   "player.noHls": "Este navegador não pode reproduzir HLS.",
   "player.browserRefused": "O navegador não conseguiu reproduzir esta transmissão.",

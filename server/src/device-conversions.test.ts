@@ -14,6 +14,19 @@ const all = Buffer.from(Uint8Array.from({ length: ${LENGTH} }, (_, index) => (in
 process.stdout.write(all, () => process.exit(Number(process.argv[1] ?? 0)));
 `;
 
+const box = (type: string, body: Buffer) => {
+  const head = Buffer.alloc(8);
+  head.writeUInt32BE(body.length + 8);
+  head.write(type, 4, "latin1");
+  return Buffer.concat([head, body]);
+};
+/** The beginning of an MP4 whose picture goes by this name. */
+const mp4Header = (name: string) => Buffer.concat([
+  box("ftyp", Buffer.from("iso5")),
+  ["stbl", "minf", "mdia", "trak", "moov"].reduce((inside, type) => box(type, inside),
+    box("stsd", Buffer.concat([Buffer.alloc(8), box(name, Buffer.alloc(8))]))),
+]);
+
 /** A device that takes the file and may walk away after some of it. */
 class Device extends Writable {
   got: Buffer[] = [];
@@ -61,6 +74,15 @@ test("a copy is filled up to the promised length with a box players skip", async
   whole(device.bytes);
   assert.equal(at.slots.full, false);
   assert.equal(at.conversions.holds("a", 0), false);
+});
+
+test("the picture goes out under the name a phone plays, at the same length", async () => {
+  const script = `process.stdout.write(Buffer.from("${mp4Header("hev1").toString("base64")}", "base64"))`;
+  const at = bench({ spawn: () => spawn(process.execPath, ["-e", script], { stdio: ["ignore", "pipe", "pipe"] }) });
+  const device = new Device();
+  assert.equal(await at.send("a", device, 0, await at.start()), "done");
+  assert.equal(device.length, TOTAL);
+  assert.ok(device.bytes.subarray(0, mp4Header("hvc1").length).equals(mp4Header("hvc1")));
 });
 
 test("a device that lost its connection goes on with the same conversion", async () => {

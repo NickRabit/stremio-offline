@@ -11,7 +11,7 @@ import { internalUrl } from "./internal-url.js";
 import { log } from "./logger.js";
 import { ConversionMonitor, sourcePace } from "./conversion-pace.js";
 import { FirstFrameReader, firstFrameArgs } from "./first-frame.js";
-import { hideEmptySampleTables } from "./init-segment.js";
+import { HEVC_COPY_TAG, readyInit } from "./init-segment.js";
 import { pickByLanguage } from "./language.js";
 import { ffmpegPath, killMediaChild, mediaChildSuspended, mediaStopping, resumeMediaChild, runMedia, suspendMediaChild, trackMedia } from "./media-tools.js";
 import { playlistArgs, probe, type MediaInfo, type Track } from "./probe.js";
@@ -189,6 +189,8 @@ const layoutWithin = (channels: number | undefined, limit: number) =>
 
 /** A native client is one that declares containers; a browser declares only booleans. */
 const native = (caps: ClientCapabilities) => Array.isArray(caps.containers);
+/** Only the player of a web page: televisions name their containers, the phone apps the engine beside it. */
+export const webPlayerOnly = (caps: ClientCapabilities) => !native(caps) && !caps.engine;
 
 export interface PlaybackOptions {
   audioLanguage?: string;
@@ -211,6 +213,9 @@ export interface PlaybackOptions {
   limit?: RemoteQualityTier;
   /** Whether the start request came from away; carried for the start log. */
   away?: boolean;
+  /** The same film in the same browser: a copy it refused at its start is not tried again for a while.
+   *  Never given for a client with a player of its own, which takes what a browser may refuse. */
+  copyKey?: string;
   /** Told the session's id before a conversion opens the source, long before the start answers. */
   onSession?: (id: string) => void;
 }
@@ -273,6 +278,8 @@ export interface PlaybackStatus {
   /** Whether the server has hardware encoding, as the capability probe found it by now: a session
    *  that began while the probe was still running was described without it. */
   acceleration: boolean;
+  /** The server falls behind over reading a large picture, which a lower quality leaves as costly. */
+  tooHeavy?: boolean;
 }
 
 export function shortConversion(reached: number | undefined, expected: number | undefined): boolean {
@@ -396,6 +403,7 @@ interface Session {
   retired?: { generation: number; directory: string; until: number };
   /** The client refused the copied stream, so this session must never copy again. */
   copyRejected?: boolean;
+  copyKey?: string;
   /** An MP4 whose media is split into many top-level boxes: a browser never opens it as it is. */
   splitLayout?: boolean;
   /** The direct file is one only the second engine of the client opens. */
@@ -449,6 +457,14 @@ const isHeavySource = (video?: MediaInfo["video"]): boolean => {
   return video.codec === "hevc" || video.codec === "av1" || video.codec === "vp9"
     || /p1[02](le|be)$/i.test(video.pixelFormat ?? "") || (video.height ?? 0) > 1080;
 };
+
+const largePicture = (video?: MediaInfo["video"]): boolean => (video?.height ?? 0) > 1080 || (video?.width ?? 0) > 1920;
+
+/** How long a copy refused by a browser is not tried on it again, and how many are remembered. */
+const REFUSED_COPY_MS = 6 * 60 * 60_000;
+const REFUSED_COPIES = 500;
+/** A refusal this close to the start is one of the copy itself, not of a place inside the film. */
+const REFUSED_AT_START_S = 3;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -1183,7 +1199,7 @@ export class PlaybackManager {
       id, stream, capabilities, info, mode: "direct", generation: 0, offset: 0, hardware: false,
       audioTrack, subtitleTrack, requestedQuality, limit, quality,
       startedAt: Date.now(), lastAccess: Date.now(), operations: new SerialOperations(), stopped: false, claimed: false, suspendedMs: 0,
-      accountUserId,
+      accountUserId, copyKey: options.copyKey,
     };
     this.sessions.set(id, session);
     options.onSession?.(id);
@@ -1217,6 +1233,8 @@ export class PlaybackManager {
       }
 
       this.reserveConversion(session);
+      // Only where a copy would come: the file itself may still play as it is.
+      if (this.copyWasRefused(options.copyKey)) session.copyRejected = true;
       const plan = this.plan(session);
       session.mode = plan.copyVideo ? "remux" : "transcode";
       const limit = info?.duration ? Math.max(0, info.duration - 2) : Number.POSITIVE_INFINITY;
@@ -1270,10 +1288,33 @@ export class PlaybackManager {
     const acceleration = this.hasAcceleration();
     if (session.mode === "direct") return { generation: session.generation, conversion: "direct", acceleration };
     const ending = session.ending?.generation === session.generation ? session.ending : undefined;
-    if (!ending) return { generation: session.generation, conversion: "running", acceleration };
+    if (!ending) return { generation: session.generation, conversion: "running", acceleration, ...(this.tooHeavy(session) ? { tooHeavy: true } : {}) };
     if (ending.failed) return { generation: session.generation, conversion: "failed", reached: ending.reached, acceleration };
     if (!ending.short) return { generation: session.generation, conversion: "complete", acceleration };
     return { generation: session.generation, conversion: "short", reached: ending.reached, acceleration };
+  }
+
+  /** Four fifths of the processor time of a 4K HEVC conversion goes into reading the picture, and that
+   *  stays the same at 1080p or 720p. Only a graphics card that reads it too changes that. */
+  private tooHeavy(session: Session): boolean {
+    const video = session.info?.video;
+    if (session.mode !== "transcode" || !isHeavySource(video) || !largePicture(video)) return false;
+    const accel = session.hardware ? this.accelerator() : null;
+    if (accel === "videotoolbox" || (accel === "mediafoundation" && this.mediafoundationHardware) || (accel === "vaapi" && this.vaapiScaling)) return false;
+    return this.pace(session.id)?.likelyCause === "ffmpeg";
+  }
+
+  private refusedCopies = new Map<string, number>();
+
+  private copyWasRefused(key: string | undefined): boolean {
+    return key !== undefined && Date.now() - (this.refusedCopies.get(key) ?? -Infinity) < REFUSED_COPY_MS;
+  }
+
+  private rememberRefusedCopy(session: Session, time: number): void {
+    if (!session.copyKey || session.mode !== "remux" || Math.abs(time - session.offset) > REFUSED_AT_START_S) return;
+    this.refusedCopies.delete(session.copyKey);
+    this.refusedCopies.set(session.copyKey, Date.now());
+    if (this.refusedCopies.size > REFUSED_COPIES) this.refusedCopies.delete(this.refusedCopies.keys().next().value!);
   }
 
   private hasAcceleration(): boolean {
@@ -1308,6 +1349,7 @@ export class PlaybackManager {
         return this.restart(session, time, "Direct play never started, converting instead", false, restore);
       }
       const first = !session.copyRejected;
+      if (first) this.rememberRefusedCopy(session, time);
       session.copyRejected = true;
       return this.restart(session, time, first ? "Copy refused by the client, transcoding instead" : "Playback restarted after another decode error", false, restore);
     });
@@ -2607,7 +2649,7 @@ export class PlaybackManager {
     const output = await waitForHlsOutput(directory, () => finished, () => session.stopped, undefined, wanted).finally(() => clearTimeout(slow));
     // Before the check below, which has to see a session closed while this ran.
     if (output !== undefined) {
-      await hideEmptySampleTables(path.join(directory, "init.mp4"))
+      await readyInit(path.join(directory, "init.mp4"))
         .catch((error) => log("WARN", "The init segment could not be checked", { id: session.id, reason: error instanceof Error ? error.message : String(error) }));
     }
     if (session.stopped) {
@@ -2729,9 +2771,8 @@ export class PlaybackManager {
 
     if (copyVideo) {
       args.push("-c:v", "copy");
-      // Safari plays HEVC in fMP4 only under the hvc1 tag; with the default hev1 it refuses the stream.
       if (sourceVideo === "hevc") {
-        args.push("-tag:v", "hvc1");
+        args.push(...HEVC_COPY_TAG);
         // Not the dvcC/dvvC box with it, whatever the source carries: a segment that announces
         // Dolby Vision comes back from the browser as "SourceBuffer error" and never plays.
         // The picture underneath is ordinary HEVC, and that is what the player is given --

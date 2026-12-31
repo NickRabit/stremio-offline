@@ -1,4 +1,4 @@
-import { createServer } from "node:http";
+import { createServer, get, type IncomingMessage } from "node:http";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
@@ -635,6 +635,19 @@ test("fit apple refuses a source that an iPhone cannot play", async (t) => {
 });
 
 // The fake FFmpeg below is a #! script, which Windows cannot start.
+const box = (type: string, body: Buffer) => {
+  const head = Buffer.alloc(8);
+  head.writeUInt32BE(body.length + 8);
+  head.write(type, 4, "latin1");
+  return Buffer.concat([head, body]);
+};
+/** The beginning of an MP4 whose picture goes by this name. */
+const mp4Header = (name: string) => Buffer.concat([
+  box("ftyp", Buffer.from("iso5")),
+  ["stbl", "minf", "mdia", "trak", "moov"].reduce((inside, type) => box(type, inside),
+    box("stsd", Buffer.concat([Buffer.alloc(8), box(name, Buffer.alloc(8))]))),
+]);
+
 const FAKE_FFMPEG_UNSUPPORTED = process.platform === "win32" ? "a #! script is not an executable on Windows" : false;
 
 test("a device HLS transfer gives FFmpeg only an internal proxied URL and releases its claim", { skip: FAKE_FFMPEG_UNSUPPORTED }, async (t) => {
@@ -751,6 +764,7 @@ test("a fit conversion streams one MP4 without a length, ignores ranges, and its
 import { appendFileSync } from "node:fs";
 const args = process.argv.slice(2);
 appendFileSync(process.env.FAKE_FFMPEG_LOG, JSON.stringify(args) + "\\n");
+process.stdout.write(Buffer.from("${mp4Header("hev1").toString("base64")}", "base64"));
 process.stdout.write("converted");
 `, { mode: 0o755 });
   const previousFfmpeg = process.env.FFMPEG_PATH;
@@ -800,7 +814,7 @@ process.stdout.write("converted");
   assert.equal(response.headers.get("content-type"), "video/mp4");
   assert.equal(response.headers.get("content-length"), null);
   assert.equal(response.headers.get("content-range"), null);
-  assert.equal(await response.text(), "converted");
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), Buffer.concat([mp4Header("hvc1"), Buffer.from("converted")]), "a phone plays HEVC only as hvc1");
   await settle();
   assert.equal(harness.transfers.list({ id: ADA_ID, role: "admin" })[0]?.app, true, "the app lists its own films itself");
 
@@ -811,13 +825,53 @@ process.stdout.write("converted");
   const input = args[args.indexOf("-i") + 1]!;
   assert.equal(path.isAbsolute(input), true);
   assert.deepEqual(args.slice(args.indexOf("-f"), args.indexOf("-f") + 4), ["-f", "matroska", "-protocol_whitelist", "file,pipe"]);
-  assert.equal(args[args.indexOf("-tag:v") + 1], "hvc1");
+  assert.equal(args[args.indexOf("-tag:v") + 1], "hev1");
   assert.equal(args[args.indexOf("-map") + 1], "0:v:0");
   assert.ok(args.includes("0:a:1"));
   assert.equal(args[args.indexOf("-b:a:0") + 1], "448k");
   assert.equal(args[args.indexOf("-c:s") + 1], "mov_text");
   assert.ok(args.includes("language=cs"));
   assert.equal(args.at(-1), "pipe:1");
+});
+
+test("a device that stops reading and leaves gives its conversion back", { skip: FAKE_FFMPEG_UNSUPPORTED }, async (t) => {
+  const harness = await mount({ source: { url: "http://127.0.0.1:1/private/master.m3u8" } });
+  t.after(harness.close);
+  const directory = await mkdtemp(path.join(tmpdir(), "device-ffmpeg-left-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const ffmpeg = path.join(directory, "ffmpeg");
+  const inputFile = path.join(directory, "input");
+  await writeFile(ffmpeg, `#!/usr/bin/env node
+import { writeFileSync } from "node:fs";
+const args = process.argv.slice(2);
+if (args.includes("-h")) {
+  process.stdout.write("extension_picky");
+  process.exit(0);
+}
+writeFileSync(${JSON.stringify(inputFile)}, args[args.indexOf("-i") + 1]);
+const more = () => { while (process.stdout.write(Buffer.alloc(1024 * 1024))); process.stdout.once("drain", more); };
+more();
+`, { mode: 0o755 });
+  const previous = { FFMPEG_PATH: process.env.FFMPEG_PATH, ALLOW_PRIVATE_ADDONS: process.env.ALLOW_PRIVATE_ADDONS };
+  Object.assign(process.env, { FFMPEG_PATH: ffmpeg, ALLOW_PRIVATE_ADDONS: "1" });
+  t.after(() => {
+    for (const [name, value] of Object.entries(previous)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+  });
+
+  const minted = await api(harness.base, "/api/device-download", { method: "POST", user: "bob", body: { title: "Movie" } });
+  const { url } = await minted.json() as { url: string };
+  const request = get(`${harness.base}${url}`, { headers: { "x-user": "bob" } });
+  request.on("error", () => undefined);
+  const [response] = await once(request, "response") as [IncomingMessage];
+  response.on("error", () => undefined);
+  response.pause();
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  const resourceId = new URL(await readFile(inputFile, "utf8")).pathname.split("/").pop()!;
+  assert.ok(mediaResources.get(resourceId, undefined, "media", true));
+  request.destroy();
+  const held = () => { try { return Boolean(mediaResources.get(resourceId, undefined, "media", true)); } catch { return false; } };
+  for (let attempt = 0; attempt < 100 && held(); attempt += 1) await settle();
+  assert.equal(held(), false);
 });
 
 test("a conversion of a known length goes on from the byte the phone has, and starts over for a changed file", { skip: FAKE_FFMPEG_UNSUPPORTED }, async (t) => {

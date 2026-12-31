@@ -2479,6 +2479,7 @@
 "player_segment_intro": "Czołówka",
 "player_segment_outro": "Napisy końcowe",
 "player_segment_recap": "Podsumowanie",
+"player_server_too_slow": "Serwer nie nadąża z konwersją tego filmu.",
 "player_settings": "Ustawienia odtwarzania",
 "player_settings_back": "Wróć do ustawień odtwarzania",
 "player_show_subtitles": "Pokaż napisy",

@@ -2337,6 +2337,7 @@
 "player_segment_intro": "Intro",
 "player_segment_outro": "Credits",
 "player_segment_recap": "Recap",
+"player_server_too_slow": "The server cannot convert this film fast enough.",
 "player_settings": "Playback settings",
 "player_settings_back": "Back to playback settings",
 "player_show_subtitles": "Show subtitles",

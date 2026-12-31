@@ -8,8 +8,9 @@ import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { hideEmptySampleTables } from "./init-segment.js";
+import { HeaderRenamer, readyInit } from "./init-segment.js";
 import { ffmpegPath } from "./media-tools.js";
 import { PlaybackManager, SerialOperations } from "./playback.js";
 
@@ -83,6 +84,26 @@ test("an MP4 that marks its disposable pictures is handed over without an empty 
   assert.equal(init.includes("sdtp"), false);
 });
 
+const pictures = async (file: string) => {
+  const { stdout } = await run(ffmpegPath(), ["-v", "error", "-i", file, "-map", "0:v:0", "-fps_mode", "passthrough", "-f", "framemd5", "-"]);
+  return stdout.split("\n").filter((line) => line && !line.startsWith("#")).map((line) => line.split(",").at(-1)!.trim());
+};
+
+/** The second half of this film has other picture parameters (x265 `signhide`) under the same number, as
+ *  encoders that tune them for each scene write. FFmpeg 9.1 leaves them out of a copy named `hvc1`. */
+test("a film that changes its picture parameters on the way is copied with all of them", needs("aac"), async (t) => {
+  const dir = await workDir(t);
+  const file = fileURLToPath(new URL("../test-fixtures/hevc-changing-parameters.mkv", import.meta.url));
+  const { directory, exitCode } = await convert(t, dir, file, "matroska,webm", "hevc");
+  assert.equal(exitCode, 0);
+  const original = await pictures(file);
+  assert.ok(original.length > 70, `only ${original.length} pictures in the source`);
+  assert.deepEqual(await pictures(path.join(directory, "index-0.m3u8")), original);
+  const init = await readFile(path.join(directory, "init.mp4"));
+  assert.ok(init.includes("hvc1"), "Safari plays HEVC only under this name");
+  assert.equal(init.includes("hev1"), false);
+});
+
 const box = (type: string, ...content: Buffer[]) => {
   const body = Buffer.concat(content);
   const head = Buffer.alloc(8);
@@ -100,20 +121,20 @@ test("only an empty sample table is hidden, and nothing else in the file moves",
   const file = path.join(await workDir(t), "init.mp4");
   const empty = box("sdtp", Buffer.alloc(4));
   await writeFile(file, initWith(empty));
-  await hideEmptySampleTables(file);
+  await readyInit(file);
   assert.deepEqual(await readFile(file), initWith(box("free", Buffer.alloc(4))));
 
   const filled = initWith(box("sdtp", Buffer.alloc(9)));
   await writeFile(file, filled);
-  await hideEmptySampleTables(file);
+  await readyInit(file);
   assert.deepEqual(await readFile(file), filled);
 
   for (const broken of [Buffer.from("init"), initWith(empty).subarray(0, 150), Buffer.alloc(64)]) {
     await writeFile(file, broken);
-    await hideEmptySampleTables(file);
+    await readyInit(file);
     assert.deepEqual(await readFile(file), broken);
   }
-  await assert.rejects(hideEmptySampleTables(path.join(path.dirname(file), "missing.mp4")), { code: "ENOENT" });
+  await assert.rejects(readyInit(path.join(path.dirname(file), "missing.mp4")), { code: "ENOENT" });
 });
 
 test("a conversion hides the empty table before its address is handed over", { skip: process.platform === "win32" ? "Windows cannot run a script as the FFmpeg binary" : false }, async (t) => {
@@ -134,4 +155,25 @@ write("index-0.m3u8", '#EXTM3U\\n#EXT-X-MAP:URI="init.mp4"\\n#EXTINF:6,\\nseg-0-
   t.after(() => { if (before === undefined) delete process.env.FFMPEG_PATH; else process.env.FFMPEG_PATH = before; });
   const { directory } = await convert(t, dir, file, "mov,mp4,m4a,3gp,3g2,mj2", "hevc");
   assert.deepEqual(await readFile(path.join(directory, "init.mp4")), initWith(box("free", Buffer.alloc(4))));
+});
+
+test("a header sent in pieces is renamed and nothing else changes", () => {
+  const entry = (name: string) => box(name, Buffer.from("description hev1"));
+  const film = (name: string) => Buffer.concat([
+    box("ftyp", Buffer.from("iso5")),
+    box("moov", box("mvhd", Buffer.alloc(20)), box("trak", box("mdia", box("minf", box("stbl", box("stsd", Buffer.from([0, 0, 0, 0, 0, 0, 0, 2]), entry("mp4a"), entry(name))))))),
+    box("moof", Buffer.from("hev1")), box("mdat", Buffer.from("hev1 pictures")),
+  ]);
+  for (const size of [1, 7, 64, 10_000]) {
+    const header = new HeaderRenamer();
+    const sent: Buffer[] = [];
+    const source = film("hev1");
+    for (let at = 0; at < source.length; at += size) sent.push(Buffer.from(header.push(source.subarray(at, at + size))));
+    sent.push(header.rest());
+    assert.deepEqual(Buffer.concat(sent), film("hvc1"), `pieces of ${size}`);
+  }
+  for (const other of [Buffer.from("converted"), film("avc1"), film("hev1").subarray(0, 40), Buffer.alloc(0)]) {
+    const header = new HeaderRenamer();
+    assert.deepEqual(Buffer.concat([header.push(other), header.rest()]), other);
+  }
 });

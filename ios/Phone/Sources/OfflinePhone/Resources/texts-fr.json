@@ -2337,6 +2337,7 @@
 "player_segment_intro": "Générique de début",
 "player_segment_outro": "Générique de fin",
 "player_segment_recap": "Récapitulatif",
+"player_server_too_slow": "Le serveur ne peut pas convertir ce film assez vite.",
 "player_settings": "Paramètres de lecture",
 "player_settings_back": "Retour aux réglages de lecture",
 "player_show_subtitles": "Afficher les sous-titres",

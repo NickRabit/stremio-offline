@@ -94,11 +94,11 @@ test("only the four phone containers are admitted", () => {
   }
 });
 
-test("HEVC becomes hvc1, split MP4s convert, and transport or playlist sources never direct play", () => {
+test("HEVC keeps its parameter sets, split MP4s convert, and transport or playlist sources never direct play", () => {
   const hev1 = convert(deviceCopyPlan(info({
     video: { codec: "hevc", codecTag: "hev1", profile: "Main 10", pixelFormat: "yuv420p10le" },
   }), {}));
-  assert.equal(valueAfter(hev1.args, "-tag:v"), "hvc1");
+  assert.equal(valueAfter(hev1.args, "-tag:v"), "hev1", "renamed on its way out");
   assert.equal(valueAfter(hev1.args, "-c:v"), "copy");
   assert.equal(valueAfter(hev1.args, "-bsf:v"), "filter_units=remove_types=62|63");
 

@@ -28,7 +28,7 @@ import type { MediaServerSources } from "../media-server-sources.js";
 import { isMediaServerError } from "../media-server-types.js";
 import { contentOf } from "../revocation.js";
 import { readMediaText, rewritePlaylist } from "../media-playlist.js";
-import { clientCapabilities, maxAudioChannels } from "../playback.js";
+import { clientCapabilities, webPlayerOnly, maxAudioChannels } from "../playback.js";
 import type { PlaybackManager, PlaybackOptions } from "../playback.js";
 import { requestIsAway } from "../home-network.js";
 import type { RangeCache } from "../range-cache.js";
@@ -621,6 +621,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       const capabilities = clientCapabilities(req.body.capabilities);
       // A page opened before the account turned it off still asks.
       if (settings.styledSubtitles !== true) delete capabilities.styledSubtitles;
+      if (webPlayerOnly(capabilities)) options.copyKey = `${owner.sid} ${soundKey}`;
       // Media servers may count requests, and the second engine makes more of them.
       if (remote) delete capabilities.engine;
       started = await playback.start(prepared.stream, capabilities, options, controller.signal, owner.userId);

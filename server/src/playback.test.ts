@@ -10,7 +10,8 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { sourcePace } from "./conversion-pace.js";
 import { OfflineError } from "./connectivity.js";
-import { DOLBY_VISION_UNITS_FILTER, PlaybackManager, fitsQuality, SOURCE_UNREACHABLE, SerialOperations, clientCapabilities, describeFailure, hlsCanStart, hlsPlaylistFiles, isPlaylistSource, shortConversion, sourceReachable, hostGivesFiles, linkPrepared, nvencBusy } from "./playback.js";
+import { HEVC_COPY_TAG } from "./init-segment.js";
+import { DOLBY_VISION_UNITS_FILTER, PlaybackManager, webPlayerOnly, fitsQuality, SOURCE_UNREACHABLE, SerialOperations, clientCapabilities, describeFailure, hlsCanStart, hlsPlaylistFiles, isPlaylistSource, shortConversion, sourceReachable, hostGivesFiles, linkPrepared, nvencBusy } from "./playback.js";
 import { AppError } from "./errors.js";
 import { mediaResources as registry, type ResourceOwner } from "./media-resources.js";
 import { setFetchTransport } from "./security.js";
@@ -690,7 +691,7 @@ test("Dolby Vision is read as it comes but never announced to the browser", () =
   // Writing the Dolby Vision configuration into the segments is what the browser refuses with
   // "SourceBuffer error", so the output side must not ask for it.
   assert.ok(!args.slice(input).join(" ").includes("-strict unofficial"), "the output side must not");
-  assert.ok(args.slice(input).join(" ").includes("-tag:v hvc1"));
+  assert.ok(args.slice(input).join(" ").includes("-tag:v hev1"));
   // The RPU and enhancement layer units stay in the bitstream otherwise, and Safari stops on
   // them with "Media failed to decode" a few seconds in.
   assert.equal(args[args.indexOf("-bsf:v") + 1], "filter_units=remove_types=62|63");
@@ -760,7 +761,7 @@ test("the Dolby Vision filter strips NAL 62 and 63 from a real HEVC copy into fM
     const out = path.join(dir, "hls");
     await mkdir(out);
     await runFfmpeg("ffmpeg", ["-v", "error", "-strict", "unofficial", "-ss", "1", "-i", source, "-map", "0:v:0", "-avoid_negative_ts", "make_zero",
-      "-c:v", "copy", "-tag:v", "hvc1", "-bsf:v", DOLBY_VISION_UNITS_FILTER,
+      "-c:v", "copy", ...HEVC_COPY_TAG, "-bsf:v", DOLBY_VISION_UNITS_FILTER,
       "-f", "hls", "-hls_time", "2", "-hls_segment_type", "fmp4", "-hls_fmp4_init_filename", "init.mp4", path.join(out, "index.m3u8")]);
     assert.equal(await count(path.join(out, "index.m3u8")), 0, "no Dolby Vision unit reaches the player");
   } finally {
@@ -990,7 +991,7 @@ test("a conversion reconnects when a remote source drops the stream", () => {
   assert.ok(args.indexOf("-reconnect") < input, "reconnect options apply to the input, not the output");
   assert.ok(args.indexOf("-strict") < input, "HEVC copies ask the input demuxer for non-strict handling");
   const tag = args.indexOf("-tag:v");
-  assert.equal(args[tag + 1], "hvc1");
+  assert.equal(args[tag + 1], "hev1", "renamed to hvc1 in the init segment");
   // The Dolby Vision configuration is deliberately left out of the segments: a browser handed
   // one answers every append with "SourceBuffer error" and shows nothing.
   assert.deepEqual(args.slice(tag + 2, tag + 6), ["-bsf:v", DOLBY_VISION_UNITS_FILTER, "-c:a", "aac"]);
@@ -4242,6 +4243,66 @@ test("escalate marks the session and restarts the conversion at the same spot", 
   assert.equal(session.copyRejected, true);
   assert.equal(restarted.mode, "transcode");
   assert.deepEqual(spawned, [612]);
+});
+
+test("a copy refused at its start is not tried again in the same browser for a while", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  const manager = new PlaybackManager(tmp("test-refused-copy")) as any;
+  const refuse = async (key: string | undefined, changes: Record<string, unknown>, time: number) => {
+    const session = remuxSession(manager);
+    Object.assign(session, { copyKey: key, copyRejected: undefined, mode: "remux", offset: 0 }, changes);
+    stubSpawn(manager, session);
+    await manager.escalate("escalated", time);
+  };
+  await refuse("browser film", {}, 0.4);
+  await refuse("browser inside", {}, 612);
+  await refuse("browser resumed", { offset: 612 }, 612.5);
+  await refuse("browser direct", { mode: "direct" }, 0);
+  await refuse(undefined, {}, 0);
+  const known = () => ["browser film", "browser inside", "browser resumed", "browser direct", undefined].filter((key) => manager.copyWasRefused(key));
+  assert.deepEqual(known(), ["browser film", "browser resumed"]);
+  t.mock.timers.tick(6 * 60 * 60_000);
+  assert.deepEqual(known(), []);
+});
+
+test("a start of a film whose copy this browser refused goes straight to the conversion", async () => {
+  const manager = new PlaybackManager(tmp("test-refused-start")) as any;
+  manager.inspectPatiently = async () => ({ info: { container: "matroska,webm", duration: 7200, video: { codec: "h264", pixelFormat: "yuv420p" }, audio: { codec: "aac" }, audioTracks: [{ index: 0, codec: "aac" }], subtitleTracks: [] } });
+  manager.capabilitiesReady = async () => undefined;
+  manager.spawnAt = async () => "/api/playback/x/1/master.m3u8";
+  manager.refusedCopies.set("browser film", Date.now());
+  const caps = { h264: true, aac: true };
+  assert.equal((await manager.start({ url: "https://cdn.example/a.mkv" }, caps, { copyKey: "browser film" })).mode, "transcode");
+  assert.equal((await manager.start({ url: "https://cdn.example/a.mkv" }, caps, { copyKey: "browser other" })).mode, "remux");
+  assert.equal((await manager.start({ url: "https://cdn.example/a.mkv" }, caps, {})).mode, "remux", "a client with its own player has no key");
+  manager.checkLayout = async () => false;
+  manager.inspectPatiently = async () => ({ info: { container: "mov,mp4,m4a,3gp,3g2,mj2", duration: 7200, video: { codec: "h264", pixelFormat: "yuv420p", codecTag: "avc1" }, audio: { codec: "aac" }, audioTracks: [{ index: 0, codec: "aac" }], subtitleTracks: [] } });
+  assert.equal((await manager.start({ url: "https://cdn.example/a.mp4" }, caps, { copyKey: "browser film" })).mode, "direct", "the file itself was never refused");
+});
+
+test("only the player of a web page has its refusals remembered", () => {
+  assert.equal(webPlayerOnly({ hevc: true }), true);
+  assert.equal(webPlayerOnly({ hevc: true, containers: ["mkv"] }), false, "a television");
+  assert.equal(webPlayerOnly({ hevc: true, engine: { containers: ["mkv"] } }), false, "the iPhone and iPad app");
+});
+
+test("the status says when the size of the picture is what the server cannot keep up with", () => {
+  const manager = new PlaybackManager(tmp("test-too-heavy")) as any;
+  const session = remuxSession(manager);
+  const video = { codec: "hevc", width: 3840, height: 1600, pixelFormat: "yuv420p10le" };
+  const heavy = (changes: Record<string, unknown> = {}, cause = "ffmpeg", card: Record<string, unknown> = {}) => {
+    Object.assign(session, { mode: "transcode", hardware: true, ending: undefined, info: { ...session.info, video } }, changes);
+    Object.assign(manager, { vaapiDevice: "/dev/dri/renderD128", vaapiScaling: false }, card);
+    manager.monitors.set(session.id, { snapshot: () => ({ pace: 0.6, likelyCause: cause }), finish: () => undefined });
+    return manager.status(session.id).tooHeavy;
+  };
+  assert.equal(heavy(), true);
+  assert.equal(heavy({ hardware: false }), true);
+  assert.equal(heavy({}, "keeping up"), undefined);
+  assert.equal(heavy({}, "source"), undefined, "the source is late, not the server");
+  assert.equal(heavy({ mode: "remux" }), undefined);
+  assert.equal(heavy({}, "ffmpeg", { vaapiScaling: true }), undefined, "this card reads the picture too");
+  assert.equal(heavy({ info: { ...session.info, video: { ...video, width: 1920, height: 1080 } } }), undefined, "a lower quality helps here");
 });
 
 test("escalate from direct play converts instead of handing the file over again", async () => {

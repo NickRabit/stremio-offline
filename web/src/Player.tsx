@@ -756,7 +756,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const seekBeganAtRef = useRef<number | null>(null);
   /** When playback first resumed after that seek. */
   const seekResumedAtRef = useRef<number | null>(null);
-  const [qualityHint, setQualityHint] = useState<number | null>(null);
+  /** The height to drop to, or "source" where only another source helps. */
+  const [qualityHint, setQualityHint] = useState<number | "source" | null>(null);
   const [speedHint, setSpeedHint] = useState(false);
   const [downloadState, setDownloadState] = useState<"idle" | "busy" | "done">("idle");
   const [deviceDownloadBusy, setDeviceDownloadBusy] = useState(false);
@@ -2489,18 +2490,20 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       const target = session?.online ? null : lowerQuality(session?.quality ?? null, session?.limit);
       if (target !== null) setQualityHint(target);
     };
-    if (session?.acceleration || session?.online) { offerLower(); return; }
-    // A session that began while the server was still probing FFmpeg was told "no acceleration";
-    // ask again before deciding the advice would hurt.
+    if (session?.online || (session?.acceleration && session.mode !== "transcode")) { offerLower(); return; }
+    // The server knows whether a conversion is late over the size of the picture itself, where a lower
+    // quality would not help. And a session that began while the server was still probing FFmpeg was
+    // told "no acceleration"; ask again before deciding the advice would hurt.
     const id = sessionRef.current;
     if (!id) return;
     const adviceEpoch = stallAdviceEpochRef.current;
-    void api.playbackStatus(id).then((status) => {
-      if (!status.acceleration || sessionRef.current !== id || !openRef.current) return;
+    const accelerated = session?.acceleration === true;
+    void api.playbackStatus(id).catch(() => ({ acceleration: accelerated, tooHeavy: false })).then((status) => {
+      if (!(accelerated || status.acceleration || status.tooHeavy) || sessionRef.current !== id || !openRef.current) return;
       // A quality chosen by hand (or the hint dismissed) while this was in flight wins.
       if (stallAdviceEpochRef.current !== adviceEpoch) return;
-      offerLower();
-    }).catch(() => undefined);
+      if (status.tooHeavy) setQualityHint("source"); else offerLower();
+    });
   };
 
   /** Steps small enough to land on the line, large enough to get there quickly. */
@@ -3702,8 +3705,10 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
         <button className="icon-button" aria-label={t("player.hideHint")} onClick={() => { stallsRef.current = []; stallAdviceEpochRef.current += 1; setQualityHint(null); setSpeedHint(false); }}><X /></button>
       </div>}
       {qualityHint !== null && !error && <div className="player-hint">
-        <span>{t("player.stalling")}</span>
-        <button onClick={() => changeQuality(qualityHint)}>{t("player.lowerQualityTo", { height: qualityHint })}</button>
+        <span>{t(qualityHint === "source" ? "player.serverTooSlow" : "player.stalling")}</span>
+        {qualityHint !== "source"
+          ? <button onClick={() => changeQuality(qualityHint)}>{t("player.lowerQualityTo", { height: qualityHint })}</button>
+          : sources && <button onClick={() => { setQualityHint(null); openSources(); }}>{t("player.chooseOtherSource")}</button>}
         <button className="icon-button" aria-label={t("player.hideHint")} onClick={() => { stallsRef.current = []; stallAdviceEpochRef.current += 1; setQualityHint(null); setSpeedHint(false); }}><X /></button>
       </div>}
       {stillAsk ? <div className="player-still-watching" role="alertdialog" aria-labelledby="player-still-watching-title">

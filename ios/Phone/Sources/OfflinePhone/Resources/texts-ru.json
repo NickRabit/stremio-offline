@@ -2475,6 +2475,7 @@
 "player_segment_intro": "Заставка",
 "player_segment_outro": "Титры",
 "player_segment_recap": "Краткое содержание",
+"player_server_too_slow": "Сервер не успевает преобразовывать этот фильм.",
 "player_settings": "Настройки воспроизведения",
 "player_settings_back": "Назад к настройкам воспроизведения",
 "player_show_subtitles": "Показать субтитры",

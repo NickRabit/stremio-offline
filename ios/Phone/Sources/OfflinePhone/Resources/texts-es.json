@@ -2337,6 +2337,7 @@
 "player_segment_intro": "Introducción",
 "player_segment_outro": "Créditos",
 "player_segment_recap": "Resumen",
+"player_server_too_slow": "El servidor no puede convertir esta película con la rapidez necesaria.",
 "player_settings": "Configuración de reproducción",
 "player_settings_back": "Volver a los ajustes de reproducción",
 "player_show_subtitles": "Mostrar subtítulos",

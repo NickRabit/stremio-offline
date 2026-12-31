@@ -3004,6 +3004,17 @@ describe("Player stall advice", () => {
     expect(hint()).not.toBeNull();
   });
 
+  it("points at another source when the picture itself is too much for the server", async () => {
+    sessionShape = { mode: "transcode", url: "/api/playback/sess1/1/master.m3u8", acceleration: true };
+    playbackStatusAnswer = { generation: 1, conversion: "running", acceleration: true, tooHeavy: true };
+    await render();
+    await stallAt(12);
+    await flush();
+    const shown = host.querySelector(".player-hint")!;
+    expect(shown.textContent).toContain(en["player.serverTooSlow"]);
+    expect(shown.textContent).not.toContain("720");
+  });
+
   it("drops a pending advice when the viewer picks a quality by hand meanwhile", async () => {
     sessionShape = { mode: "transcode", url: "/api/playback/sess1/1/master.m3u8", acceleration: false };
     playbackStatusAnswer = { generation: 1, conversion: "running", acceleration: true };

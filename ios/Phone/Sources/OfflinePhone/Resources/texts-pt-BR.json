@@ -2337,6 +2337,7 @@
 "player_segment_intro": "Abertura",
 "player_segment_outro": "Créditos",
 "player_segment_recap": "Recapitulação",
+"player_server_too_slow": "O servidor não consegue converter este filme rápido o bastante.",
 "player_settings": "Configurações de reprodução",
 "player_settings_back": "Voltar às configurações de reprodução",
 "player_show_subtitles": "Mostrar legendas",
