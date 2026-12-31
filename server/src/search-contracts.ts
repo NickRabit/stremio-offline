@@ -7,7 +7,7 @@ export const SEARCH_LIMITS = {
   remoteJobsPerSession: 8,
   remoteJobsPerPool: 2,
   jobsServerWide: 32,
-  targetsPerSession: 60,
+  targetsPerSession: 150,
   recordsPerSession: 1200,
   recordsPerPage: 20,
   recordBytesPerSession: 4 * 1024 * 1024,
