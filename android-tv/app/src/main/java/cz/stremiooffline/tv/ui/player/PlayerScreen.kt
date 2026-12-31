@@ -1358,11 +1358,17 @@ fun PlayerScreen(
         scope.launch { api.clientLog("WARN", "No playable audio track", mapOf("tracks" to unplayed)) }
       }
 
+      override fun onRenderedFirstFrame() {
+        if (!outdated()) AppLog.info("First video frame", mapOf("positionMs" to exoPlayer.currentPosition.toString()))
+      }
+
       override fun onPlayerError(error: PlaybackException) {
         if (outdated()) return
         val details = playerErrorDetails(error, controller.position.toLong())
         if (controller.onOnlineError(error, details)) return
         when {
+          isShortLibraryRead(error, currentTarget.path, controller.state.value.mode) ->
+            controller.onDecoderError(details, container = true)
           isDecoderError(error) -> controller.onDecoderError(details, isContainerError(error))
           isMediaLost(error) -> {
             // A viewer who paused, or a screensaver, keeps the picture still through the restart.
@@ -2237,6 +2243,10 @@ internal fun isContainerError(error: PlaybackException): Boolean =
     PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
     PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
   )
+
+internal fun isShortLibraryRead(error: PlaybackException, path: String?, mode: PlaybackMode): Boolean =
+  path != null && mode == PlaybackMode.Direct &&
+    error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED && rootCause(error) is java.io.EOFException
 
 private fun extractorThrew(error: PlaybackException): Boolean =
   generateSequence<Throwable>(error) { it.cause }.take(8)

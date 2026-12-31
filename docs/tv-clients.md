@@ -49,7 +49,7 @@ a difference from it needs a reason, and the reason is here.
 | Function | Web | Android TV | Apple TV | Kodi |
 | --- | --- | --- | --- | --- |
 | Plays the original file | What the browser can | Yes | Yes since 0.9.76, with a second engine [7] and a switch | Yes |
-| Sound handed to an amplifier unchanged | No | Yes | No [8] | System |
+| Sound handed to an amplifier unchanged | No | Yes, with built-in speakers using decoded audio | No [8] | System |
 | DTS and TrueHD | Converted | Yes | Converted to 5.1, in the device or on the server [7] | Yes |
 | HDR | Yes | Yes | Yes; Dolby Vision as HDR10 when the server converts [7] | System |
 | Screen at the frame rate of the film | No [2] | Yes, off at first | System, *Match Content* | System |

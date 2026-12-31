@@ -3,6 +3,8 @@
 package cz.stremiooffline.tv.playback
 
 import android.content.Context
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import androidx.annotation.OptIn
@@ -97,6 +99,17 @@ fun capabilitiesFrom(codecs: List<CodecInfo>, passthrough: Set<String>): ClientC
   )
 }
 
+internal fun speakerOutput(types: Set<Int>): Boolean =
+  AudioDeviceInfo.TYPE_BUILTIN_SPEAKER in types && types.none {
+    it == AudioDeviceInfo.TYPE_HDMI || it == AudioDeviceInfo.TYPE_HDMI_ARC ||
+      it == AudioDeviceInfo.TYPE_HDMI_EARC || it == AudioDeviceInfo.TYPE_LINE_DIGITAL ||
+      it == AudioDeviceInfo.TYPE_USB_DEVICE || it == AudioDeviceInfo.TYPE_USB_HEADSET
+  }
+
+internal fun speakerOutput(context: Context): Boolean =
+  speakerOutput(context.getSystemService(AudioManager::class.java)
+    .getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { it.type }.toSet())
+
 /** What this device can decode, read from `MediaCodecList` and the audio route. */
 fun detectCapabilities(context: Context): ClientCapabilitiesDto {
   val codecs = mutableListOf<CodecInfo>()
@@ -109,6 +122,7 @@ fun detectCapabilities(context: Context): ClientCapabilitiesDto {
     }
   }
 
+  if (speakerOutput(context)) return capabilitiesFrom(codecs, emptySet())
   val audio = AudioCapabilities.getCapabilities(context, AudioAttributes.DEFAULT, null, emptyList())
   val passthrough = buildSet {
     if (audio.supportsEncoding(C.ENCODING_AC3)) add("ac3")

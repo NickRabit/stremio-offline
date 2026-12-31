@@ -26,6 +26,22 @@ import org.robolectric.annotation.Config
 @Config(sdk = [30])
 class Eac3LayoutAudioSinkTest {
 
+  @Test
+  fun `built-in speakers require PCM even when Android advertises Dolby passthrough`() {
+    val speaker = android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+    assertEquals(true, speakerOutput(setOf(speaker)))
+    assertEquals(false, speakerOutput(emptySet()))
+    assertEquals(false, speakerOutput(setOf(speaker, android.media.AudioDeviceInfo.TYPE_HDMI)))
+    assertEquals(false, speakerOutput(setOf(speaker, android.media.AudioDeviceInfo.TYPE_HDMI_ARC)))
+    val sink = Eac3LayoutAudioSink(hdmi(10, C.ENCODING_E_AC3), pcmOnly = true)
+    for (channels in listOf(6, 8)) {
+      assertEquals(false, sink.supportsFormat(eac3(channels)))
+      assertEquals(AudioSink.SINK_FORMAT_UNSUPPORTED, sink.getFormatSupport(eac3(channels)))
+    }
+    val pcm = eac3(2).buildUpon().setSampleMimeType(MimeTypes.AUDIO_RAW).setPcmEncoding(C.ENCODING_PCM_16BIT).build()
+    assertEquals(true, sink.supportsFormat(pcm))
+  }
+
   /** Answers format questions from Media3's sink and keeps the configuration it is handed. */
   private class Recording(sink: AudioSink) : ForwardingAudioSink(sink) {
     var configured: Format? = null
