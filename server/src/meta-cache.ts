@@ -14,15 +14,16 @@ export interface MetaCache<V> {
   get(key: string): { hit: true; value: V | null } | { hit: false };
   /** `partial` marks an answer a provider failed to complete; `dropPartial` forgets those. A
    *  partial answer to a lookup that began before the last `dropPartial` (`since`, from
-   *  `generation`) is not stored at all: it was read while the internet was still down. */
-  set(key: string, value: V, partial?: boolean, since?: number): void;
+   *  `generation`) is not stored at all: it was read while the internet was still down.
+   *  `ttlMs` is how long this answer holds when that is less than the usual time. */
+  set(key: string, value: V, partial?: boolean, since?: number, ttlMs?: number): void;
   /** Forgets every partial answer, so the next reader asks again: called once the internet is
    *  back, without asking anything itself. */
   dropPartial(): void;
   /** Bumped by every `dropPartial`; a lookup reads it when it starts. */
   readonly generation: number;
-  /** Remember that this key has no answer, for `failureTtlMs`. */
-  fail(key: string): void;
+  /** Remember that this key has no answer, for `failureTtlMs` or for `ttlMs` when that is less. */
+  fail(key: string, ttlMs?: number): void;
   /** One lookup per key at a time: a caller asking while the key is already being looked up
    *  shares that lookup instead of starting another. A caller with a signal stops waiting (null)
    *  when it aborts; the lookup's own signal aborts only once every caller has left, and a
@@ -46,6 +47,7 @@ interface Entry<V> {
   at: number;
   failure: boolean;
   partial?: boolean;
+  ttlMs?: number;
 }
 
 /** Successful metadata lives for six hours, while a miss is held briefly so repeated Home
@@ -70,7 +72,7 @@ export function createMetaCache<V>(options: MetaCacheOptions): MetaCache<V> {
     get(key) {
       const entry = entries.get(key);
       if (!entry) return { hit: false };
-      const ttl = entry.failure ? options.failureTtlMs : options.ttlMs;
+      const ttl = Math.min(entry.failure ? options.failureTtlMs : options.ttlMs, entry.ttlMs ?? Infinity);
       if (now() - entry.at >= ttl) {
         entries.delete(key);
         return { hit: false };
@@ -78,9 +80,9 @@ export function createMetaCache<V>(options: MetaCacheOptions): MetaCache<V> {
       remember(key, entry);
       return { hit: true, value: entry.value };
     },
-    set(key, value, partial = false, since) {
+    set(key, value, partial = false, since, ttlMs) {
       if (partial && since !== undefined && since !== generation) return;
-      remember(key, { value, at: now(), failure: false, ...(partial ? { partial: true } : {}) });
+      remember(key, { value, at: now(), failure: false, ...(partial ? { partial: true } : {}), ...(ttlMs === undefined ? {} : { ttlMs }) });
     },
     dropPartial() {
       generation += 1;
@@ -89,8 +91,8 @@ export function createMetaCache<V>(options: MetaCacheOptions): MetaCache<V> {
     get generation() {
       return generation;
     },
-    fail(key) {
-      remember(key, { value: null, at: now(), failure: true });
+    fail(key, ttlMs) {
+      remember(key, { value: null, at: now(), failure: true, ...(ttlMs === undefined ? {} : { ttlMs }) });
     },
     join(key, lookup, signal) {
       if (signal?.aborted) return Promise.resolve(null);
