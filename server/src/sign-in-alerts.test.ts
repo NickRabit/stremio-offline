@@ -337,6 +337,8 @@ test("ten failures create one burst per source and hour without banning", async 
 
 test("quiet hours fold two ban alerts into one generic delivery", async (t) => {
   const value = await fixture(t, { destinations: [ADMIN] });
+  // The window leaves out the minute before midnight, so the test must not start in it.
+  value.now.value = new Date(new Date().setUTCHours(12, 0, 0, 0)).getTime();
   const prefs = defaultPrefs(true);
   prefs.quiet = { from: "00:00", to: "23:59" };
   await value.notifications.savePrefs(ADMIN, prefs);
