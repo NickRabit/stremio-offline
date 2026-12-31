@@ -28,6 +28,10 @@ class NightAudio internal constructor(private val preferences: TvPreferences) {
   var processor by mutableStateOf(newProcessor())
     private set
 
+  fun rebuild() {
+    processor = newProcessor()
+  }
+
   fun toggleDialogueBoost() {
     dialogueBoost = !dialogueBoost
     preferences.dialogueBoost = dialogueBoost

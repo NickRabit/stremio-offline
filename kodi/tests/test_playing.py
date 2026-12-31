@@ -147,13 +147,15 @@ class WatchCase(unittest.TestCase):
         self.player_runtime = 100.0
 
     def run_watch(self, client, *, key=None, next_title="", auto_count=0, settings=None,
-                  mode="direct", duration=100.0, offset=0.0, react=None, wait_hook=None):
+                  mode="direct", duration=100.0, offset=0.0, react=None, wait_hook=None, audio=False):
         runtime = duration if mode == "direct" else duration - offset
         player = Player(runtime)
         own = Session(client)
         self.clock[0] = 0.0
         Overlay.reaction = react
         opened = {"mode": mode, "duration": duration if mode != "direct" else None}
+        if audio:
+            opened["audioTracks"] = [{"codec": "ac3"}]
         report = Report(client, "p", {"key": key}, offset=offset)
         report.next_title = next_title
         report.auto_count = auto_count
@@ -190,6 +192,28 @@ class WatchCase(unittest.TestCase):
             began = playing.watch(own, player, "film", report, self.clock[0], opened, {})
             report.finish()
         return began, own, player, report, Overlay.made[-1]
+
+    def test_duration_without_progress_requests_conversion(self):
+        def stuck(now, player):
+            player.time = 0 if now < 20 else player.runtime
+        began, _, player, _, _ = self.run_watch(Client(), wait_hook=stuck)
+        self.assertFalse(began)
+        self.assertTrue(player.failed and player.stopped)
+
+    def test_a_long_pause_is_not_a_stall(self):
+        def pause(now, player):
+            player.paused = now < 25
+        began, _, player, _, _ = self.run_watch(Client(), wait_hook=pause)
+        self.assertTrue(began)
+        self.assertFalse(player.stopped)
+
+    def test_missing_expected_audio_requests_conversion(self):
+        with mock.patch.object(Player, "getAvailableAudioStreams", return_value=[], create=True), \
+                mock.patch.object(playing.xbmc, "getInfoLabel", return_value=""):
+            began, _, player, _, _ = self.run_watch(Client(), audio=True)
+            self.assertFalse(began)
+            self.assertTrue(player.failed and player.stopped)
+            self.assertTrue(self.run_watch(Client())[0])
 
     def test_a_skip_button_seeks_past_the_segment(self):
         client = Client({"upNextAt": "end", "skipSegmentsAuto": False}, {"intro": {"start": 5, "end": 30}})

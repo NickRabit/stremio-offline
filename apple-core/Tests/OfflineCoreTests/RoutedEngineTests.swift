@@ -138,6 +138,22 @@ import XCTest
         XCTAssertEqual(server.bodies("POST /api/playback/p1/escalate").first?["audio"], 1)
     }
 
+    func testAPlayEventWithoutClockProgressDoesNotHideAStall() async {
+        server.on("POST /api/playback/p1/escalate", Self.remux())
+        let (player, engine) = await make(patience: 0.05)
+        second.happened(.playing(true))
+        second.happened(.waiting(false))
+        await until("repacked") { !engine.isSecond }
+        await player.close()
+    }
+
+    func testTheSystemPlayerCanAlsoFailToStart() async {
+        server.on("POST /api/playback/p1/escalate", Self.remux())
+        let (player, _) = await make(Self.whole.with("engine", .null), patience: 0.05)
+        await until("repacked") { player.descriptor["mode"].string == "remux" }
+        await player.close()
+    }
+
     func testAStallCountsAsAFailure() async {
         server.on("POST /api/playback/p1/escalate", Self.remux())
         let (player, engine) = await make(patience: 0.05)
@@ -186,6 +202,17 @@ import XCTest
         await player.choose(.original)
         XCTAssertTrue(engine.isSecond)
         XCTAssertFalse(refused.films.contains("Films/One.mkv"), "nothing failed")
+    }
+
+    func testAMissingStartupSoundCannotLeaveTheSameFileWaiting() async {
+        let file = Self.whole.with("engine", .null)
+        server.on("POST /api/playback/p1/track", file)
+        server.on("POST /api/playback/p1/escalate", Self.remux())
+        let (player, _) = await make(file)
+        usual.happened(.soundMissing(1))
+        await until("repacked") { player.descriptor["mode"].string == "remux" }
+        XCTAssertEqual(server.bodies("POST /api/playback/p1/escalate").count, 1)
+        await player.close()
     }
 
     func testAnotherEngineForTheSameAddressOpensTheFilmAgain() async {

@@ -49,7 +49,9 @@ a difference from it needs a reason, and the reason is here.
 | Function | Web | Android TV | Apple TV | Kodi |
 | --- | --- | --- | --- | --- |
 | Plays the original file | What the browser can | Yes. If a library file ends unexpectedly, the server tries repacking it. | Yes since 0.9.76, with a second engine [7] and a switch | Yes |
-| Sound handed to an amplifier unchanged | No | Yes, with built-in speakers using decoded audio | No [8] | System |
+| Sound handed to an amplifier unchanged | No | Yes. Switching to the TV speakers restores decoded audio at the same place. | No [8] | System |
+| Recovery when playback stops advancing | Yes | Repack, then convert if needed | Repack, then convert if needed | Try server conversion once |
+| Missing sound that the server found in the file | Depends on the browser | Convert on the server | Ask the server for the missing track | Convert if Kodi lists no sound |
 | DTS and TrueHD | Converted | Yes | Converted to 5.1, in the device or on the server [7] | Yes |
 | HDR | Yes | Yes | Yes; Dolby Vision as HDR10 when the server converts [7] | System |
 | Screen at the frame rate of the film | No [2] | Yes, off at first | System, *Match Content* | System |
@@ -113,7 +115,7 @@ says. It gets a column of its own once its pages are native. Until then these ar
 | --- | --- |
 | Sign-in, second factor, accounts and PIN, bars and menus | Native, copied from the web |
 | Changing the server | Yes, next to the server address in Settings → Account. Nobody is signed out, and going back returns to the account that was active |
-| Playing MKV and similar files as they are | Yes since 0.9.76, with a switch in Settings → Playback. A browser needs the server to convert them |
+| Playing MKV and similar files as they are | Yes since 0.9.76, with a switch in Settings → Playback. If the file never opens, stops advancing or has no expected audio in WebKit, the app asks the server to take over. |
 | Notifications from the server | Not yet. Web Push does not work inside an app, and Apple's push needs a paid developer account. The web on the Home Screen has them |
 | Saving a film or a backup to the device | Through the share sheet of the system |
 | Films without the server | Films, episodes, seasons and whole shows from the library, media servers and the catalogue, more at once, with a mark on the posters of what is in the device, on the same pages as online, and a library of their own in Library, on Home, in search and among the sources. Next episodes and lists that keep themselves, a choice for a trip, and what was watched removed in one step. Continue watching, Favourites and Lists open without the server too, for reading only (0.9.51), and a single film can be asked for there to come when the server is back (0.9.52). Tried on one iPhone, not yet on a real iPad. See [the pocket](ios-app-spec.md#the-pocket) |

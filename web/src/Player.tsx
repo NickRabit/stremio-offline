@@ -1310,7 +1310,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       opened = true;
       video.src = address;
       if (autoplay) autoPlay(video);
-      stopWatch = watchStanding(video, () => failed("standing"));
+      stopWatch = watchStanding(video, () => failed("standing"), 15_000, file.sounds > 0 ? () => failed("missing audio") : undefined);
     }, (error: unknown) => failed(error instanceof Error ? error.message : String(error)));
   };
 

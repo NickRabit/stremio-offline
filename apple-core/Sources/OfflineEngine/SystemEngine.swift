@@ -143,7 +143,18 @@ public final class SystemEngine: Engine {
             let audible = try? await asset.loadMediaSelectionGroup(for: .audible)
             if mine != turn { return }
             sounds = audible
-            if let sound, !takeSound(sound), sound > 0 { happened(.soundMissing(sound)) }
+            if let sound, !takeSound(sound) {
+                if sound > 0 { happened(.soundMissing(sound)); return }
+                // A single audio track need not have a selection group.
+                let tracks = try? await asset.loadTracks(withMediaType: .audio)
+                guard mine == turn else { return }
+                if let tracks {
+                    var playable = false
+                    for track in tracks where !playable { playable = (try? await track.load(.isPlayable)) != false }
+                    guard mine == turn else { return }
+                    if !playable { happened(.unreadable); return }
+                }
+            }
         }
         if prepares != nil, let (format, rate) = await Self.picture(item, while: { mine == self.turn }), mine == turn { await prepares?(format, rate) }
         if mine != turn { return }
@@ -328,7 +339,7 @@ public final class SystemEngine: Engine {
     }
 
     public func takeSound(_ index: Int) -> Bool {
-        guard let sounds, sounds.options.indices.contains(index) else { return false }
+        guard let sounds, sounds.options.indices.contains(index), sounds.options[index].isPlayable else { return false }
         player.currentItem?.select(sounds.options[index], in: sounds)
         return true
     }

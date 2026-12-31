@@ -59,6 +59,7 @@ class PlayerSkipBackPlaylistTest {
     override fun createMediaSource(mediaItem: MediaItem): MediaSource = FakeMediaSource(
       FakeTimeline(FakeTimeline.TimelineWindowDefinition(1, mediaItem, true, false, 1_000_000_000L)),
       ExoPlayerTestRunner.VIDEO_FORMAT,
+      ExoPlayerTestRunner.AUDIO_FORMAT,
     )
   }
 

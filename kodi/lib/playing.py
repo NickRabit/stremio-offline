@@ -16,6 +16,7 @@ from .shell import FOLDER, audio_settings, facts, list_item, monitor, text, tv
 from .subtitles import Subtitles
 
 START_WAIT = 60
+STALL_WAIT = 15
 SKIP_WORDS = {"intro": "player_skip_intro", "recap": "player_skip_recap", "outro": "player_skip_outro"}
 
 
@@ -277,6 +278,8 @@ def _read_info(session, info, key):
 def watch(session, player, address, report, asked, opened, settings, info=None, next_title="", auto_count=0):
     """Follows the film until it ends. False when it never began."""
     began = None
+    last_position, advanced = None, asked
+    check_sound = bool(opened.get("audioTracks"))
     told = seen = asked_full = False
     returns = session.returns
     away = 0
@@ -361,6 +364,22 @@ def watch(session, player, address, report, asked, opened, settings, info=None, 
                     note_film(opened, settings)
                 full = duration if opened.get("mode") == "direct" else opened.get("duration") or 0
                 paused = bool(xbmc.getCondVisibility("Player.Paused"))
+                if paused or last_position != position:
+                    last_position, advanced = position, now
+                elif now - advanced >= STALL_WAIT:
+                    player.failed = True
+                    player.stop()
+                    return False
+                if check_sound and not paused and now - began >= 5:
+                    check_sound = False
+                    try:
+                        missing = not player.getAvailableAudioStreams() and not xbmc.getInfoLabel("VideoPlayer.AudioCodec")
+                    except (AttributeError, RuntimeError):
+                        missing = False
+                    if missing:
+                        player.failed = True
+                        player.stop()
+                        return False
                 report.tick(now, position, full, paused)
                 playing = not paused
                 film_position = position + offset
@@ -510,7 +529,7 @@ def watch(session, player, address, report, asked, opened, settings, info=None, 
                 xbmc.executebuiltin("Dialog.Close(okdialog,true)")
                 player.failed = True
                 return False
-            elif now - asked > START_WAIT or (now - asked > 5 and not player.isPlaying() and not xbmc.getCondVisibility("Window.IsActive(busydialog) | Window.IsActive(busydialognocancel)")):
+            elif now - asked > (STALL_WAIT if direct else START_WAIT) or (now - asked > 5 and not player.isPlaying() and not xbmc.getCondVisibility("Window.IsActive(busydialog) | Window.IsActive(busydialognocancel)")):
                 # Stopped before the first picture means nobody wants it, not that it is broken.
                 report.left = getattr(player, "halted", False)
                 player.stop()

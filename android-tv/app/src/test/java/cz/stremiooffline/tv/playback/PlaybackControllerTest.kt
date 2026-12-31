@@ -244,6 +244,19 @@ class PlaybackControllerTest {
   }
 
   @Test
+  fun `a disconnected receiver is left out of the next session`() = runTest {
+    val api = FakeApi()
+    val receiver = capabilities.copy(audioPassthrough = listOf("eac3"))
+    val controller = PlaybackController(api, backgroundScope, { 0L }, receiver)
+    controller.start("src", "file:a", "A", "a", resume = false)
+    runCurrent()
+    controller.updateCapabilities(capabilities, capabilities)
+    controller.retry()
+    runCurrent()
+    assertEquals(listOf(receiver, capabilities), api.started.map { it.second })
+  }
+
+  @Test
   fun `start sends the capabilities and the stored resume time`() = runTest {
     val api = FakeApi()
     api.stored = ProgressDto(position = 120.0, duration = 1_000.0)

@@ -5,7 +5,7 @@ import Observation
 @MainActor
 public protocol Engine: AnyObject {
     var happened: (EngineEvent) -> Void { get set }
-    /// Opens a stream and stands at `at`, playing when `playing`. `sound` is the wanted sound of a file with more of them.
+    /// Opens a stream and stands at `at`, playing when `playing`. `sound` is the wanted sound of a file that has audio.
     func open(_ url: URL, cookies: [HTTPCookie], at: Double, sound: Int?, playing: Bool, picture: Bool)
     /// Opens a file the player of the system does not. The server names such a file `engine`.
     func open(whole url: URL, cookies: [HTTPCookie], at: Double, sound: Int?, playing: Bool)
@@ -451,7 +451,7 @@ public final class PlayerModel {
         if seat?.party != nil { wants = false }
         seat?.opened()
         if isOnline { engine.open(online: url, cookies: client.playerCookies, client.licence(made), at: max(0, place), playing: wants) } else {
-            let track = !isStream && descriptor["audioTracks"].items.count > 1 ? sound : nil
+            let track = !isStream && !descriptor["audioTracks"].items.isEmpty ? sound : nil
             if made["engine"].isTrue { engine.open(whole: url, cookies: client.playerCookies, at: max(0, place), sound: track, playing: wants) } else {
                 engine.open(url, cookies: client.playerCookies, at: max(0, place - streamStart), sound: track, playing: wants, picture: hasPicture)
             }
@@ -1324,7 +1324,12 @@ public final class PlayerModel {
             return await convert(barring: false)
         }
         // What is playing is known only after the choices before this one.
+        let mine = turn, before = descriptor["url"]
         await change(["audio": .number(Double(index))]) { [self] in !unlessPlayed || index != sound }
+        // A missing startup track leaves no running player to keep if /track returns the same file.
+        if !unlessPlayed, mine == turn, !closed, descriptor["url"] == before, !descriptor["engine"].isTrue {
+            await convert()
+        }
     }
 
     private func choose(_ track: Track.Kind, byItself: Bool) async {
