@@ -4055,6 +4055,8 @@ export const ptBR: Catalog = {
   "airplay.chooseHint": "Toque no ícone e escolha a TV na lista. O filme começa lá sozinho. Um alto-falante recebe só o som, e a imagem fica aqui.",
   "airplay.speakers": "Só o som vai para {tv}",
   "airplay.speakersHint": "Escolha uma TV ou continue aqui. O som fica onde está.",
+  "airplay.connecting": "Conectando a {tv}…",
+  "airplay.connectingHint": "Uma TV pode levar até dez segundos.",
   "airplay.continueHere": "Continuar aqui",
   "airplay.noSubtitles": "Por este caminho só chegam à TV as legendas incluídas em um filme guardado neste dispositivo.",
   "airplay.soundStays": "O som ainda sai pela TV. Escolha este dispositivo na lista para trazê-lo de volta.",

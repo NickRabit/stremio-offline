@@ -26,6 +26,8 @@ public final class AirPlayPlay: Identifiable {
     public private(set) var subtitle: Int?
     /// The chosen output when it takes the sound and no picture, such as a HomePod.
     public private(set) var speakers: String?
+    /// The output chosen here that has not shown the picture yet; a television takes seconds to do so.
+    public private(set) var connecting: String?
     public private(set) var failed = false
     /// The film is being closed, which may wait for the server.
     public private(set) var leaving = false
@@ -39,8 +41,6 @@ public final class AirPlayPlay: Identifiable {
     @ObservationIgnored private let report: @MainActor () async -> Void
     @ObservationIgnored private let output: @MainActor () -> String?
     @ObservationIgnored private let second: Double
-    /// Speakers met since the app started: a film need not sound from them again just to find out.
-    @ObservationIgnored private static var knownSpeakers: Set<String> = []
     @ObservationIgnored private var televisions: Set<String> = []
     /// The output the phone had before this screen; nobody chose it here.
     @ObservationIgnored private var found: String?
@@ -48,6 +48,11 @@ public final class AirPlayPlay: Identifiable {
     /// Where the film stood before it was tried on an output.
     @ObservationIgnored private var probedAt: Double?
     @ObservationIgnored private var pretended: String?
+    /// How the outputs changed, for the server's log. Letters stand for their names.
+    @ObservationIgnored private var steps: [String] = []
+    @ObservationIgnored private var outputs: [String] = []
+    @ObservationIgnored private let client: Client
+    @ObservationIgnored private let began = ProcessInfo.processInfo.systemUptime
     @ObservationIgnored private var externalWatch: NSKeyValueObservation?
     @ObservationIgnored private var itemWatch: NSKeyValueObservation?
     @ObservationIgnored private var routeWatch: NSObjectProtocol?
@@ -142,6 +147,7 @@ public final class AirPlayPlay: Identifiable {
         self.player = player
         self.screen = screen
         self.steady = steady
+        self.client = client
         journal = client.journal
         self.report = report
         (self.output, self.second) = (output, second)
@@ -156,7 +162,8 @@ public final class AirPlayPlay: Identifiable {
         }
         player.leave = { [weak self] in
             guard let self else { return }
-            ended = true
+            // Nobody has seen an end the film reached while an output was only being tried.
+            ended = stage != .choosing
             Task { _ = await self.finish() }
         }
         let active = screen.isExternalPlaybackActive
@@ -241,11 +248,19 @@ public final class AirPlayPlay: Identifiable {
             activation?.cancel()
             departure?.cancel()
             simulator?.cancel()
-            let plays = stage == .choosing ? meant : player.isMeantToPlay
+            let plays = stage == .choosing || held ? meant : player.isMeantToPlay
             let place = stage == .choosing ? probedAt ?? player.position : player.position
-            let stays = keepsOutput
+            let kept = keepsOutput ? airPlayName : nil
             captured = (place, plays && player.trouble == nil, player.sounds.isEmpty ? film.sound : player.sound)
-            await player.close()
+            await player.close(at: place)
+            var stays = kept != nil
+            if let kept, airPlayName != kept {
+                try? await Task.sleep(for: .seconds(0.5))
+                // The speakers are gone, and the film must not go on from the phone instead.
+                if airPlayName != kept { (stays, captured.playing) = (false, false) }
+            }
+            step("end")
+            tellSteps()
             if film.saved != nil {
                 let report = report
                 Task { await report() }
@@ -277,9 +292,12 @@ public final class AirPlayPlay: Identifiable {
 
     public func retry() async {
         failed = false
-        probing = nil
-        await player.retry()
-        guard !screen.isExternalPlaybackActive, stage == .choosing else { return }
+        step("retry")
+        await player.retry(sameFile: true)
+        guard !finishing, !screen.isExternalPlaybackActive, stage == .choosing else { return }
+        // An output chosen meanwhile was tried on the film that is gone.
+        activation?.cancel()
+        (activation, probing) = (nil, nil)
         player.pause()
         refreshRoute()
     }
@@ -305,13 +323,12 @@ public final class AirPlayPlay: Identifiable {
 
     func externalChanged(_ active: Bool) {
         guard started, !finishing else { return }
+        step(active ? "picture" : "no picture")
         if active {
             failed = false
-            (probing, probedAt, speakers) = (nil, nil, nil)
-            if let name = airPlayName {
-                televisions.insert(name)
-                Self.knownSpeakers.remove(name)
-            }
+            (probing, probedAt, speakers, connecting) = (nil, nil, nil, nil)
+            screen.isMuted = false
+            if let name = airPlayName { televisions.insert(name) }
             activation?.cancel()
             activation = nil
             departure?.cancel()
@@ -331,11 +348,7 @@ public final class AirPlayPlay: Identifiable {
             departure?.cancel()
             let mine = stage
             if !held { meant = player.isMeantToPlay }
-            // Without an output to play to, the film would go on from the phone.
-            if !hasAirPlayOutput {
-                held = true
-                player.pause()
-            }
+            if !hasAirPlayOutput { hold() }
             departure = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(2))
                 guard let self, !Task.isCancelled, stage == mine, stage == .playing, !screen.isExternalPlaybackActive, !finishing else { return }
@@ -343,21 +356,30 @@ public final class AirPlayPlay: Identifiable {
                 held = false
                 steady.isAway = false
                 stage = .choosing
+                departure = nil
                 journal.note("INFO", "AirPlay television is no longer active")
-                // Swapped for a HomePod, not switched off.
-                if let name = airPlayName, !televisions.contains(name) { refreshRoute() }
+                // Still chosen: the television was slow to come back, or was swapped for a HomePod.
+                refreshRoute()
             }
         }
     }
 
+    /// Without an output to play to, the film would go on from the phone.
+    private func hold() {
+        held = true
+        player.pause()
+    }
+
     func refreshRoute() {
         let name = airPlayName
+        if name != television { step("output " + letter(name)) }
         television = name
+        if name == nil, stage == .playing, departure != nil, !held { return hold() }
         if name == nil, stage == .sound, answer == nil { return finalize() }
         guard started, !finishing, stage == .choosing else { return }
         if name != found { found = nil }
         guard let name else {
-            (probing, speakers) = (nil, nil)
+            (probing, speakers, connecting) = (nil, nil, nil)
             guard activation != nil else { return }
             activation?.cancel()
             activation = nil
@@ -368,29 +390,34 @@ public final class AirPlayPlay: Identifiable {
         probing = name
         speakers = nil
         failed = false
-        if name == found, Self.knownSpeakers.contains(name) { return speakers = name }
         probe(name)
     }
 
     /// Plays on the output to see what it takes. A television shows the picture at once; speakers never do.
     private func probe(_ name: String) {
         activation?.cancel()
+        step("try")
+        // Nobody asked here for the output the phone already had, so it is tried without a sound.
+        screen.isMuted = name == found
+        connecting = name == found ? nil : name
         let from = player.position
         if probedAt == nil { probedAt = from }
         player.resume()
         activation = Task { [weak self, second] in
             // The server may still be preparing the film; the television is not to blame for that.
-            var left = 8
+            var left = 12
             while left > 0 {
                 try? await Task.sleep(for: .seconds(second))
                 guard let self, !Task.isCancelled, stage == .choosing, !screen.isExternalPlaybackActive, !finishing else { return }
                 if steady.isReady { left -= 1 }
-                if left <= 4, player.trouble == nil, player.position >= from + 3, !televisions.contains(name) { return soundOnly(name) }
+                if left <= 8, player.trouble == nil, player.position >= from + 3, !televisions.contains(name) { return soundOnly(name) }
             }
             guard let self else { return }
-            activation = nil
+            (activation, connecting) = (nil, nil)
             player.pause()
+            screen.isMuted = false
             failed = true
+            step("failed")
             journal.note("WARN", "AirPlay output did not accept playback")
         }
     }
@@ -398,10 +425,11 @@ public final class AirPlayPlay: Identifiable {
     /// The picture stays in the phone. Speakers chosen here send the film back at once; those the phone
     /// had before leave the viewer on the screen, to choose a television.
     private func soundOnly(_ name: String) {
-        activation = nil
+        (activation, connecting) = (nil, nil)
         player.pause()
+        screen.isMuted = false
         speakers = name
-        Self.knownSpeakers.insert(name)
+        step("only sound")
         journal.note("INFO", "AirPlay output takes only the sound")
         if name != found { Task { _ = await finish() } }
     }
@@ -420,6 +448,22 @@ public final class AirPlayPlay: Identifiable {
         try? session.setActive(true)
         #endif
         television = airPlayName
+    }
+
+    private func step(_ what: String) {
+        guard steps.count < 60 else { return }
+        steps.append(String(format: "%.1f ", ProcessInfo.processInfo.systemUptime - began) + what)
+    }
+
+    private func letter(_ name: String?) -> String {
+        guard let name else { return "phone" }
+        if !outputs.contains(name) { outputs.append(name) }
+        return outputs.firstIndex(of: name).flatMap { UnicodeScalar(65 + min($0, 25)).map { String(Character($0)) } } ?? "?"
+    }
+
+    private func tellSteps() {
+        let told = steps.joined(separator: ", ")
+        Task { [client] in try? await client.tell("INFO", "AirPlay hand-over", ["steps": told]) }
     }
 
     private var hasAirPlayOutput: Bool { airPlayName != nil }

@@ -1202,6 +1202,13 @@ private actor Waits {
         XCTAssertFalse(left)
     }
 
+    func testAPlaybackThatComesAfterTheEndIsStopped() async {
+        let keeper = PlayKeeper(client(server), .item, server: nil)
+        await keeper.finish()
+        await keeper.begin("p1", at: 0, now: 0)
+        XCTAssertTrue(server.lines.contains("DELETE /api/playback/p1"))
+    }
+
     func testALateRefusalOfAnOldPlaybackDoesNotLoseTheNewOne() async {
         let keeper = PlayKeeper(client(server), .item, server: nil), line = "POST /api/playback/p1/ping"
         server.on(line, ["error": "x"], status: 404)

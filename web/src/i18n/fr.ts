@@ -4055,6 +4055,8 @@ export const fr: Catalog = {
   "airplay.chooseHint": "Touchez l’icône et choisissez le téléviseur dans la liste. Le film y démarre tout seul. Une enceinte ne reçoit que le son et l’image reste ici.",
   "airplay.speakers": "Seul le son va vers {tv}",
   "airplay.speakersHint": "Choisissez un téléviseur ou continuez ici. Le son reste où il est.",
+  "airplay.connecting": "Connexion à {tv}…",
+  "airplay.connectingHint": "Un téléviseur peut mettre jusqu’à dix secondes.",
   "airplay.continueHere": "Continuer ici",
   "airplay.noSubtitles": "Par ce moyen, seuls les sous-titres contenus dans un film gardé sur cet appareil arrivent au téléviseur.",
   "airplay.soundStays": "Le son sort encore du téléviseur. Choisissez cet appareil dans la liste pour le récupérer.",

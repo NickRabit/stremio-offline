@@ -137,6 +137,8 @@
 "addons_where_to_store_hint": "Jede Art wird in der von Ihnen ausgewählten Bibliothek im Unterordner darunter gespeichert.",
 "airplay_choose": "Fernseher auswählen",
 "airplay_choose_hint": "Tippe auf das Symbol und wähle den Fernseher aus der Liste. Der Film startet dort von selbst. Ein Lautsprecher bekommt nur den Ton, das Bild bleibt hier.",
+"airplay_connecting": "Verbindung mit %1$s…",
+"airplay_connecting_hint": "Bei einem Fernseher kann das bis zu zehn Sekunden dauern.",
 "airplay_continue_here": "Hier weiterschauen",
 "airplay_failed": "Der Fernseher hat den Film nicht angenommen. Vielleicht erreicht er den Server nicht oder kann dieses Format nicht abspielen.",
 "airplay_no_subtitles": "Auf diesem Weg kommen nur Untertitel auf den Fernseher, die in einem auf diesem Gerät gespeicherten Film enthalten sind.",

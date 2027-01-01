@@ -198,6 +198,7 @@ final class AirPlayTests: XCTestCase {
                                preferences: Preferences(), texts: phoneTexts(), engine: { fake })!
         await play.start()
         await settle()
+        play.externalChanged(true)
         fake.emit(.ended)
         let answer = await play.done()
         XCTAssertTrue(answer["ended"].isTrue)
@@ -303,10 +304,105 @@ final class AirPlayTests: XCTestCase {
         XCTAssertNotEqual(play.stage, .sound, "the sound stays with the speakers and nobody is asked about it")
         XCTAssertEqual(answer["position"], 40)
 
-        let (next, _) = try await routed(route)
-        XCTAssertEqual(next.speakers, "HomePod C", "known from the first time, without a sound")
-        XCTAssertFalse(next.player.isMeantToPlay)
-        _ = await next.finish()
+    }
+
+    func testAnOutputFromBeforeIsTriedWithoutASoundAndATelevisionAfterItWithOne() async throws {
+        let route = Route()
+        route.name = "HomePod F"
+        let (play, fake) = try await routed(route)
+        XCTAssertTrue(play.screen.isMuted)
+        XCTAssertNil(play.connecting, "nobody chose it here")
+        fake.emit(.time(44))
+        try await Task.sleep(for: .seconds(0.4))
+        XCTAssertFalse(play.screen.isMuted)
+        XCTAssertEqual(play.speakers, "HomePod F")
+        route.name = nil
+        play.refreshRoute()
+        route.name = "Television F"
+        play.refreshRoute()
+        XCTAssertEqual(play.connecting, "Television F")
+        XCTAssertFalse(play.screen.isMuted)
+        XCTAssertTrue(play.player.isMeantToPlay)
+        play.externalChanged(true)
+        XCTAssertNil(play.connecting)
+        XCTAssertEqual(play.stage, .playing)
+        await play.close()
+    }
+
+    func testATelevisionThatFaltersWhileConnectingIsTriedAgainByItself() async throws {
+        let route = Route()
+        let (play, _) = try await routed(route)
+        route.name = "Television G"
+        play.refreshRoute()
+        play.externalChanged(true)
+        play.externalChanged(false)
+        try await Task.sleep(for: .seconds(2.1))
+        XCTAssertEqual(play.stage, .choosing)
+        XCTAssertTrue(play.player.isMeantToPlay, "still chosen, so nobody has to choose it again")
+        play.externalChanged(true)
+        XCTAssertEqual(play.stage, .playing)
+        XCTAssertTrue(play.player.isMeantToPlay)
+        await play.close()
+    }
+
+    func testAnOutputThatGoesAfterThePictureStopsTheFilmAtOnce() async throws {
+        let route = Route()
+        let (play, _) = try await routed(route)
+        route.name = "Television H"
+        play.refreshRoute()
+        play.externalChanged(true)
+        play.externalChanged(false)
+        XCTAssertTrue(play.player.isMeantToPlay)
+        route.name = nil
+        play.refreshRoute()
+        XCTAssertFalse(play.player.isMeantToPlay, "the phone would play on aloud")
+        let answer = await play.finish()
+        XCTAssertTrue(answer["playing"].isTrue, "it played until the television went")
+    }
+
+    func testSpeakersThatGoOnTheWayBackLeaveTheFilmPaused() async throws {
+        let route = Route()
+        let (play, fake) = try await routed(route)
+        route.name = "HomePod I"
+        play.refreshRoute()
+        fake.emit(.time(44))
+        fake.closing = { route.name = nil }
+        let answer = await play.done()
+        XCTAssertFalse(answer["playing"].isTrue)
+    }
+
+    func testTryingSpeakersNeitherEndsNorMovesTheFilm() async throws {
+        let route = Route()
+        let (play, fake) = try await routed(route, playing: false)
+        route.name = "HomePod J"
+        play.refreshRoute()
+        fake.emit(.time(44))
+        fake.closing = { route.name = nil }
+        fake.emit(.ended)
+        let answer = await play.done()
+        XCTAssertFalse(answer["ended"].isTrue)
+        XCTAssertEqual(answer["position"], 40)
+        XCTAssertEqual(store.read("progress")["file:Films/One.mp4"]["position"], 40)
+    }
+
+    func testRetryKeepsTheSoundByItsNumber() async throws {
+        let route = Route()
+        var title = try readyFilm(playing: true)
+        title["playback"] = title["playback"].with("audioTracks", [
+            ["index": 0, "codec": "aac", "language": "en"], ["index": 1, "codec": "aac", "language": "en"],
+        ])
+        store.put(title)
+        let fake = TestEngine()
+        let play = AirPlayPlay(AirPlayFilm(savedHandOver(title.id, position: 40).with("sound", 1))!, client: makeClient(FakeServer()),
+                               store: store, pocketServer: pocket, preferences: Preferences(), texts: phoneTexts(),
+                               engine: { fake }, output: { route.name }, second: 0.02)!
+        await play.start()
+        await settle()
+        XCTAssertEqual(play.player.sound, 1)
+        await play.retry()
+        await settle()
+        XCTAssertEqual(play.player.sound, 1)
+        _ = await play.finish()
     }
 
     func testAnOutputWhereTheFilmStandsIsAFailure() async throws {
@@ -496,6 +592,7 @@ private final class TestEngine: Engine {
     var seeks: [Double] = []
     var calls: [String] = []
     var announces = true
+    var closing: () -> Void = {}
     var place: Double?
     var isReady = true
     var realSpeed = 1.0
@@ -533,7 +630,10 @@ private final class TestEngine: Engine {
     func setSpeed(_ speed: Double) { realSpeed = speed }
     func takeSound(_ index: Int) -> Bool { true }
     func takeSubtitle(_ index: Int?) {}
-    func close() { calls.append("close") }
+    func close() {
+        calls.append("close")
+        closing()
+    }
 
     func emit(_ event: EngineEvent) { happened(event) }
 }

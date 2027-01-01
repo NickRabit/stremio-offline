@@ -270,6 +270,7 @@ public final class PlayerModel {
         // The place comes from a longer version. At the very end this one would only count as seen.
         let place = place < (made["duration"].double.flatMap { $0 > 0 ? $0 : nil } ?? .infinity) ? place : 0
         await order.keeper.describe(title: order.name, poster: order.poster, path: order.source.path, addonKey: order.source.addonKey)
+        guard mine == turn, !closed else { try? await client.stop(made["id"].words); return }
         await order.keeper.begin(made["id"].words, at: place, now: clock())
         guard mine == turn, !closed else { return }
         pinged = clock()
@@ -483,8 +484,10 @@ public final class PlayerModel {
     }
 
     /// Once more from the place it stopped at. Ids of addon subtitles live only for a while, so they are read again.
-    public func retry() async {
+    /// `sameFile` keeps the sound by its number, which two sounds of one language need.
+    public func retry(sameFile: Bool = false) async {
         carry()
+        if sameFile, descriptor.isObject { carried["audioTrack"] = .number(Double(sound)) }
         wants = true
         (converted, repacked, restartedAt, forced, refills, renewing) = (false, false, nil, false, 0, false)
         forgetAddons()
@@ -524,8 +527,8 @@ public final class PlayerModel {
         (loading, playing, starting, trouble) = (false, false, false, what)
     }
 
-    /// The film ends here for good; what was reached is stored.
-    public func close() async {
+    /// The film ends here for good; what was reached is stored, or the `place` the viewer is taken back to.
+    public func close(at place: Double? = nil) async {
         guard !closed else { return }
         closed = true
         turn += 1
@@ -535,7 +538,7 @@ public final class PlayerModel {
         // They hold the page and its models.
         (goOn, leave, renewed, engine.happened) = ({}, {}, { _, _, _ in nil }, { _ in })
         await ticks.wait()
-        await order.keeper.finish(last)
+        await order.keeper.finish(last.map { (place ?? $0.position, $0.duration) })
     }
 
     // What the engine says

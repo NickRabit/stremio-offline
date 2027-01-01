@@ -143,6 +143,8 @@
 "addons_where_to_store_hint": "Każdy rodzaj trafia do wybranej biblioteki, do podfolderu poniżej.",
 "airplay_choose": "Wybierz telewizor",
 "airplay_choose_hint": "Dotknij ikony i wybierz telewizor z listy. Film sam się na nim zacznie. Głośnik dostanie tylko dźwięk, a obraz zostanie tutaj.",
+"airplay_connecting": "Łączenie z %1$s…",
+"airplay_connecting_hint": "Telewizorowi może to zająć do dziesięciu sekund.",
 "airplay_continue_here": "Oglądaj dalej tutaj",
 "airplay_failed": "Telewizor nie przyjął filmu. Może nie ma połączenia z serwerem albo nie odtwarza tego formatu.",
 "airplay_no_subtitles": "Tą drogą na telewizor trafią tylko napisy zawarte w filmie zapisanym na tym urządzeniu.",

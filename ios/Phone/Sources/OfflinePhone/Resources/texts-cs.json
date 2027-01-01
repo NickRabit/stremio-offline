@@ -143,6 +143,8 @@
 "addons_where_to_store_hint": "Každý druh míří do knihovny, kterou vyberete, do podsložky pod ní.",
 "airplay_choose": "Vyberte televizi",
 "airplay_choose_hint": "Ťukněte na ikonu a vyberte televizi ze seznamu. Film se na ní spustí sám. Když vyberete reproduktor, půjde do něj jen zvuk a obraz zůstane tady.",
+"airplay_connecting": "Spojuji se: %1$s…",
+"airplay_connecting_hint": "Televizi to může trvat i deset vteřin.",
 "airplay_continue_here": "Pokračovat tady",
 "airplay_failed": "Televize film nepřijala. Možná se nedostane k serveru, nebo tenhle formát neumí.",
 "airplay_no_subtitles": "Na televizi se tudy dostanou jen titulky, které jsou přímo ve filmu uloženém v tomhle zařízení.",

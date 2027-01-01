@@ -4072,6 +4072,8 @@ export const pl: Catalog = {
   "airplay.chooseHint": "Dotknij ikony i wybierz telewizor z listy. Film sam się na nim zacznie. Głośnik dostanie tylko dźwięk, a obraz zostanie tutaj.",
   "airplay.speakers": "Do „{tv}” trafia tylko dźwięk",
   "airplay.speakersHint": "Wybierz telewizor albo oglądaj dalej tutaj. Dźwięk zostanie tam, gdzie jest.",
+  "airplay.connecting": "Łączenie z {tv}…",
+  "airplay.connectingHint": "Telewizorowi może to zająć do dziesięciu sekund.",
   "airplay.continueHere": "Oglądaj dalej tutaj",
   "airplay.noSubtitles": "Tą drogą na telewizor trafią tylko napisy zawarte w filmie zapisanym na tym urządzeniu.",
   "airplay.soundStays": "Dźwięk nadal idzie do telewizora. Wybierz na liście to urządzenie, aby go przywrócić.",

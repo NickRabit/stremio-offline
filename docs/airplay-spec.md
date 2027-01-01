@@ -63,6 +63,16 @@ without a picture there, the output counts as speakers:
 
 A film that stands still there is a failure, as before.
 
+The output the phone had before is tried without a sound, because nobody asked for it on this screen. Nothing is
+remembered about a name: the next hand-over tries the output again.
+
+A television may take the picture, drop it and take it again while it connects, above all when it is chosen in place of
+speakers. If it stays away for two seconds and is still the chosen output, the film is tried on it once more, and the
+screen says that it is connecting. Every hand-over leaves one line in the server's log with the times of these steps and
+letters in place of device names.
+
+`ATV_TELEVISION=speakers` in the simulator stands for a HomePod, `ATV_TELEVISION=1` for a television.
+
 ## What a television does
 
 Measured on an iPhone (iOS 27.3.1) with an Apple TV 4K (tvOS 27.2.1) in a trial app:

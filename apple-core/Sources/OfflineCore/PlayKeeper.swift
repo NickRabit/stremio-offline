@@ -47,7 +47,9 @@ public actor PlayKeeper {
 
     func markAsShuffle() { shuffled = true }
 
-    public func begin(_ playback: String, at start: Double, now: Double) {
+    public func begin(_ playback: String, at start: Double, now: Double) async {
+        // The viewer left while the server was still preparing it.
+        guard !ended else { try? await client.stop(playback); return }
         (self.playback, pinged, savedAt, lost) = (playback, now, now, false)
         if !told, server?.version != nil {
             (told, toldAt, opened, play) = (true, now, start, UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased())

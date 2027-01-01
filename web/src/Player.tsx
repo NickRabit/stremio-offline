@@ -350,6 +350,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const handedOverRef = useRef(false);
   const airPlayGenerationRef = useRef(0);
   const airPlayErrorRef = useRef(false);
+  const remoteReportRef = useRef<{ stop: () => void; start: () => void } | null>(null);
   const playerStreamRef = useRef(stream);
   playerStreamRef.current = stream;
   const [slept, setSlept] = useState(false);
@@ -429,7 +430,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const startNext = async (automatic = false) => {
     const advance = onNextRef.current;
     if (advancingRef.current || !advance) return;
-    if (automatic && (sleepHeldRef.current || sleepRef.current === "end")) return;
+    if (automatic && (handedOverRef.current || sleepHeldRef.current || sleepRef.current === "end")) return;
     advancingRef.current = true;
     setError("");
     setUpNext(false);
@@ -2582,7 +2583,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   // every twenty seconds while paused, immediately on a pause change or seek, and stopped on close.
   useEffect(() => {
     if (!open || !remoteItem) return;
-    const playId = newRemotePlayId();
+    let playId = newRemotePlayId();
     remotePlayIdRef.current = playId;
     const body = (event: "start" | "progress" | "stop") => ({
       mediaSourceId: remoteItem.mediaSourceId,
@@ -2592,11 +2593,26 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       playId,
     });
     const report = (event: "start" | "progress" | "stop") => {
-      if (handedOverRef.current) return;
+      if (handedOverRef.current || remotePlayIdRef.current !== playId) return;
       void api.reportRemotePlayback(remoteItem.libraryId, remoteItem.itemId, body(event)).catch(() => undefined);
     };
     lastRemoteReportAt.current = Date.now();
     report("start");
+    // The television reports a playback of its own.
+    remoteReportRef.current = {
+      stop: () => {
+        if (remotePlayIdRef.current !== playId) return;
+        report("stop");
+        remotePlayIdRef.current = null;
+      },
+      start: () => {
+        if (remotePlayIdRef.current) return;
+        playId = newRemotePlayId();
+        remotePlayIdRef.current = playId;
+        lastRemoteReportAt.current = Date.now();
+        report("start");
+      },
+    };
     const timer = setInterval(() => {
       // A wall clock set back makes the gap negative: report rather than stay silent until it catches up.
       const sinceLast = Date.now() - lastRemoteReportAt.current;
@@ -2605,7 +2621,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       report("progress");
     }, 10_000);
     const leaving = () => {
-      if (!handedOverRef.current) api.reportRemotePlaybackOnUnload(remoteItem.libraryId, remoteItem.itemId, body("stop"));
+      if (!handedOverRef.current && remotePlayIdRef.current === playId) api.reportRemotePlaybackOnUnload(remoteItem.libraryId, remoteItem.itemId, body("stop"));
     };
     window.addEventListener("pagehide", leaving);
     return () => {
@@ -2613,6 +2629,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       window.removeEventListener("pagehide", leaving);
       report("stop");
       if (remotePlayIdRef.current === playId) remotePlayIdRef.current = null;
+      remoteReportRef.current = null;
     };
   }, [open, remoteItem]);
 
@@ -3185,6 +3202,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const pauseForTv = () => {
     const playing = !userPausedRef.current;
     const video = videoRef.current;
+    cancelNext();
     if (!userPausedRef.current) { setUserPaused(true); userPausedRef.current = true; }
     if (seekInFlightRef.current) { movePlaysRef.current = false; setPaused(true); }
     video?.pause();
@@ -3205,21 +3223,42 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     await api.stopPlayback(id).catch((failure) => { if (!isSessionGone(failure)) throw failure; });
   };
 
+  /** A move still waiting for the server would start a playback of its own beside the television. */
+  const dropMoves = () => {
+    seekEpochRef.current += 1;
+    catchupRef.current += 1;
+    pendingSeekRef.current = null;
+    seekInFlightRef.current = false; seekingRef.current = false; recoveryInFlightRef.current = false;
+    catchingUpRef.current = false;
+    setBuffering(false);
+  };
+
   const airPlayFromHere = async (playing: boolean) => {
     if (handedOverRef.current || !stream || !session) return;
+    // The dialog may have stayed open while another film took this one's place.
+    if (playerStreamRef.current !== stream || !openRef.current) return;
     const sourceStream = stream;
     const sourceSession = session;
     const generation = ++airPlayGenerationRef.current;
     const current = () => airPlayGenerationRef.current === generation
       && playerStreamRef.current === sourceStream
       && openRef.current;
+    remoteReportRef.current?.stop();
     handedOverRef.current = true;
+    /** The film is this page's again. A timer that ran out meanwhile has nothing left to stop. */
+    const takeBack = () => {
+      const timer = sleepRef.current;
+      if (timer !== null && timer !== "end" && Date.now() >= timer.at) { sleepRef.current = null; setSleep(null); }
+      handedOverRef.current = false;
+      remoteReportRef.current?.start();
+    };
     try {
       const id = sourceSession.id;
       const saved = inDevice(id) || id.startsWith("pocket-");
       let sourceId = sourceStream.sourceId;
       if (saved) await saveNowRef.current().catch(() => undefined);
       else {
+        dropMoves();
         await releaseForTv();
         if (!current()) return;
         if (sourceStream.localPath) sourceId = (await api.librarySource(sourceStream.localPath)).sourceId;
@@ -3280,7 +3319,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
           currentSessionRef.current = heard;
           setSession((now) => now?.id === heard.id ? heard : now);
         }
-        handedOverRef.current = false;
+        takeBack();
         if (answer.playing) {
           setUserPaused(false);
           userPausedRef.current = false;
@@ -3296,14 +3335,14 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       if (!current()) return;
       await seekTo(answer.position, false, answer.playing);
       if (!current()) return;
-      handedOverRef.current = false;
+      takeBack();
       if (answer.playing) {
         const video = videoRef.current;
         if (video) autoPlay(video);
       }
     } catch {
       if (!current()) return;
-      handedOverRef.current = false;
+      takeBack();
       airPlayErrorRef.current = true;
       setError(t("airplay.failed"));
     }
@@ -3444,7 +3483,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const sleepAt = sleep !== null && sleep !== "end" ? sleep.at : null;
   useEffect(() => {
     if (!open || sleepAt === null) return;
-    const check = () => { if (Date.now() >= sleepAt) sleepNowRef.current(); };
+    const check = () => { if (sleepRef.current !== null && Date.now() >= sleepAt) sleepNowRef.current(); };
     const timer = window.setInterval(check, 1_000);
     return () => window.clearInterval(timer);
   }, [open, sleepAt]);

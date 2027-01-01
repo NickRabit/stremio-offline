@@ -4125,6 +4125,8 @@ export const cs: Catalog = {
   "airplay.chooseHint": "Ťukněte na ikonu a vyberte televizi ze seznamu. Film se na ní spustí sám. Když vyberete reproduktor, půjde do něj jen zvuk a obraz zůstane tady.",
   "airplay.speakers": "Do „{tv}“ jde jen zvuk",
   "airplay.speakersHint": "Vyberte televizi, nebo pokračujte tady. Zvuk zůstane, kde je.",
+  "airplay.connecting": "Spojuji se: {tv}…",
+  "airplay.connectingHint": "Televizi to může trvat i deset vteřin.",
   "airplay.continueHere": "Pokračovat tady",
   "airplay.noSubtitles": "Na televizi se tudy dostanou jen titulky, které jsou přímo ve filmu uloženém v tomhle zařízení.",
   "airplay.soundStays": "Zvuk jde pořád do televize. Vrátíte ho tím, že v seznamu vyberete tohle zařízení.",

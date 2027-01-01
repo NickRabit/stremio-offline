@@ -4055,6 +4055,8 @@ export const de: Catalog = {
   "airplay.chooseHint": "Tippe auf das Symbol und wähle den Fernseher aus der Liste. Der Film startet dort von selbst. Ein Lautsprecher bekommt nur den Ton, das Bild bleibt hier.",
   "airplay.speakers": "An {tv} geht nur der Ton",
   "airplay.speakersHint": "Wähle einen Fernseher oder mach hier weiter. Der Ton bleibt, wo er ist.",
+  "airplay.connecting": "Verbindung mit {tv}…",
+  "airplay.connectingHint": "Bei einem Fernseher kann das bis zu zehn Sekunden dauern.",
   "airplay.continueHere": "Hier weiterschauen",
   "airplay.noSubtitles": "Auf diesem Weg kommen nur Untertitel auf den Fernseher, die in einem auf diesem Gerät gespeicherten Film enthalten sind.",
   "airplay.soundStays": "Der Ton geht noch an den Fernseher. Wähle in der Liste dieses Gerät, um ihn zurückzuholen.",

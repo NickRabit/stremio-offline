@@ -5817,6 +5817,106 @@ describe("Player handing a film to AirPlay", () => {
     clock.mockRestore();
   });
 
+  it("drops a move still waiting for the server when the film goes to the television", async () => {
+    airPlayApp();
+    sessionShape = { mode: "remux", url: "/api/playback/sess1/1/master.m3u8" };
+    await mount({ stream: addonRow({ stableKey: "cinema" }) });
+    await at(500);
+    let refuse!: (value: Response) => void;
+    const inner = globalThis.fetch as typeof fetch;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes("/api/playback/sess1/seek")) return new Promise<Response>((done) => { refuse = done; });
+      return inner(input, init);
+    }));
+    await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })); });
+    await settle();
+    expect(refuse).toBeDefined();
+    await click(host.querySelector(".player-tv-toggle")!);
+    expect(films).toHaveLength(1);
+    const starts = playbackPosts.length;
+    await act(async () => { refuse(json({ error: "gone", code: "RESOURCE_NOT_FOUND", messageKey: "err.playbackSessionGone" }, 404)); });
+    await settle();
+    expect(playbackPosts).toHaveLength(starts);
+  });
+
+  it("starts no next episode while the film is on the television", async () => {
+    airPlayApp();
+    const onNext = vi.fn(async () => true);
+    sessionShape = { id: "--this-device--pocket-film" };
+    await mount({ stream: ownFile({ localPath: "--this-device--/Films/One.mkv" }), onNext, autoNext: true, upNextAt: "sec30" });
+    await act(async () => { host.querySelector("video")!.dispatchEvent(new Event("play", { bubbles: true })); });
+    await at(3575);
+    expect(host.querySelector(".player-up-next")).not.toBeNull();
+    await click(host.querySelector(".player-tv-toggle")!);
+    expect(host.querySelector(".player-up-next")).toBeNull();
+    const real = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => real + 10_000);
+    await act(async () => { await new Promise((done) => setTimeout(done, 500)); });
+    clock.mockRestore();
+    expect(onNext).not.toHaveBeenCalled();
+  });
+
+  it("leaves another film alone when the dialog was opened over the one before it", async () => {
+    airPlayApp();
+    const inner = globalThis.fetch as typeof fetch;
+    const stopped: string[] = [];
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), "http://localhost").pathname;
+      if (path === "/api/live/targets") return Promise.resolve(json({ targets: [{ id: "tv-1", name: "Living room", reachable: true, playing: null }] }));
+      if (path === "/api/live") return new Promise<Response>(() => undefined);
+      return inner(input, init);
+    }));
+    const value = await mount({ stream: addonRow({ stableKey: "cinema" }), tvTitle: { kind: "title", type: "movie", id: "tt1" } }, true);
+    await at(42);
+    await click(host.querySelector(".player-tv-toggle")!);
+    await act(async () => {
+      root.render(<LiveTvProvider account="owner" enabled><Player {...value} stream={addonRow({ stableKey: "other", sourceId: "addon-2" })}/></LiveTvProvider>);
+    });
+    await settle();
+    const before = vi.mocked(fetch).mock.calls.length;
+    await click([...document.querySelectorAll<HTMLButtonElement>(".live-tv-row")]
+      .find((button) => button.textContent?.includes("Another television over AirPlay"))!);
+    for (const [input, init] of vi.mocked(fetch).mock.calls.slice(before)) if (init?.method === "DELETE") stopped.push(String(input));
+    expect(stopped).toEqual([]);
+    expect(films).toHaveLength(0);
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockClear();
+    await click(host.querySelector(".play-toggle")!);
+    expect(play).toHaveBeenCalled();
+  });
+
+  it("ends its own report to a media server and begins another after the return", async () => {
+    airPlayApp();
+    await mount({ stream: addonRow({ remoteItem: { libraryId: "rlib_a", itemId: "1", mediaSourceId: "ms1", progressKey: "k" } } as never) });
+    await at(42);
+    const first = playbackReports[0]!.playId;
+    await click(host.querySelector(".player-tv-toggle")!);
+    expect(playbackReports.at(-1)).toMatchObject({ event: "stop", playId: first, position: 42 });
+    const told = playbackReports.length;
+    await answer({ position: 200, playing: false, sound: 0, ended: false });
+    expect(playbackReports).toHaveLength(told + 1);
+    expect(playbackReports.at(-1)).toMatchObject({ event: "start", position: 200 });
+    expect(playbackReports.at(-1)!.playId).not.toBe(first);
+  });
+
+  it("plays a returned film on although its sleep timer comes late", async () => {
+    airPlayApp();
+    sessionShape = { id: "--this-device--pocket-film" };
+    await mount({ stream: ownFile({ localPath: "--this-device--/Films/One.mkv" }) });
+    await at(42);
+    await openSettings();
+    const select = host.querySelector<HTMLSelectElement>('select[aria-label="Sleep timer"]')!;
+    const timed = [...select.options].find((option) => option.value !== "off" && option.value !== "end" && option.value !== "")!;
+    await act(async () => { select.value = timed.value; select.dispatchEvent(new Event("change", { bubbles: true })); });
+    await click(host.querySelector(".player-tv-toggle")!);
+    const real = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => real + 5 * 3_600_000);
+    // The page slept with the phone: the answer is there before the timer's next look.
+    await answer({ position: 200, playing: true, sound: 0, ended: false });
+    await act(async () => { await new Promise((done) => setTimeout(done, 1_200)); });
+    clock.mockRestore();
+    expect(host.textContent).not.toContain("The sleep timer paused playback.");
+  });
+
   it("stops the film when the phone's own controls start it meanwhile", async () => {
     airPlayApp();
     await mount({ stream: ownFile() });

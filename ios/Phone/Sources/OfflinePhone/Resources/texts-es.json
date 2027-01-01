@@ -137,6 +137,8 @@
 "addons_where_to_store_hint": "Cada tipo va a la biblioteca que elijas, en la subcarpeta debajo de ella.",
 "airplay_choose": "Elige un televisor",
 "airplay_choose_hint": "Toca el icono y elige el televisor de la lista. La película empezará allí sola. Un altavoz recibe solo el sonido y la imagen se queda aquí.",
+"airplay_connecting": "Conectando con %1$s…",
+"airplay_connecting_hint": "Un televisor puede tardar hasta diez segundos.",
 "airplay_continue_here": "Seguir aquí",
 "airplay_failed": "El televisor no aceptó la película. Puede que no llegue al servidor o que no reproduzca este formato.",
 "airplay_no_subtitles": "Por esta vía solo llegan al televisor los subtítulos incluidos en una película guardada en este dispositivo.",

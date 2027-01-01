@@ -4116,6 +4116,8 @@ export const en = {
   "airplay.chooseHint": "Tap the icon and pick the television from the list. The film starts there by itself. A speaker takes only the sound, and the picture stays here.",
   "airplay.speakers": "Only the sound goes to {tv}",
   "airplay.speakersHint": "Choose a television, or continue here. The sound stays where it is.",
+  "airplay.connecting": "Connecting to {tv}…",
+  "airplay.connectingHint": "A television can take up to ten seconds.",
   "airplay.continueHere": "Continue here",
   "airplay.noSubtitles": "Only subtitles inside a film kept in this device get to the television this way.",
   "airplay.soundStays": "The sound still goes to the television. Pick this device in the list to bring it back.",

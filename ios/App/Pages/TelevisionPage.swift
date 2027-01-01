@@ -83,16 +83,31 @@ struct TelevisionPage: View {
         } else {
             switch play.stage {
             case .choosing:
-                VStack(spacing: 12) {
-                    Text(play.speakers.map { texts("airplay_speakers", $0) } ?? texts("airplay_choose"))
-                        .font(Look.font(21, .bold, relativeTo: .title3))
-                        .multilineTextAlignment(.center)
-                        .foregroundStyle(Shade.text.color)
-                    Text(texts(play.speakers == nil ? "airplay_choose_hint" : "airplay_speakers_hint"))
-                        .font(Look.font(15, relativeTo: .subheadline))
-                        .multilineTextAlignment(.center)
-                        .foregroundStyle(Shade.muted.color)
-                    picker(72)
+                if let name = play.connecting {
+                    VStack(spacing: 14) {
+                        ProgressView().controlSize(.large).tint(Shade.accent.color)
+                        Text(texts("airplay_connecting", name))
+                            .font(Look.font(21, .bold, relativeTo: .title3))
+                            .multilineTextAlignment(.center)
+                            .foregroundStyle(Shade.text.color)
+                        Text(texts("airplay_connecting_hint"))
+                            .font(Look.font(15, relativeTo: .subheadline))
+                            .multilineTextAlignment(.center)
+                            .foregroundStyle(Shade.muted.color)
+                        picker(44)
+                    }
+                } else {
+                    VStack(spacing: 12) {
+                        Text(play.speakers.map { texts("airplay_speakers", $0) } ?? texts("airplay_choose"))
+                            .font(Look.font(21, .bold, relativeTo: .title3))
+                            .multilineTextAlignment(.center)
+                            .foregroundStyle(Shade.text.color)
+                        Text(texts(play.speakers == nil ? "airplay_choose_hint" : "airplay_speakers_hint"))
+                            .font(Look.font(15, relativeTo: .subheadline))
+                            .multilineTextAlignment(.center)
+                            .foregroundStyle(Shade.muted.color)
+                        picker(72)
+                    }
                 }
             case .playing:
                 Text(play.television.map { texts("live_playing_on", $0) } ?? texts("live_play_on_tv"))
