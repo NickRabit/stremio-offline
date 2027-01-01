@@ -193,6 +193,15 @@ is one. Home videos keep their folders.
 
 Changing the pages by itself is new in 0.9.50.
 
+### One server, two addresses
+
+You may reach your server by its number at home and by its name from outside. Sign in once at
+each address with the same account, and both show the same saved films, online and offline. If you
+already saved films under both, they come together. A film saved twice stays once.
+
+Switching between the addresses is still up to you, in **Settings → Account → Server address**,
+and the app asks you to sign in. New in 0.9.88, and the server needs that version too.
+
 **Continue watching** shows films and episodes you can play on this device. Changing
 ratings or settings needs the server. The app remembers where you stopped.
 When it reconnects, it sends your changes and checks for newer positions from other

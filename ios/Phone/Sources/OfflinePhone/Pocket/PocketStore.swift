@@ -27,13 +27,17 @@ public final class PocketStore: @unchecked Sendable {
     /// Grows whenever everything of the account is deleted.
     var wiped: Int { lock.withLock { wipes } }
     private var lists: [String: JSON] = [:]
-    private let root: URL
-    private let server: String
+    let root: URL
+    let server: String
 
     /// The account is known by its identifier: a name can be changed, or given to somebody else.
     public init(_ root: URL, server: String, account: String) {
         (self.root, self.server) = (root, server)
-        folder = root.appending(path: Self.name(server + "\n" + account), directoryHint: .isDirectory)
+        folder = Self.place(root, server: server, account: account)
+    }
+
+    static func place(_ root: URL, server: String, account: String) -> URL {
+        root.appending(path: PocketAddresses.folder(name(server + "\n" + account), in: root), directoryHint: .isDirectory)
     }
 
     static func name(_ words: String) -> String {
@@ -118,17 +122,6 @@ public final class PocketStore: @unchecked Sendable {
             (known, lists, removed, endings) = ([], [:], [], [:])
             wipes += 1
             try? FileManager.default.removeItem(at: folder)
-        }
-    }
-
-    /// Deletes what an account of the same name had here before the server replaced it. Nobody can sign in to it any more.
-    func forgetReplaced(by account: JSON) {
-        write("place", ["server": .string(server), "account": account["id"], "name": account["username"]])
-        let others = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
-        for other in others where other.lastPathComponent != folder.lastPathComponent {
-            guard let place = (try? Data(contentsOf: other.appending(path: "place.json"))).flatMap({ try? JSON(data: $0) }),
-                  place["server"].string == server, place["name"] == account["username"], !account["id"].isNull, place["account"] != account["id"] else { continue }
-            try? FileManager.default.removeItem(at: other)
         }
     }
 
@@ -255,6 +248,9 @@ public final class PocketStore: @unchecked Sendable {
     public func change(_ name: String, _ change: (JSON) -> JSON) -> Bool {
         lock.withLock { write(name, change(read(name))) }
     }
+
+    /// The folders were changed without the store.
+    func reread() { lock.withLock { known = nil } }
 
     private func all() -> [PocketTitle] {
         if let known { return known }

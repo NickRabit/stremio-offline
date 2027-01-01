@@ -26,6 +26,8 @@ export interface RouteContext {
   store: Store;
   signInHistory?: SignInHistory;
   signInPolicy?: SignInPolicy;
+  /** Which server this is at any of its addresses; missing when there is no database to keep it in. */
+  serverId?: string;
   /** No stored account and no fallback credentials: only setup can proceed. */
   needsSetup(): boolean;
   currentSession(req: express.Request): SessionInfo | undefined;

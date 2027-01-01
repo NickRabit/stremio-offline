@@ -158,6 +158,12 @@ looks the same as online, with only the saved titles in it**, not a separate lis
   Swift that answers `/api` from what is kept. There is one set of pages to maintain.
 - `PocketStore` keeps the titles of one account of one server in its own folder. Another account, or another
   server, never sees them. The folder is left out of the iCloud backup.
+- One server at two addresses, for example at home and from outside, has one folder (`PocketAddresses`). `GET
+  /api/auth/me` names the server by `serverId`, a random value kept with its data and told only to somebody signed in.
+  When the same account of the same server turns up under another address, the folder of the other one is joined to
+  this one, with its films, unsent places, rules, lists and trip, and `addresses.json` leads both addresses there, also
+  without a server. Of the same film saved twice the playable copy stays. Each address still has its own sign-in. A test
+  instance (`TEST_INSTANCE=1`) has an identifier of its own, because it runs on a copy of another server's data.
 - The session says `pocket: true`. The web then shows Home, Library, Downloads and the search, and leaves out what needs the server.
 - `PocketKeeper` saves titles: what the pages show of a title, its pictures and subtitles first, then
   the file, carried by the system even with the phone locked. A title is *Ready* only after the file was opened and its
@@ -569,7 +575,7 @@ What is missing:
 | **Everything of a title in one answer**: descriptions, pictures, segments, subtitles as files | The page has to work without another question |
 | **A stable representation** with a strong validator, length and range support | So that two halves of different files are never joined |
 | **Events with the time they happened**, many at once, safe to repeat | `POST /api/progress` stamps the time it arrived, so a week-old position would beat yesterday's |
-| **A proof of identity** the app can ask for before signing in | `GET /api/status` looks the same on every server, and a private address abroad can belong to anybody |
+| **A proof of identity** the app can ask for before signing in | `GET /api/status` looks the same on every server, and a private address abroad can belong to anybody. `serverId` in `GET /api/auth/me` is no such proof: it comes only after the sign-in |
 | **Rules and orders of a device** stored with the account | *Send to iPhone*, a trip prepared ahead, an overview in Downloads |
 
 Originals are read straight from the library. Prepared copies have a separate NAS budget.

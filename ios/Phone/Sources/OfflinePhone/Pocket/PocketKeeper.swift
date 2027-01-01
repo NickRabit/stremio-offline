@@ -2306,6 +2306,17 @@ public enum PocketNews: Sendable {
         return found
     }
 
+    /// The store took over what this account had here under another address of the server.
+    private func reread() {
+        mobileAllowed = store.read("mobile").isTrue
+        staysLit = store.read("lit").isTrue
+        titles = store.titles
+        rules = store.read("rules").items.compactMap(PocketRule.init)
+        lists = store.read("lists").items.compactMap(PocketList.init)
+        trip = PocketTrip(store.read("trip"))
+        active.formIntersection(titles.map(\.id))
+    }
+
     /// The account and what surrounds the films. Read whenever the server is there.
     public func readServer() async throws {
         let account = try await ask("/api/auth/me")
@@ -2315,6 +2326,7 @@ public enum PocketNews: Sendable {
         }
         store.write("account", account)
         store.forgetReplaced(by: account)
+        if store.join(account) { reread() }
         store.write("settings", try await ask("/api/settings"))
         store.write("libraries", try await ask("/api/libraries"))
         for name in ["languages", "views"] {

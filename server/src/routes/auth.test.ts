@@ -60,6 +60,7 @@ interface MountOptions {
   audit?: AuditCapture;
   database?: boolean | RealDatabase;
   passwordChecks?: { count: number };
+  serverId?: string;
 }
 
 /** The routes take everything they need from the context, so the app here is a real
@@ -109,6 +110,7 @@ const mount = async (state?: unknown, options: MountOptions = {}): Promise<Harne
   };
   const ctx: RouteContext = {
     store,
+    ...(options.serverId ? { serverId: options.serverId } : {}),
     ...(history ? { signInHistory: history } : {}),
     ...(policy ? { signInPolicy: policy } : {}),
     ...(options.audit ? {
@@ -361,6 +363,18 @@ test("GET /api/auth/me answers the setup flag without a language, so the page ke
   // No account means no stored choice; the defaults' English would override the language the
   // desktop app or the browser gave the page.
   assert.deepEqual(await response.json(), { setup: true });
+});
+
+test("GET /api/auth/me names the server only to somebody signed in", async (t) => {
+  const harness = await mount(await singleAccountState("migrated-secret", "migrated-signing-secret"), { serverId: "srv-1" });
+  t.after(harness.close);
+  const [owner] = harness.store.users();
+  const stranger = await api(harness.base, "/api/auth/me");
+  assert.equal(stranger.status, 401);
+  assert.equal("serverId" in (await stranger.json() as object), false);
+  const cookie = `${SESSION_COOKIE}=${createSession(owner!.secret, owner!.id, Date.now() + 60_000, "sid-id")}`;
+  const mine = await api(harness.base, "/api/auth/me", { cookie });
+  assert.equal((await mine.json() as { serverId?: string }).serverId, "srv-1");
 });
 
 test("GET /api/auth/me without a session is 401 and still carries the language", async (t) => {
