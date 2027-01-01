@@ -55,6 +55,8 @@ import { handOver as sendToAirPlay, useAirPlay, type AirPlayFilm } from "./airpl
 
 /** A start with more is refused whole; the rest keep playing under the ids they were listed with. */
 const SUBTITLE_IDS_LIMIT = 100;
+/** The server puts no more subtitles than this into a stream for a television. */
+const AIRPLAY_TEXTS = 60;
 const SIDECAR_SEEK_DEBOUNCE_MS = 600;
 const SIDECAR_SEEK_RETRY_MS = [1_000, 2_000, 4_000, 8_000, 15_000];
 
@@ -3268,6 +3270,20 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
         ? shownAddonSubtitle.lang
         : sourceSession.subtitleTrack !== null ? sourceSession.subtitleTracks[sourceSession.subtitleTrack]?.language : undefined;
       const subtitle = saved && !subtitlesHiddenRef.current ? shownLanguage ?? null : null;
+      const wantedText = subtitlesHiddenRef.current || subtitleValue === "off" ? null : subtitleValue;
+      const texts = saved ? undefined : {
+        wanted: wantedText,
+        delay: subtitleDelayRef.current,
+        list: [
+          ...embeddedSubtitleOptions.map((track) => ({
+            id: `embedded:${track.index}`, embedded: track.index, label: trackLabel(track), ...(track.language ? { language: track.language } : {}),
+          })),
+          ...addonSubtitleOptions.map(({ item, index }) => ({
+            id: `addon:${index}`, subtitleId: item.subtitleId, label: addonSubtitleNames[index]!, ...(item.lang ? { language: item.lang } : {}),
+            ...(subtitleCorrection && item === shownAddonSubtitle ? { sync: subtitleCorrection.sync, stretch: subtitleCorrection.stretch } : {}),
+          })),
+        ].filter(({ id }, place) => place < AIRPLAY_TEXTS - 1 || id === wantedText),
+      };
       // Not through `progressToSave`: it keeps the first seconds to itself, and the television plays on from them.
       const progress = shuffle || !progressKey ? null : {
         key: progressKey,
@@ -3292,6 +3308,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
         playing,
         sound: sourceSession.audioTrack,
         subtitle,
+        ...(texts ? { texts } : {}),
         title,
         line: "",
         poster: progressPoster ?? null,
@@ -3313,9 +3330,22 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       reportRef.current = { ...reportRef.current, position: answer.position };
       if (!saved) {
         // The restart asks for the sound of the held session by its number.
-        const heard = { ...sourceSession, audioTrack: answer.sound };
-        if (heard.audioTracks[answer.sound] && currentSessionRef.current?.id === heard.id) {
-          audioPreferenceRef.current = heard.audioTracks[answer.sound].language ?? audioPreferenceRef.current;
+        const spoken = sourceSession.audioTracks[answer.sound];
+        const heard = { ...sourceSession, ...(spoken ? { audioTrack: answer.sound } : {}) };
+        if (answer.subtitle !== undefined && answer.subtitle !== wantedText) {
+          const chosen = answer.subtitle;
+          const track = chosen?.startsWith("embedded:") ? Number(chosen.slice(9)) : null;
+          const beside = chosen?.startsWith("addon:") ? addonSubtitles[Number(chosen.slice(6))] ?? null : null;
+          autoSubtitleRef.current = false;
+          heard.subtitleTrack = track !== null && heard.subtitleTracks[track] ? track : null;
+          heard.sidecarUrl = undefined;
+          setAddonSubtitle(beside);
+          setQuiet(false);
+          setSubtitlesHidden(false);
+          subtitlePreferenceRef.current = (heard.subtitleTrack !== null ? heard.subtitleTracks[heard.subtitleTrack]?.language : beside?.lang) ?? null;
+        }
+        if (currentSessionRef.current?.id === heard.id) {
+          audioPreferenceRef.current = spoken?.language ?? audioPreferenceRef.current;
           currentSessionRef.current = heard;
           setSession((now) => now?.id === heard.id ? heard : now);
         }

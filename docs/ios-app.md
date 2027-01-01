@@ -184,7 +184,8 @@ film back to the phone at the same place.
 - A HomePod or another speaker takes only the sound. Choose it in the same list and the film goes back to the phone by
   itself, with the sound in the speaker.
 - A film saved in the device plays without the server. It brings along the subtitles that are inside it.
-- A film from the server plays without subtitles, and the television has to reach the server.
+- A film from the server brings its subtitles too, also those of addons. Subtitles that are pictures, as on a Blu-ray,
+  stay behind, and an HDR film shows none on a television without HDR. The television has to reach the server.
 - Protected films, live television and watching together stay in the phone.
 - The next episode doesn't start by itself.
 

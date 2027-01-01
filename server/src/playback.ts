@@ -7,6 +7,7 @@ import { mediaResources, safeSourceText } from "./media-resources.js";
 import { createHash } from "node:crypto";
 import { PlayerPreviews } from "./player-previews.js";
 import { PlayerSidecars } from "./player-sidecars.js";
+import { offeredFrom, pictureMade, shownTexts, textFile, textMasterUrl, textOutputs, type Hdr, type StreamTexts } from "./stream-texts.js";
 import { internalUrl } from "./internal-url.js";
 import { log } from "./logger.js";
 import { ConversionMonitor, sourcePace } from "./conversion-pace.js";
@@ -216,6 +217,8 @@ export interface PlaybackOptions {
   /** The same film in the same browser: a copy it refused at its start is not tried again for a while.
    *  Never given for a client with a player of its own, which takes what a browser may refuse. */
   copyKey?: string;
+  /** Subtitles for a player that takes them from the stream alone. */
+  texts?: StreamTexts;
   /** Told the session's id before a conversion opens the source, long before the start answers. */
   onSession?: (id: string) => void;
 }
@@ -253,6 +256,8 @@ export interface PlaybackDescriptor {
   copy?: { video: boolean; audio: boolean };
   chapters?: PlaybackChapter[];
   playing?: PlaybackFacts;
+  /** The subtitles the stream names, or would name as a conversion; the player finds them by their labels. */
+  texts?: Array<{ id: string; label: string; language?: string }>;
   sidecarUrl?: string;
   /** Present when the chosen track is also served as its author wrote it, at the address of the
    *  sidecar with `sidecar.ass` for its last part. */
@@ -356,6 +361,7 @@ export class SerialOperations {
 interface GenerationLedger {
   generation: number;
   offset: number;
+  streamStart?: number;
   furthestSegment: number;
   directory?: string;
   fetchedPrefix?: {
@@ -415,6 +421,7 @@ interface Session {
   conversionStarting?: boolean;
   accountUserId?: string;
   conversionSlot?: string;
+  texts?: StreamTexts;
 }
 
 /** Main and Main 10 are two different codecs to a browser. A ten-bit stream must not be copied
@@ -465,6 +472,9 @@ const REFUSED_COPY_MS = 6 * 60 * 60_000;
 const REFUSED_COPIES = 500;
 /** A refusal this close to the start is one of the copy itself, not of a place inside the film. */
 const REFUSED_AT_START_S = 3;
+
+/** How far a stream with subtitles is made ahead of what the player has fetched. */
+const TEXTS_LEAD_S = 120;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -1199,7 +1209,7 @@ export class PlaybackManager {
       id, stream, capabilities, info, mode: "direct", generation: 0, offset: 0, hardware: false,
       audioTrack, subtitleTrack, requestedQuality, limit, quality,
       startedAt: Date.now(), lastAccess: Date.now(), operations: new SerialOperations(), stopped: false, claimed: false, suspendedMs: 0,
-      accountUserId, copyKey: options.copyKey,
+      accountUserId, copyKey: options.copyKey, texts: offeredFrom(options.texts, subtitleTracks),
     };
     this.sessions.set(id, session);
     options.onSession?.(id);
@@ -1716,6 +1726,23 @@ export class PlaybackManager {
     return directory;
   }
 
+  /** One file of the subtitles that go with a run of the conversion. */
+  async textFile(id: string, generation: string, file: string, address: (file: string) => string) {
+    const session = this.playing(id);
+    const entry = session?.ledger?.generations.get(Number(generation));
+    const directory = this.directory(id, generation);
+    if (!session?.texts || !entry || !directory) return undefined;
+    return textFile(file, session.texts, { directory, offset: entry.offset, streamStart: entry.streamStart ?? entry.offset }, this.hdrOf(session), address);
+  }
+
+  private hdrOf(session: Session): Hdr | undefined {
+    const video = session.info?.video;
+    const range = video?.transfer === "smpte2084" ? "PQ" : video?.transfer === "arib-std-b67" ? "HLG" : undefined;
+    // A converted picture is never in HDR.
+    if (!range || !this.plan(session).copyVideo) return undefined;
+    return { range, width: video?.width || 3840, height: video?.height || 2160, frameRate: video?.frameRate ?? 24 };
+  }
+
   /** Whether the picture carries the PQ curve. A conversion keeps the mark, so it holds for that too. */
   pqPicture(id: string): boolean {
     return this.playing(id)?.info?.video?.transfer === "smpte2084";
@@ -1728,7 +1755,7 @@ export class PlaybackManager {
     const entry = session?.ledger?.generations.get(Number(generation));
     if (!session || !entry || index <= entry.furthestSegment) return;
     session.pausedSince = undefined;
-    if (!this.leadCapHigh) {
+    if (!this.leadCap(session).high) {
       entry.furthestSegment = index;
       return;
     }
@@ -1743,10 +1770,11 @@ export class PlaybackManager {
   }
 
   waitingFor(id: string, absolute: number): void {
-    if (!this.leadCapHigh || !Number.isFinite(absolute) || absolute < 0) return;
+    if (!Number.isFinite(absolute) || absolute < 0) return;
     const session = this.playing(id);
+    if (!session || !this.leadCap(session).high) return;
     const entry = session?.ledger?.generations.get(session.generation);
-    if (!session || !entry) return;
+    if (!entry) return;
     const produced = this.monitors.get(session.id)?.progress.latest?.outTime ?? 0;
     entry.waitingFloor = {
       seconds: Math.min(Math.max(0, absolute - session.offset), produced + WAITING_AHEAD_S),
@@ -1784,29 +1812,42 @@ export class PlaybackManager {
     return prefix.through >= index ? prefix.seconds : undefined;
   }
 
+  /** FFmpeg brakes by the slowest stream it reads, and a few lines of subtitles in a whole film are slower than any:
+   *  it would copy the film at once. So such a run always has a cap, and from its first second. */
+  private runsAway(session: Session): boolean {
+    return process.platform !== "win32" && textOutputs(session.texts, "").length > 0;
+  }
+
+  private leadCap(session: Session): { high: number; low: number } {
+    if (this.leadCapHigh || !this.runsAway(session)) return { high: this.leadCapHigh, low: this.leadCapLow };
+    return { high: TEXTS_LEAD_S, low: TEXTS_LEAD_S * 0.6 };
+  }
+
   private evaluateLead(session: Session) {
+    const cap = this.leadCap(session);
     const child = session.process;
     const entry = session.ledger?.generations.get(session.generation);
     const produced = this.monitors.get(session.id)?.progress.latest?.outTime;
     if (entry?.waitingFloor && (entry.waitingFloor.until <= Date.now()
       || (entry.fetchedSeconds ?? 0) >= entry.waitingFloor.seconds)) entry.waitingFloor = undefined;
     const floor = entry?.waitingFloor?.seconds;
-    const fetched = entry?.fetchedSeconds === undefined ? floor
+    const runsAway = this.runsAway(session);
+    const fetched = entry?.fetchedSeconds === undefined ? floor ?? (runsAway ? 0 : undefined)
       : floor === undefined ? entry.fetchedSeconds
         : Math.max(entry.fetchedSeconds, floor);
     const lead = produced !== undefined && fetched !== undefined ? produced - fetched : undefined;
 
     if (child && mediaChildSuspended(child) && session.suspendedSince !== undefined) {
       if (session.stopped || child.exitCode !== null || child.signalCode !== null
-        || (session.restarting ?? 0) > 0 || lead === undefined || lead < this.leadCapLow) {
+        || (session.restarting ?? 0) > 0 || lead === undefined || lead < cap.low) {
         this.resume(session);
       }
       return;
     }
-    if (!this.leadCapHigh || session.stopped || !child
+    if (!cap.high || session.stopped || !child
       || child.exitCode !== null || child.signalCode !== null
-      || (session.restarting ?? 0) > 0 || !entry || entry.furthestSegment < 0 || lead === undefined) return;
-    if (lead <= this.leadCapHigh || !suspendMediaChild(child)) return;
+      || (session.restarting ?? 0) > 0 || !entry || (entry.furthestSegment < 0 && !runsAway) || lead === undefined) return;
+    if (lead <= cap.high || !suspendMediaChild(child)) return;
 
     session.suspendedSince = Date.now();
     this.monitors.get(session.id)?.suspend();
@@ -1895,7 +1936,8 @@ export class PlaybackManager {
       return { start: chapter.start, end: chapter.end, ...(title ? { title } : {}) };
     });
     return {
-      id: session.id, mode: session.mode, url, offset: session.offset,
+      id: session.id, mode: session.mode, url: session.texts && session.mode !== "direct" ? textMasterUrl(url) : url, offset: session.offset,
+      ...(session.texts ? { texts: shownTexts(session.texts).map(({ id, label, language }) => ({ id, label, ...(language ? { language } : {}) })) } : {}),
       ...(session.mode === "remux" && session.streamStart !== undefined ? { streamStart: session.streamStart } : {}),
       duration: session.info?.duration, video: session.info?.video?.codec, audio: session.info?.audio?.codec,
       hardware: session.hardware, acceleration: this.hasAcceleration(),
@@ -2138,6 +2180,8 @@ export class PlaybackManager {
       return { ok: false, reason: "the source has more than one playable video stream" };
     }
     if (session.copyRejected) return { ok: false, reason: "the client refused a copy" };
+    // A stream that carries subtitles keeps them through a change of sound or quality.
+    if (session.texts && (session.texts.wanted !== null || session.mode !== "direct")) return { ok: false, reason: "subtitles have to be in the stream" };
     const usual = this.usualDirect(session);
     const engine = session.capabilities.engine;
     // Only a client that puts the sound through Web Audio names a channel limit, and that hears nothing of the second engine.
@@ -2495,6 +2539,8 @@ export class PlaybackManager {
     const accelerator = this.accelerator();
     const attempts = conversionAttempts(copyVideo, accelerator !== null, this.softwareEncoder);
     let firstAttempt = true;
+    /** The attempt repeated without the subtitles of the file; when that fails too, they were not to blame. */
+    let withoutTexts: boolean | undefined;
     for (const hardware of attempts) {
       this.assertActive(session);
       if (!firstAttempt) {
@@ -2514,6 +2560,15 @@ export class PlaybackManager {
       if (session.stopped) break;
       // Switching encoders cannot repair an input FFmpeg could not open, and the encoder is not to blame.
       if (sourceNotOpened(session.error)) break;
+      const gaveUp = typeof session.process?.exitCode === "number";
+      if (session.texts && withoutTexts === hardware) session.texts.withoutEmbedded = false;
+      else if (gaveUp && session.texts && textOutputs(session.texts, directory).length) {
+        withoutTexts = hardware;
+        log("WARN", "The conversion failed with the subtitles of the file, trying without them", { id: session.id, reason: session.error });
+        session.texts.withoutEmbedded = true;
+        attempts.splice(attempts.indexOf(hardware), 0, hardware);
+        continue;
+      }
       if (hardware) {
         if (accelerator === "videotoolbox") {
           log("WARN", "VideoToolbox failed, falling back to a software conversion", { id: session.id, reason: session.error });
@@ -2581,9 +2636,11 @@ export class PlaybackManager {
     session.process = child; session.hardware = hardware; session.error = undefined; session.streamStart = undefined;
     const firstFrame = new FirstFrameReader();
     const generation = session.generation;
+    const picture = textOutputs(session.texts, directory).length ? () => pictureMade(directory) : undefined;
     const monitor = new ConversionMonitor({
       id: session.id, generation, offset, mode: session.mode, hardware, pid: child.pid,
       source: () => sourcePace.read(session.id),
+      picture,
       onProgress: () => {
         if (session.process === child && session.generation === generation) this.evaluateLead(session);
       },
@@ -2601,7 +2658,7 @@ export class PlaybackManager {
       // Our own SIGTERM comes back as a plain exit, and taking it for a failure would leave the
       // session carrying an error that never happened -- and the log claiming one.
       const asked = this.stopping.has(child);
-      const reached = monitor.progress.latest?.outTime;
+      const reached = picture ? picture() : monitor.progress.latest?.outTime;
       const duration = session.info?.duration;
       const expected = duration !== undefined ? duration - offset : undefined;
       if (code === 0 && signal === null && !asked) {
@@ -2660,6 +2717,8 @@ export class PlaybackManager {
     if (output !== undefined) {
       handedToClient = true;
       if (firstFrame.seconds !== undefined) session.streamStart = Math.max(0, offset + firstFrame.seconds);
+      const entry = session.ledger?.generations.get(generation);
+      if (entry) entry.streamStart = session.streamStart;
       const segments = (output.match(/#EXTINF/g) ?? []).length;
       log("DEBUG", "FFmpeg is producing segments", { id: session.id, generation: session.generation, hardware, segments, ms: Date.now() - startedAt });
       return url;
@@ -2854,6 +2913,7 @@ export class PlaybackManager {
       "-var_stream_map", hasAudio ? "v:0,a:0" : "v:0",
       "-hls_segment_filename", path.join(directory, "seg-%v-%06d.m4s"), path.join(directory, "index-%v.m3u8"));
     if (session.capabilities.startsInside && offset > 0 && copyVideo && session.info?.video) args.push(...firstFrameArgs(`0:${variant ? variant.video : "v:0"}`));
+    args.push(...textOutputs(session.texts, directory));
     return args;
   }
 

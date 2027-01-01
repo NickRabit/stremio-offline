@@ -4075,7 +4075,7 @@ export const pl: Catalog = {
   "airplay.connecting": "Łączenie z {tv}…",
   "airplay.connectingHint": "Telewizorowi może to zająć do dziesięciu sekund.",
   "airplay.continueHere": "Oglądaj dalej tutaj",
-  "airplay.noSubtitles": "Tą drogą na telewizor trafią tylko napisy zawarte w filmie zapisanym na tym urządzeniu.",
+  "airplay.noSubtitles": "Wybrane napisy nie trafią tą drogą na telewizor.",
   "airplay.soundStays": "Dźwięk nadal idzie do telewizora. Wybierz na liście to urządzenie, aby go przywrócić.",
   "airplay.failed": "Telewizor nie przyjął filmu. Może nie ma połączenia z serwerem albo nie odtwarza tego formatu.",
   "airplay.setting": "AirPlay na telewizor (na próbę)",

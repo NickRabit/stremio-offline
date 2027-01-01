@@ -141,7 +141,7 @@
 "airplay_connecting_hint": "Uma TV pode levar até dez segundos.",
 "airplay_continue_here": "Continuar aqui",
 "airplay_failed": "A TV não aceitou o filme. Talvez ela não alcance o servidor ou não reproduza este formato.",
-"airplay_no_subtitles": "Por este caminho só chegam à TV as legendas incluídas em um filme guardado neste dispositivo.",
+"airplay_no_subtitles": "As legendas escolhidas não chegam à TV por este caminho.",
 "airplay_other": "Outra TV por AirPlay",
 "airplay_other_hint": "Uma TV sem o nosso app",
 "airplay_setting": "AirPlay para uma TV (teste)",

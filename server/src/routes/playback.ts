@@ -10,7 +10,8 @@ import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 import { internalUrl } from "../internal-url.js";
 import { acceptedEncodings } from "../static-assets.js";
-import { ASS_TYPE } from "../subtitle-text.js";
+import { streamTexts } from "../stream-texts.js";
+import { ASS_TYPE, subtitleVtt } from "../subtitle-text.js";
 import type { AirPlayAccess } from "../airplay-access.js";
 import { INTERNAL_TOKEN } from "../auth.js";
 import { AppError } from "../errors.js";
@@ -47,6 +48,8 @@ import type { UnderstoodSoundStore } from "../understood-sound.js";
 import { SyncBusy, SyncSuperseded, type SubtitleSyncRunner, type SyncAnswer } from "../subtitle-sync-runner.js";
 import { readSubtitleVtt, type SubtitleReadDeps } from "./catalog.js";
 import { toHttpError } from "./media-servers.js";
+
+const BESIDE_DEADLINE_MS = 25_000;
 
 /** Inspection, the playback sessions and the media reader. */
 export interface PlaybackDeps extends RouteContext {
@@ -510,6 +513,19 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     mediaSources.assertCurrent(stream, owned.owner);
   };
 
+  /** A subtitle that lies beside the film, as WebVTT. */
+  const readBeside = async (req: express.Request, subtitleId: string, owner: ResourceOwner, language: string | undefined): Promise<string> => {
+    const signal = AbortSignal.timeout(BESIDE_DEADLINE_MS);
+    const resource = mediaResources.get(subtitleId, owner.sid, "subtitle");
+    if (!isRemoteMediaStream(resource.stream)) return readSubtitleVtt(resource, req, language, signal, { currentUser, libraryTarget, ownerOf, requireAccess });
+    const need = contentOf(resource.stream);
+    requireAccess(req, need);
+    const asset = await mediaSources.readSubtitle(resource.stream, owner, signal);
+    requireAccess(req, need);
+    mediaResources.get(subtitleId, owner.sid, "subtitle");
+    return subtitleVtt(asset.bytes, language);
+  };
+
   const authorizeShared = async (stream: StreamItem, owner: ResourceOwner, signal: AbortSignal): Promise<void> => {
     try {
       await mediaSources.authorize(stream, owner, signal, { shared: true });
@@ -624,6 +640,14 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       if (webPlayerOnly(capabilities)) options.copyKey = `${owner.sid} ${soundKey}`;
       // Media servers may count requests, and the second engine makes more of them.
       if (remote) delete capabilities.engine;
+      if (req.body.capabilities?.airplay === true) {
+        // Read only when the television asks for it, so each keeps the rights of this request and checks them again then.
+        options.texts = streamTexts(req.body.texts, (subtitleId, language) => {
+          let beside: string;
+          try { beside = mediaResources.add(mediaResources.get(subtitleId, owner.sid, "subtitle").stream, owner, "subtitle", prepared.resourceId); } catch { return undefined; }
+          return () => readBeside(req, beside, owner, language);
+        });
+      }
       started = await playback.start(prepared.stream, capabilities, options, controller.signal, owner.userId);
       controller.signal.throwIfAborted();
       // FFmpeg took its time starting: the account, its session and its rights are re-read
@@ -931,6 +955,13 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     };
     // With no slashes and no dots the name cannot escape the session directory.
     if (!/^[A-Za-z0-9_-]{1,64}\.(m3u8|mp4|m4s|vtt)$/.test(file)) return res.status(400).end();
+    if (/^texts?\b/.test(file)) {
+      const text = await playback.textFile(sessionId, String(req.params.generation), file, (name) => grant ? airplayAccess.url(grant.playbackId, name) : name);
+      guardOwned(sessionId);
+      if (!text) return void res.status(404).end();
+      res.type(text.type === "playlist" ? "application/vnd.apple.mpegurl" : "text/vtt; charset=utf-8").setHeader("cache-control", "private, no-store");
+      return sendPlaylist(text.body);
+    }
     if (file === "master.m3u8") {
       // FFmpeg writes the variant line only when it exits, so while it runs the master playlist
       // is just a header and hls.js fails on it with manifestParsingError. We assemble it ourselves.

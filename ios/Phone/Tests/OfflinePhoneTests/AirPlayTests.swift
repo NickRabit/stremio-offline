@@ -509,6 +509,58 @@ final class AirPlayTests: XCTestCase {
                     preferences: Preferences(), texts: phoneTexts(), engine: { TestEngine() })!
     }
 
+    func testSubtitlesOfAServerFilmAreAskedForAndChosenAgain() async throws {
+        let server = FakeServer()
+        let offers: JSON = [["id": "embedded:0", "label": "Čeština", "language": "cs"], ["id": "addon:2", "label": "Doplněk", "language": "cs"]]
+        server.on("POST /api/playback", ["id": "play", "url": "/film", "mode": "direct", "duration": 100, "audioTracks": [["index": 0]], "audioTrack": 0, "texts": offers])
+        let texts: JSON = ["wanted": .null, "delay": 1.5, "list": [["id": "embedded:0", "embedded": 0], ["id": "addon:2", "subtitleId": "s"]]]
+        let raw: JSON = ["source": ["sourceId": "s", "kind": "remote"], "position": 20, "duration": 100, "playing": true, "sound": 0, "title": "Film", "line": "", "texts": texts]
+        let play = AirPlayPlay(AirPlayFilm(raw)!, client: makeClient(server), store: nil, pocketServer: nil,
+                               preferences: Preferences(), texts: phoneTexts(), engine: { TestEngine() })!
+        await play.start()
+        XCTAssertEqual(play.subtitles.map(\.label), ["Čeština", "Doplněk"])
+        XCTAssertNil(play.subtitle)
+        XCTAssertFalse(play.lacksSubtitles)
+        play.choose(subtitle: 1)
+        for _ in 0..<200 where server.bodies("POST /api/playback").count < 2 { try await Task.sleep(for: .milliseconds(5)) }
+        let bodies = server.bodies("POST /api/playback")
+        XCTAssertEqual(bodies.map { $0["texts"]["wanted"] }, [.null, "addon:2"])
+        XCTAssertEqual(bodies.last?["texts"]["delay"], 1.5)
+        let answer = await play.finish()
+        XCTAssertEqual(answer["subtitle"], "addon:2")
+    }
+
+    func testAnOlderPageOrServerLeavesTheFilmWithoutSubtitles() async throws {
+        for texts in [JSON.null, ["wanted": "addon:0", "delay": 0, "list": []]] {
+            let server = FakeServer()
+            server.on("POST /api/playback", ["id": "play", "url": "/film", "mode": "remux", "duration": 100])
+            let raw: JSON = ["source": ["sourceId": "s", "kind": "remote"], "position": 20, "duration": 100, "playing": true, "sound": 0, "title": "Film", "line": "", "texts": texts]
+            let play = AirPlayPlay(AirPlayFilm(raw)!, client: makeClient(server), store: nil, pocketServer: nil,
+                                   preferences: Preferences(), texts: phoneTexts(), engine: { TestEngine() })!
+            await play.start()
+            XCTAssertTrue(play.subtitles.isEmpty)
+            XCTAssertTrue(play.lacksSubtitles)
+            let answer = await play.finish()
+            XCTAssertEqual(answer["subtitle"], texts["wanted"])
+        }
+    }
+
+    func testTheLastReopeningGivesUpTheSubtitles() async {
+        let time = TestClock(), waiter = TestWaiter(time), inner = TestEngine()
+        (inner.announces, inner.isReady) = (false, false)
+        let steady = SteadyEngine(inner, file: { _ in nil }, clock: { time.now }, wait: { await waiter.wait($0) })
+        steady.open(URL(string: "http://home/api/playback/p/1/texts.m3u8?airplay=x")!, cookies: [], at: 5, sound: nil, playing: true, picture: true)
+        for delay in [0.5, 1.5, 3.0] {
+            inner.emit(.unreadable)
+            await settle()
+            await waiter.advance(delay)
+            await settle()
+        }
+        XCTAssertEqual(inner.opens.map(\.url.lastPathComponent), ["texts.m3u8", "texts.m3u8", "texts.m3u8", "index-0.m3u8"])
+        XCTAssertEqual(inner.opens.last?.url.query, "airplay=x")
+        steady.close()
+    }
+
     func testAFilmTheServerNeverPreparedKeepsItsSound() async {
         let server = FakeServer()
         server.on("POST /api/playback", ["error": "busy"], status: 503)

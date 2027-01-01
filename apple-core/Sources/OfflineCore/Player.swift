@@ -142,6 +142,8 @@ public final class PlayerModel {
     private var understanding: Set<String> = []
     /// Languages and quality a new start of the same film goes on with.
     private var carried: [String: JSON] = [:]
+    /// Said with every start of this film, also when it is prepared again.
+    @ObservationIgnored public var also: [String: JSON] = [:]
     private var addonIds: JSON = .null
     private var cues = Cues()
     /// Seconds the subtitles come later than written.
@@ -288,7 +290,7 @@ public final class PlayerModel {
 
     /// What a start says besides the source: tracks and quality to go on with, and the languages an addon can fill in.
     private func asked(_ addons: [JSON]) -> [String: JSON] {
-        var body = carried
+        var body = carried.merging(also) { $1 }
         if wantedSubtitles != nil { body["addonSubtitleLanguages"] = .array(Set(addons.compactMap { Words.code($0["lang"].text) }.filter { $0.count == 2 }).sorted().map { .string($0) }) }
         return body
     }

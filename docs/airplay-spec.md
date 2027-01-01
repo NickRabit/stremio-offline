@@ -47,7 +47,7 @@ can look up the source of an addon, so the app says at once that it did not work
 | How the television reads it | iOS carries it | From the server, with a key in the address ([`airplay-access.ts`](../server/src/airplay-access.ts)). The key works for that playback only and ends with it |
 | Works without the server | Yes | No, and the television must reach the server's address |
 | Sounds | Those in the file | The server sends the chosen one |
-| Subtitles | Those inside the file, the shown language chosen by itself | None. The server reads them beside the picture, and Apple's player only takes them from the stream |
+| Subtitles | Those inside the file, the shown language chosen by itself | Those inside the file and those of addons, with the delay and the correction set in the player. They go inside the stream, see below |
 
 Protected films, watching together and live television are not offered.
 
@@ -90,9 +90,29 @@ letters. In films saved earlier the subtitles have no language, so the app names
 
 When the television is lost, the film pauses. It never goes on from the phone's speaker by itself.
 
+## Subtitles of a film from the server
+
+The page that draws subtitles is not on the television, and Apple's player takes them from the stream alone. So the
+server puts them there.
+
+- The page says which subtitles it offers, which one is shown, the delay and the correction. The app adds that as `texts`
+  to every start of the playback. The server leaves out what is gone and what is a picture (PGS, VobSub).
+- The stream then has a list of its own, `texts.m3u8`. It names the picture and every subtitle. A subtitle has a list cut
+  at the same places as the picture, so changing it on the television needs nothing from the server.
+- Text inside the file is written by the FFmpeg run that makes the picture, into `cues-<n>.vtt`. The source is read once.
+  Subtitles of addons are read when the television first asks for them.
+- A file the television plays as it is stays that way while no subtitles are shown. Choosing some prepares the film again
+  at the same place.
+- HDR has to be announced in such a list, and Apple's player then refuses it on a screen without HDR. The app opens the
+  picture alone and says that the subtitles cannot get there.
+- FFmpeg reports the progress of the slowest output, here a subtitle with few lines, and its own brake follows it too.
+  The server therefore counts the picture itself and keeps such a run at most 120 seconds ahead. Windows cannot pause
+  FFmpeg, so a film with sparse subtitles is copied there at full speed.
+
+Coming back to the phone keeps the subtitle chosen on the television.
+
 ## Not done yet
 
-- **Subtitles of films from the server.** The server would have to put them into the stream it makes for a television.
 - **Subtitles of addons** beside a saved film. A file cannot bring them along. It would need another copy with them inside.
 - **The next episode** while the phone is locked.
 

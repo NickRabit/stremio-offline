@@ -61,7 +61,13 @@ public final class AirPlayPlay: Identifiable {
     @ObservationIgnored private var simulator: Task<Void, Never>?
     @ObservationIgnored private var subtitleLoad: Task<Void, Never>?
     @ObservationIgnored private var selectionGroup: AVMediaSelectionGroup?
-    @ObservationIgnored private var selectionOptions: [AVMediaSelectionOption] = []
+    @ObservationIgnored private var selectionOptions: [AVMediaSelectionOption?] = []
+    /// What the page and the server call the subtitles of a film from the server, in the order of `subtitles`.
+    @ObservationIgnored private var offered: [String] = []
+    /// The one the viewer wants, even where the television cannot get it.
+    @ObservationIgnored private var wanted: String?
+    /// The subtitles of a saved film were chosen here, so its language does not decide any more.
+    @ObservationIgnored private var picked = false
     /// What the phone knows about the texts inside the film, in their order.
     @ObservationIgnored private let described: [JSON]
     @ObservationIgnored private let texts: Texts
@@ -143,7 +149,9 @@ public final class AirPlayPlay: Identifiable {
         meant = film.playing
         described = saved?["texts"].items ?? []
         self.texts = texts
-        lacksSubtitles = film.saved == nil
+        lacksSubtitles = film.saved == nil && film.texts == nil
+        wanted = film.texts?["wanted"].text
+        if let asked = film.texts { player.also = ["texts": asked] }
         self.player = player
         self.screen = screen
         self.steady = steady
@@ -221,10 +229,12 @@ public final class AirPlayPlay: Identifiable {
     }
 
     public func choose(subtitle index: Int?) {
-        guard film.saved != nil, let item = screen.currentItem, let group = selectionGroup else {
+        guard film.saved != nil else { return choose(offer: index) }
+        guard let item = screen.currentItem, let group = selectionGroup else {
             subtitle = nil
             return
         }
+        picked = true
         if let index, selectionOptions.indices.contains(index) {
             item.select(selectionOptions[index], in: group)
             subtitle = index
@@ -232,6 +242,38 @@ public final class AirPlayPlay: Identifiable {
             item.select(nil, in: group)
             subtitle = nil
         }
+    }
+
+    private func choose(offer index: Int?) {
+        guard let asked = film.texts else { return }
+        subtitle = index.flatMap { offered.indices.contains($0) ? $0 : nil }
+        wanted = subtitle.map { offered[$0] }
+        player.also = ["texts": asked.with("wanted", wanted.map { .string($0) } ?? .null)]
+        select()
+        // The server plays the file as it is, and nothing can be added to that.
+        guard subtitle != nil, player.descriptor["mode"].string == "direct" else { return }
+        let plays = player.isMeantToPlay
+        step("subtitles")
+        Task {
+            await player.retry(sameFile: true)
+            if !plays, !finishing { player.pause() }
+        }
+    }
+
+    /// Shows the chosen subtitles in the film that is open.
+    private func select() {
+        guard let item = screen.currentItem, let group = selectionGroup else {
+            lacksSubtitles = film.texts == nil || wanted != nil && (subtitle == nil || isBare)
+            return
+        }
+        let option = subtitle.flatMap { selectionOptions.indices.contains($0) ? selectionOptions[$0] : nil }
+        item.select(option, in: group)
+        lacksSubtitles = wanted != nil && option == nil
+    }
+
+    /// The film is open without the subtitles the server offers, because the screen refused them.
+    private var isBare: Bool {
+        (screen.currentItem?.asset as? AVURLAsset)?.url.lastPathComponent == "index-0.m3u8"
     }
 
     /// For a screen that is gone: nobody is left to ask about the sound, so the answer never waits for it.
@@ -309,12 +351,13 @@ public final class AirPlayPlay: Identifiable {
 
     private func finalize() {
         guard answer == nil else { return }
-        let value: JSON = [
+        var value: JSON = [
             "position": .number(max(0, captured.position)),
             "playing": .bool(captured.playing),
             "sound": .number(Double(captured.sound)),
             "ended": .bool(ended),
         ]
+        if film.texts != nil { value = value.with("subtitle", wanted.map { .string($0) } ?? .null) }
         answer = value
         let waiting = waiters
         waiters = []
@@ -479,11 +522,12 @@ public final class AirPlayPlay: Identifiable {
     }
 
     private func itemChanged(_ item: AVPlayerItem?) {
-        guard film.saved != nil else { return }
         subtitleLoad?.cancel()
         subtitleLoad = nil
         selectionGroup = nil
         selectionOptions = []
+        guard film.saved != nil else { return offersChanged(item) }
+        let before = subtitle
         subtitles = []
         subtitle = nil
         guard let item else { return }
@@ -499,7 +543,31 @@ public final class AirPlayPlay: Identifiable {
             let wanted = AirPlayLanguage.code(film.subtitle)
             let found = wanted.flatMap { wanted in self.subtitles.first { AirPlayLanguage.code($0.language) == wanted }?.id }
             lacksSubtitles = wanted != nil && found == nil
-            choose(subtitle: found)
+            if picked { choose(subtitle: before) } else {
+                choose(subtitle: found)
+                picked = false
+            }
+        }
+    }
+
+    private func offersChanged(_ item: AVPlayerItem?) {
+        let offers = player.descriptor["texts"].items
+        offered = offers.map { $0["id"].words }
+        subtitles = offers.enumerated().map { Choice(id: $0, label: $1["label"].words, language: $1["language"].text) }
+        subtitle = wanted.flatMap { offered.firstIndex(of: $0) }
+        select()
+        guard !offers.isEmpty, let item, let asset = item.asset as? AVURLAsset, asset.url.lastPathComponent == "texts.m3u8" else { return }
+        subtitleLoad = Task { [weak self, weak item] in
+            guard let group = try? await asset.loadMediaSelectionGroup(for: .legible), !Task.isCancelled else { return }
+            var titles: [String?] = []
+            for option in group.options {
+                let title = AVMetadataItem.metadataItems(from: option.commonMetadata, filteredByIdentifier: .commonIdentifierTitle).first
+                titles.append(try? await title?.load(.stringValue))
+            }
+            guard let self, let item, !Task.isCancelled, screen.currentItem === item else { return }
+            selectionGroup = group
+            selectionOptions = subtitles.map { choice in titles.firstIndex(of: choice.label).map { group.options[$0] } }
+            select()
         }
     }
 

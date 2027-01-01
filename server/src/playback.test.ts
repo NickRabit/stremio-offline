@@ -2809,6 +2809,72 @@ test("the lead cap suspends at the high mark, resumes at the low mark, and stops
   assert.equal(summary.suspendedSeconds, 12);
 });
 
+const streamText = (more: object = {}) => ({
+  offers: [{ id: "embedded:0", label: "In", embedded: 0, sync: 0, stretch: 1 }], wanted: "embedded:0", delay: 0, loaded: new Map(), ...more,
+});
+
+test("a run that writes subtitles is capped from its first second, even without the setting", { timeout: 20_000, skip: FAKE_FFMPEG_SKIP }, async (t) => {
+  for (const cap of ["0", "300"]) {
+    const { manager, session, signals, nextSignal, produce } = await leadCapFixture(t, cap, `lead-texts-${cap}`);
+    const high = cap === "0" ? 120 : 300;
+    session.texts = streamText();
+    await produce(high - 5);
+    assert.deepEqual(signals, []);
+    const stopped = nextSignal();
+    await produce(high + 5);
+    assert.equal(await stopped, "SIGSTOP");
+    const resumed = nextSignal();
+    manager.fetched(session.id, String(session.generation), "seg-0-000120.m4s");
+    assert.equal(await resumed, "SIGCONT");
+    await manager.stop(session.id);
+  }
+});
+
+test("a conversion the subtitles of the file break goes on without them", { timeout: 20_000, skip: FAKE_FFMPEG_SKIP }, async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "playback-texts-"));
+  const fake = path.join(root, "ffmpeg"), before = process.env.FFMPEG_PATH;
+  await writeFile(fake, `#!/usr/bin/env node
+const fs = require("fs"), path = require("path");
+if (process.argv.includes("-encoders") || process.argv.includes("-version")) process.exit(0);
+if (process.argv.includes("webvtt")) { process.stderr.write("Subtitle encoding failed\\n"); process.exit(1); }
+let list = "#EXTM3U\\n#EXT-X-VERSION:7\\n#EXT-X-TARGETDURATION:2\\n#EXT-X-MAP:URI=\\"init.mp4\\"\\n";
+for (let n = 0; n < 9; n += 1) { const name = "seg-0-00000" + n + ".m4s"; fs.writeFileSync(name, "x"); list += "#EXTINF:2.0,\\n" + name + "\\n"; }
+for (const name of ["init.mp4", "master.m3u8"]) fs.writeFileSync(name, "x");
+fs.writeFileSync("index-0.m3u8", list);
+setInterval(() => {}, 1000);
+`);
+  await chmod(fake, 0o755);
+  process.env.FFMPEG_PATH = fake;
+  const manager = new PlaybackManager(path.join(root, "playback")) as any;
+  manager.softwareEncoder = true;
+  const session = remuxSession(manager, { id: "broken-texts", generation: 0 });
+  session.texts = streamText();
+  t.after(async () => {
+    await manager.stop(session.id);
+    if (before === undefined) delete process.env.FFMPEG_PATH; else process.env.FFMPEG_PATH = before;
+    await rm(root, { recursive: true, force: true });
+  });
+  const url = await manager.spawnAt(session, 0);
+  assert.equal(session.texts.withoutEmbedded, true);
+  const answer = manager.describe(session, url);
+  assert.match(answer.url, /\/texts\.m3u8$/);
+  assert.deepEqual(answer.texts, []);
+});
+
+test("a film is not played as it is while subtitles have to be in the stream", () => {
+  const manager = new PlaybackManager(os.tmpdir()) as any;
+  const reason = (mode: string, wanted: string | null, withTexts = true) => {
+    const session = remuxSession(manager, { id: "texts-direct", generation: 0 });
+    Object.assign(session, { mode, texts: withTexts ? streamText({ wanted }) : undefined });
+    return manager.directAllowed(session).reason;
+  };
+  const refusal = "subtitles have to be in the stream";
+  assert.equal(reason("direct", "embedded:0"), refusal);
+  assert.equal(reason("remux", null), refusal);
+  assert.notEqual(reason("direct", null), refusal);
+  assert.notEqual(reason("remux", null, false), refusal);
+});
+
 test("the lead cap never suspends before the first segment of the generation is fetched", { timeout: 20_000, skip: FAKE_FFMPEG_SKIP }, async (t) => {
   const { manager, session, signals, nextSignal, produce } = await leadCapFixture(t, "300", "lead-first-segment");
   await produce(900);

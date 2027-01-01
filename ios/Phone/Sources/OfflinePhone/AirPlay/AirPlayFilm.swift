@@ -8,7 +8,10 @@ public struct AirPlayFilm: Equatable, Sendable {
     public let duration: Double
     public let playing: Bool
     public let sound: Int
+    /// The language of the subtitles shown with a saved film.
     public let subtitle: String?
+    /// What the server is told about the subtitles of its film; nothing when the page is older.
+    public let texts: JSON?
     public let title: String
     public let line: String
     public let poster: String?
@@ -36,6 +39,7 @@ public struct AirPlayFilm: Equatable, Sendable {
         playing = raw["playing"].bool ?? false
         sound = max(0, raw["sound"].int ?? 0)
         subtitle = raw["subtitle"].text
+        if saved == nil, raw["texts"].isObject { texts = raw["texts"] } else { texts = nil }
         title = raw["title"].text ?? ""
         line = raw["line"].text ?? ""
         poster = raw["poster"].text

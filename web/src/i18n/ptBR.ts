@@ -4058,7 +4058,7 @@ export const ptBR: Catalog = {
   "airplay.connecting": "Conectando a {tv}…",
   "airplay.connectingHint": "Uma TV pode levar até dez segundos.",
   "airplay.continueHere": "Continuar aqui",
-  "airplay.noSubtitles": "Por este caminho só chegam à TV as legendas incluídas em um filme guardado neste dispositivo.",
+  "airplay.noSubtitles": "As legendas escolhidas não chegam à TV por este caminho.",
   "airplay.soundStays": "O som ainda sai pela TV. Escolha este dispositivo na lista para trazê-lo de volta.",
   "airplay.failed": "A TV não aceitou o filme. Talvez ela não alcance o servidor ou não reproduza este formato.",
   "airplay.setting": "AirPlay para uma TV (teste)",

@@ -158,3 +158,16 @@ test("a wait still open when its session is forgotten leaves nothing behind", ()
   assert.equal(pace.read("gone").sourceMs, 0);
   assert.ok(pace.read("stays").sourceMs > 0);
 });
+
+test("a run whose report means something else is measured by its picture", () => {
+  let made: number | undefined;
+  const reader = new ProgressReader(() => made);
+  reader.push("out_time_us=4000000\nprogress=continue\n");
+  assert.equal(reader.latest, undefined);
+  made = 90;
+  reader.push("out_time_us=4000000\nprogress=continue\n");
+  assert.deepEqual(reader.latest, { outTime: 90, ended: false });
+  made = undefined;
+  reader.push("out_time_us=4000000\nprogress=end\n");
+  assert.deepEqual(reader.latest, { outTime: 90, ended: true });
+});

@@ -4058,7 +4058,7 @@ export const it: Catalog = {
   "airplay.connecting": "Connessione a {tv}…",
   "airplay.connectingHint": "Un televisore può impiegare fino a dieci secondi.",
   "airplay.continueHere": "Continua qui",
-  "airplay.noSubtitles": "In questo modo arrivano al televisore solo i sottotitoli contenuti in un film salvato su questo dispositivo.",
+  "airplay.noSubtitles": "I sottotitoli scelti non possono arrivare al televisore in questo modo.",
   "airplay.soundStays": "L’audio esce ancora dal televisore. Scegli questo dispositivo nell’elenco per riportarlo qui.",
   "airplay.failed": "Il televisore non ha accettato il film. Forse non raggiunge il server o non riproduce questo formato.",
   "airplay.setting": "AirPlay su un televisore (prova)",

@@ -5536,6 +5536,7 @@ describe("Player handing a film to AirPlay", () => {
     playing: boolean;
     sound: number;
     subtitle: string | null;
+    texts?: { wanted: string | null; delay: number; list: Array<Record<string, unknown>> };
     title: string;
     line: string;
     poster: string | null;
@@ -5770,6 +5771,37 @@ describe("Player handing a film to AirPlay", () => {
     await settle();
     expect(playbackPosts.length).toBeGreaterThan(starts);
     expect(playbackPosts.at(-1)).toMatchObject({ time: 200, audioTrack: 1, audioLanguage: "cs" });
+  });
+
+  it("offers the subtitles of a server film and goes on with the one chosen on the television", async () => {
+    airPlayApp();
+    sessionShape = {
+      subtitleTracks: [{ index: 0, codec: "subrip", language: "cs" }, { index: 1, codec: "subrip", language: "en" }],
+      subtitleTrack: 0,
+    };
+    await mount({ stream: addonRow({ stableKey: "cinema" }), subtitleMenuPreferredOnly: false });
+    await at(42);
+    await click(host.querySelector(".player-tv-toggle")!);
+    expect(films[0]!.texts).toMatchObject({ wanted: "embedded:0", delay: 0 });
+    expect(films[0]!.texts!.list.filter((one) => "embedded" in one)).toMatchObject([
+      { id: "embedded:0", embedded: 0, language: "cs" }, { id: "embedded:1", embedded: 1, language: "en" },
+    ]);
+    seekGone = true;
+    await answer({ position: 200, playing: true, sound: 0, ended: false, subtitle: "embedded:1" });
+    await settle();
+    expect(playbackPosts.at(-1)).toMatchObject({ time: 200, subtitleTrack: 1, subtitleLanguage: "en" });
+  });
+
+  it("keeps the subtitles as they were when the app says nothing about them", async () => {
+    airPlayApp();
+    sessionShape = { subtitleTracks: [{ index: 0, codec: "subrip", language: "cs" }], subtitleTrack: 0 };
+    await mount({ stream: addonRow({ stableKey: "cinema" }) });
+    await at(42);
+    await click(host.querySelector(".player-tv-toggle")!);
+    seekGone = true;
+    await answer({ position: 200, playing: true, sound: 0, ended: false });
+    await settle();
+    expect(playbackPosts.at(-1)).toMatchObject({ time: 200, subtitleTrack: 0 });
   });
 
   it("shows no loading over a film that came back paused", async () => {

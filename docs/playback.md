@@ -110,6 +110,9 @@ When enabled, FFmpeg is suspended with `SIGSTOP` once it is more than the high
 mark ahead, and resumed with `SIGCONT` when the lead falls below 60% of that
 mark. For example, `300` suspends above 300 seconds ahead and resumes below 180.
 
+A stream that carries subtitles for AirPlay has a cap of 120 seconds even when this is off, and from the
+first second. FFmpeg would otherwise run through a film with few lines of subtitles at full speed.
+
 The produced position is checked on every FFmpeg progress update, not by a
 timer, so the burst `-readrate` makes after a resume is stopped again promptly.
 A generation is never suspended before the player fetches its first segment or

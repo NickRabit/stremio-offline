@@ -220,7 +220,7 @@ private struct TelevisionMenus: View {
                 label(.audioLines, texts("player_sound"))
             }
         }
-        if play.film.saved != nil, !play.subtitles.isEmpty {
+        if !play.subtitles.isEmpty {
             Menu {
                 Picker(texts("player_subtitles"), selection: Binding(
                     get: { play.subtitle },

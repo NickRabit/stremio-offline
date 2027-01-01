@@ -141,7 +141,7 @@
 "airplay_connecting_hint": "A television can take up to ten seconds.",
 "airplay_continue_here": "Continue here",
 "airplay_failed": "The television did not take the film. It may not reach the server, or it cannot play this format.",
-"airplay_no_subtitles": "Only subtitles inside a film kept in this device get to the television this way.",
+"airplay_no_subtitles": "The chosen subtitles cannot get to the television this way.",
 "airplay_other": "Another television over AirPlay",
 "airplay_other_hint": "A television without our app",
 "airplay_setting": "AirPlay to a television (trial)",

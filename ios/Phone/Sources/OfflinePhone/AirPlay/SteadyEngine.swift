@@ -1,5 +1,6 @@
 import Foundation
 import OfflineCore
+import OfflineEngine
 
 @MainActor
 public final class SteadyEngine: Engine {
@@ -188,7 +189,9 @@ public final class SteadyEngine: Engine {
         guard !closed, let address else { return }
         actuallyPlaying = wanted
         let local = file(address)
-        inner.open(local ?? address, cookies: local == nil ? cookies : [], at: currentPlace, sound: sound, playing: wanted, picture: picture)
+        // Better without subtitles than not at all.
+        let list = reopenings == 3 ? SystemEngine.withoutTexts(address) ?? address : address
+        inner.open(local ?? list, cookies: local == nil ? cookies : [], at: currentPlace, sound: sound, playing: wanted, picture: picture)
     }
 
     private var nearEnd: Bool {

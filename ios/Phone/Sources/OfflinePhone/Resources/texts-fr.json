@@ -141,7 +141,7 @@
 "airplay_connecting_hint": "Un téléviseur peut mettre jusqu’à dix secondes.",
 "airplay_continue_here": "Continuer ici",
 "airplay_failed": "Le téléviseur n’a pas accepté le film. Il n’atteint peut-être pas le serveur ou ne lit pas ce format.",
-"airplay_no_subtitles": "Par ce moyen, seuls les sous-titres contenus dans un film gardé sur cet appareil arrivent au téléviseur.",
+"airplay_no_subtitles": "Les sous-titres choisis ne peuvent pas arriver au téléviseur par ce moyen.",
 "airplay_other": "Autre téléviseur via AirPlay",
 "airplay_other_hint": "Un téléviseur sans notre application",
 "airplay_setting": "AirPlay vers un téléviseur (essai)",

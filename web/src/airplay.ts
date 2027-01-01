@@ -16,7 +16,14 @@ export interface AirPlayFilm {
   duration: number;
   playing: boolean;
   sound: number;
+  /** The language of those shown with a saved film. */
   subtitle: string | null;
+  /** The subtitles on offer for a film of the server, under the player's own names. */
+  texts?: {
+    wanted: string | null;
+    delay: number;
+    list: Array<{ id: string; label: string; language?: string; embedded?: number; subtitleId?: string; sync?: number; stretch?: number }>;
+  };
   title: string;
   line: string;
   poster: string | null;
@@ -30,7 +37,9 @@ export interface AirPlayFilm {
   } | null;
 }
 
-export interface AirPlayReturn { position: number; playing: boolean; sound: number; ended: boolean }
+export interface AirPlayReturn { position: number; playing: boolean; sound: number; ended: boolean;
+  /** What was chosen on the television; missing in an older app. */
+  subtitle?: string | null }
 
 type Answer = { on?: unknown };
 type Handler = {
@@ -125,5 +134,6 @@ export async function handOver(film: AirPlayFilm): Promise<AirPlayReturn> {
     playing: value.playing,
     sound: value.sound,
     ended: value.ended,
+    ...(value.subtitle === null || typeof value.subtitle === "string" ? { subtitle: value.subtitle } : {}),
   };
 }

@@ -4072,7 +4072,7 @@ export const sk: Catalog = {
   "airplay.connecting": "Spájam sa: {tv}…",
   "airplay.connectingHint": "Televízoru to môže trvať aj desať sekúnd.",
   "airplay.continueHere": "Pokračovať tu",
-  "airplay.noSubtitles": "Na televíziu sa touto cestou dostanú len titulky, ktoré sú priamo vo filme uloženom v tomto zariadení.",
+  "airplay.noSubtitles": "Vybrané titulky sa touto cestou na televíziu nedostanú.",
   "airplay.soundStays": "Zvuk ide stále do televízie. Vrátite ho tak, že v zozname vyberiete toto zariadenie.",
   "airplay.failed": "Televízia film neprijala. Možno sa nedostane k serveru alebo tento formát nevie prehrať.",
   "airplay.setting": "AirPlay na televíziu (na skúšku)",

@@ -4128,7 +4128,7 @@ export const cs: Catalog = {
   "airplay.connecting": "Spojuji se: {tv}…",
   "airplay.connectingHint": "Televizi to může trvat i deset vteřin.",
   "airplay.continueHere": "Pokračovat tady",
-  "airplay.noSubtitles": "Na televizi se tudy dostanou jen titulky, které jsou přímo ve filmu uloženém v tomhle zařízení.",
+  "airplay.noSubtitles": "Vybrané titulky se tudy na televizi nedostanou.",
   "airplay.soundStays": "Zvuk jde pořád do televize. Vrátíte ho tím, že v seznamu vyberete tohle zařízení.",
   "airplay.failed": "Televize film nepřijala. Možná se nedostane k serveru, nebo tenhle formát neumí.",
   "airplay.setting": "AirPlay na televizi (na zkoušku)",

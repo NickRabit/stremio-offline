@@ -147,7 +147,7 @@
 "airplay_connecting_hint": "Televizi to může trvat i deset vteřin.",
 "airplay_continue_here": "Pokračovat tady",
 "airplay_failed": "Televize film nepřijala. Možná se nedostane k serveru, nebo tenhle formát neumí.",
-"airplay_no_subtitles": "Na televizi se tudy dostanou jen titulky, které jsou přímo ve filmu uloženém v tomhle zařízení.",
+"airplay_no_subtitles": "Vybrané titulky se tudy na televizi nedostanou.",
 "airplay_other": "Jiná televize přes AirPlay",
 "airplay_other_hint": "Televize bez naší aplikace",
 "airplay_setting": "AirPlay na televizi (na zkoušku)",
