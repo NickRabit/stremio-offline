@@ -54,6 +54,10 @@ const timestamp = (value: number) => new Date(value).toISOString();
 
 const STOP_GRACE_MS = 1_000;
 
+// An event can join a batch until its first attempt. One that came after the batch was read would
+// be marked as delivered without being in the message, so the batch then waits for the next pass.
+const SAME_EVENTS = " AND (SELECT COUNT(*) FROM notification_delivery_events de JOIN notification_events e ON e.id = de.event_id WHERE de.delivery_id = notification_deliveries.id) = ?";
+
 interface DueDelivery {
   id: string;
   destination: string;
@@ -198,7 +202,7 @@ export class NotificationSender {
       }
     }
     if (subjects.length === 0) {
-      await this.drop(database, delivery.id);
+      await this.drop(database, delivery.id, rows.length);
       return;
     }
 
@@ -231,8 +235,8 @@ export class NotificationSender {
     const attemptId = this.newId();
     const attemptedAt = this.deps.now();
     const claimed = await database.run(
-      `UPDATE notification_deliveries SET attempts = attempts + 1, attempt_id = ?, updated_at = ?${transport.wake ? ", state = 'dispatching'" : ""} WHERE id = ? AND state = 'waiting'`,
-      [attemptId, timestamp(attemptedAt), delivery.id],
+      `UPDATE notification_deliveries SET attempts = attempts + 1, attempt_id = ?, updated_at = ?${transport.wake ? ", state = 'dispatching'" : ""} WHERE id = ? AND state = 'waiting'${SAME_EVENTS}`,
+      [attemptId, timestamp(attemptedAt), delivery.id, rows.length],
     );
     if (claimed.changes === 0) return;
     const attempts = delivery.attempts + 1;
@@ -293,10 +297,10 @@ export class NotificationSender {
     });
   }
 
-  private async drop(database: AppDatabase, id: string): Promise<void> {
+  private async drop(database: AppDatabase, id: string, events?: number): Promise<void> {
     await database.run(
-      "UPDATE notification_deliveries SET state = 'dropped', updated_at = ? WHERE id = ? AND state = 'waiting'",
-      [timestamp(this.deps.now()), id],
+      `UPDATE notification_deliveries SET state = 'dropped', updated_at = ? WHERE id = ? AND state = 'waiting'${events === undefined ? "" : SAME_EVENTS}`,
+      [timestamp(this.deps.now()), id, ...(events === undefined ? [] : [events])],
     );
   }
 

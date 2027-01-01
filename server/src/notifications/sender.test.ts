@@ -186,6 +186,33 @@ test("the first message goes out at once and the rest of a season follows as one
   assert.doesNotMatch(value.calls[1]!.message.body, /S01E01/);
 });
 
+for (const [name, addonKey] of [["sent", undefined], ["dropped", "removed-addon"]] as const) {
+  test(`an event that joins a batch just before it is ${name} is not lost`, async (t) => {
+    const value = await fixture(t);
+    await stage(value, "episode.released", "released:1", { name: "First Show", ...(addonKey ? { addonKey } : {}) });
+
+    const { database } = value;
+    const all = database.all.bind(database);
+    let joined = false;
+    database.all = (async (...args: Parameters<AppDatabase["all"]>) => {
+      const rows = await all(...args);
+      if (!joined && args[0].includes("notification_delivery_events")) {
+        joined = true;
+        await stage(value, "episode.released", "released:2", { name: "Second Show" });
+      }
+      return rows;
+    }) as AppDatabase["all"];
+
+    await value.sender.runOnce();
+    assert.equal(joined, true);
+    assert.equal(value.calls.length, 0);
+    await value.sender.runOnce();
+    assert.equal(value.calls.length, 1);
+    assert.match(value.calls[0]!.message.body, /Second Show/);
+    assert.equal(value.calls[0]!.message.body.includes("First Show"), addonKey === undefined);
+  });
+}
+
 test("events that are no longer accessible are omitted, and an empty delivery is dropped", async (t) => {
   const value = await fixture(t);
   await stage(value, "episode.released", "released:allowed", { name: "Visible Show" });

@@ -387,6 +387,8 @@ the first one waited two minutes as well):
 - A message that failed counts as attempted, so an unreachable ntfy server does not
   turn a season into one message per episode. A message dropped before its first attempt
   does not count.
+- An event that joins a batch while the sender is preparing it leaves the batch for the
+  next pass, 15 s later, so that nothing is marked as sent without being in the message.
 - At send time the message says "3 episodes are downloaded: …" with at most
   five titles, then "and 4 more". A season of 40 completing within two minutes
   is **two** messages per destination; one completing over twenty minutes is
@@ -578,9 +580,9 @@ child and shared-device boundary and must exist before any channel ships.
 10. `episode.released` does not fire for an episode listed ahead of its release,
     fires once when the release time passes, and not for an episode the
     watched marker covers.
-11. A season of 40 episodes completed inside one two-minute window: exactly
-    one message per destination, five titles and "and 35 more", one delivery
-    row. Completed over twenty minutes: at most ten.
+11. A season of 40 episodes completed inside two minutes: two messages per
+    destination, the first at once, the second with five titles and "and N more".
+    Completed over twenty minutes: at most eleven.
 12. ntfy 500 twice then 200: delivered once. Web Push 410: subscription
     deleted. ntfy 403: destination disabled and shown.
 13. Restart with an undelivered message younger than 24 h whose job was
