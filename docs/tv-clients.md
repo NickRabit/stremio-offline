@@ -35,7 +35,7 @@ a difference from it needs a reason, and the reason is here.
 | Seasons with posters, ratings of episodes | Yes | Yes | Yes | Yes |
 | Hiding pictures of episodes not seen yet | Yes | Yes | Yes | Yes |
 | Trailers | Yes | Yes | YouTube app only [6] | Yes |
-| Sources with sorting and filters, and why one breaks the rules | Yes | Yes | Yes | Yes |
+| Sources with sorting and filters, and why one breaks the rules | Yes | Yes. The loading indicator fits inside the Sources button without moving its neighbours. | Yes | Yes |
 | Resume, from the beginning | Yes | Yes | Yes | Yes |
 | Watched marks for an episode, a season and a series | Yes | Yes | Yes | Yes |
 | Favourite, add to a list, status | Yes | Yes | Yes | Yes |

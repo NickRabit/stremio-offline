@@ -31,6 +31,7 @@ import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import cz.stremiooffline.tv.ui.components.FocusButton
 import cz.stremiooffline.tv.ui.components.FocusButtonKind
+import cz.stremiooffline.tv.ui.components.TvSpinner
 import cz.stremiooffline.tv.ui.components.outlineIcon
 import cz.stremiooffline.tv.ui.theme.Tokens
 
@@ -64,6 +65,46 @@ class ActionCaption {
 const val TagActionCaption = "detail_action_caption"
 
 val DetailActionHeight = 44.dp
+
+@Composable
+internal fun DetailPlayButton(
+  pending: Boolean,
+  finding: Boolean,
+  resuming: Boolean,
+  modifier: Modifier = Modifier,
+  onClick: () -> Unit,
+) {
+  val loading = pending || finding
+  FocusButton(
+    text = stringResource(when {
+      pending -> R.string.tv_play_when_ready
+      finding -> R.string.tv_finding_sources
+      resuming -> R.string.tv_resume
+      else -> R.string.player_play
+    }),
+    onClick = onClick,
+    kind = FocusButtonKind.Primary,
+    height = DetailActionHeight,
+    labelMaxWidth = if (loading) 144.dp else null,
+    labelLines = if (loading) 2 else 1,
+    horizontalPadding = if (loading) 8.dp else 16.dp,
+    modifier = modifier.testTag(TagCatalogPrimary),
+  )
+}
+
+@Composable
+internal fun DetailSourcesButton(count: Int?, loading: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+  FocusButton(
+    text = if (count == null) stringResource(R.string.sources_heading)
+      else stringResource(R.string.tv_sources_count, count.toString()),
+    onClick = onClick,
+    // The spinner and its gap use the button's existing padding.
+    leading = if (loading) ({ TvSpinner(12.dp) }) else null,
+    horizontalPadding = if (loading) 6.dp else 16.dp,
+    height = DetailActionHeight,
+    modifier = modifier.testTag(TagCatalogSources),
+  )
+}
 
 /** One secondary action of a detail's action row. */
 class DetailAction(
@@ -103,6 +144,7 @@ fun DetailActionRow(
   extras: List<DetailAction> = emptyList(),
 ) {
   val icons = listOfNotNull(startOver, toLibrary, favourite, addToList, titleStatus, follow, unwatched, watched).size + extras.size
+  val slot = Modifier.widthIn(min = if (icons > 8) 58.dp else 64.dp)
   // A full row fits one line with less air between the names; a longer language takes a second one.
   FlowRow(
     modifier = modifier,
@@ -111,15 +153,15 @@ fun DetailActionRow(
   ) {
     primary()
     sources?.invoke()
-    startOver?.let { DetailActionButton(it, stringResource(R.string.detail_action_from_start), caption) }
-    toLibrary?.let { DetailActionButton(it, stringResource(R.string.save_to_library), caption) }
-    favourite?.let { DetailActionButton(it, stringResource(R.string.detail_action_favorite), caption) }
-    addToList?.let { DetailActionButton(it, stringResource(R.string.detail_action_list), caption) }
-    titleStatus?.let { DetailActionButton(it, stringResource(R.string.title_status_action), caption) }
-    follow?.let { DetailActionButton(it, it.label, caption) }
-    unwatched?.let { DetailActionButton(it, stringResource(R.string.detail_action_unwatched), caption) }
-    watched?.let { DetailActionButton(it, stringResource(R.string.detail_action_watched), caption) }
-    extras.forEach { DetailActionButton(it, extraName(it), caption) }
+    startOver?.let { DetailActionButton(it, stringResource(R.string.detail_action_from_start), caption, slot) }
+    toLibrary?.let { DetailActionButton(it, stringResource(R.string.save_to_library), caption, slot) }
+    favourite?.let { DetailActionButton(it, stringResource(R.string.detail_action_favorite), caption, slot) }
+    addToList?.let { DetailActionButton(it, stringResource(R.string.detail_action_list), caption, slot) }
+    titleStatus?.let { DetailActionButton(it, stringResource(R.string.title_status_action), caption, slot) }
+    follow?.let { DetailActionButton(it, it.label, caption, slot) }
+    unwatched?.let { DetailActionButton(it, stringResource(R.string.detail_action_unwatched), caption, slot) }
+    watched?.let { DetailActionButton(it, stringResource(R.string.detail_action_watched), caption, slot) }
+    extras.forEach { DetailActionButton(it, extraName(it), caption, slot) }
   }
 }
 
@@ -131,14 +173,14 @@ private fun extraName(action: DetailAction): String = when (action.tag) {
 }
 
 @Composable
-private fun DetailActionButton(action: DetailAction, slotName: String, caption: ActionCaption) {
+private fun DetailActionButton(action: DetailAction, slotName: String, caption: ActionCaption, modifier: Modifier) {
   var focused by remember { mutableStateOf(false) }
   val requester = remember { FocusRequester() }
   DisposableEffect(action.tag) { onDispose { caption.places.remove(action.tag) } }
   Column(
     horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.spacedBy(5.dp),
-    modifier = Modifier.widthIn(min = 64.dp).onGloballyPositioned {
+    modifier = modifier.onGloballyPositioned {
       val at = it.positionInParent()
       caption.places[action.tag] = ActionCaption.Place(at.x, at.y, action.enabled, requester)
     },

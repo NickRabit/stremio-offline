@@ -37,7 +37,9 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -63,6 +65,8 @@ fun FocusButton(
   enabled: Boolean = true,
   /** Caps the label so a long one ellipsizes instead of widening the row. */
   labelMaxWidth: Dp? = null,
+  horizontalPadding: Dp = 16.dp,
+  labelLines: Int = 1,
   /** An icon or other trailing affordance, after the label. */
   trailing: (@Composable () -> Unit)? = null,
 ) {
@@ -96,7 +100,7 @@ fun FocusButton(
       border = Border(BorderStroke(1.dp, border), shape = shape),
       focusedBorder = Border.None,
     ),
-    contentPadding = PaddingValues(horizontal = if (kind == FocusButtonKind.Icon) 0.dp else 16.dp),
+    contentPadding = PaddingValues(horizontal = if (kind == FocusButtonKind.Icon) 0.dp else horizontalPadding),
     interactionSource = interaction,
   ) {
     if (leading != null) {
@@ -109,7 +113,9 @@ fun FocusButton(
         text,
         fontSize = 12.5.sp,
         fontWeight = FontWeight.Bold,
-        maxLines = 1,
+        maxLines = labelLines,
+        textAlign = if (labelLines > 1) TextAlign.Center else TextAlign.Unspecified,
+        lineHeight = if (labelLines > 1) 16.sp else TextUnit.Unspecified,
         overflow = TextOverflow.Ellipsis,
         modifier = if (trailing != null) Modifier.weight(1f, fill = false) else Modifier,
       )
