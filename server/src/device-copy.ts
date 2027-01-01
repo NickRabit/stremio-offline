@@ -192,6 +192,32 @@ const audioArgs = (track: Track, output: number, container: Container): string[]
   return [...encoded, `-filter:a:${output}`, "aformat=channel_layouts=5.1", `-b:a:${output}`, `${SURROUND_KBPS}k`];
 };
 
+const FRAGMENT_BYTES = 16 * 1024 * 1024;
+const FRAGMENT_LIST_BYTES = 28 * 1024;
+const STYLED_SUBTITLES = new Set(["ass", "ssa"]);
+
+/**
+ * How long the fragments of a copy are, in microseconds. A web page on a phone reads the head of every one
+ * before it shows the first picture, so a film cut at each key frame starts a second late.
+ *
+ * FFmpeg can fill in the size of a fragment's list of samples only while the list fits its 32 KB output
+ * buffer. A longer one goes into a pipe with the size zero, and the film breaks there. So `most` ends a
+ * fragment even without a key frame, and a whole fragment must also fit in memory.
+ */
+const fragmentLength = (info: MediaInfo, tracks: Track[], texts: DeviceCopyText[]): { least: number; most: number } => {
+  // A picture takes up to 16 bytes, a sound frame 8. The header may name fewer pictures than come later.
+  // Sound encoded here has 47 frames a second, copied AAC up to 94.
+  const perSecond = Math.max(60, info.video?.frameRate ?? 0) * 16 + tracks.reduce((sum, track) => sum + (copiedAudio(track) ? 94 : 47) * 8, 0) + texts.length * 10;
+  const most = Math.max(1, (FRAGMENT_LIST_BYTES - (1 + tracks.length + texts.length) * 150) / perSecond);
+  // What is known of a playlist is the size of its text.
+  const sized = containerOf(info) !== "hls";
+  const bitrate = (sized && (info.bitrate ?? (info.size && info.duration ? info.size * 8 / info.duration : undefined))) || 16_000_000;
+  // Animated signs come as hundreds of lines a second, so next to them every key frame ends a fragment.
+  const styled = texts.some(({ index }) => STYLED_SUBTITLES.has(info.subtitleTracks.find((track) => track.index === index)?.codec ?? ""));
+  const least = styled ? 0 : Math.min(most * 2 / 3, FRAGMENT_BYTES * 8 / bitrate);
+  return { least: Math.round(least * 1_000_000), most: Math.round(most * 1_000_000) };
+};
+
 const conversionArgs = (
   info: MediaInfo,
   container: Container,
@@ -218,10 +244,12 @@ const conversionArgs = (
   // Sound copied out of a transport stream describes itself only once it flows: a header written before it
   // has none. Elsewhere the header goes first, as FFmpeg would put a box into it that Apple's player refuses.
   const late = inTransportStream(container) && tracks.some(copiedAudio);
+  const { least, most } = fragmentLength(info, tracks, texts);
   args.push(
     "-map_metadata", "-1", "-map_chapters", "-1", "-dn",
     "-avoid_negative_ts", "make_zero", "-max_muxing_queue_size", "4096",
     "-movflags", `frag_keyframe+empty_moov+${late ? "delay_moov+" : ""}default_base_moof`,
+    "-min_frag_duration", `${least}`, "-frag_duration", `${most}`,
     "-f", "mp4", "pipe:1",
   );
   return args;

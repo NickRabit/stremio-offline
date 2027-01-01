@@ -81,10 +81,46 @@ export class HeaderRenamer {
   }
 }
 
+/** FFmpeg reports success even when a list of samples outgrew its buffer and went out with the size zero. */
+export const BROKEN_COPY = "FFmpeg wrote a part without its size.";
+
+/** Follows the boxes of an MP4 on its way out and says when one has no size. What does not start as an MP4 is let be. */
+export class BoxWatch {
+  private head = Buffer.alloc(0);
+  private left = 0;
+  private state: "start" | "on" | "off" = "start";
+
+  broken(chunk: Buffer): boolean {
+    for (let at = 0; at < chunk.length && this.state !== "off";) {
+      if (this.left > 0) {
+        const passed = Math.min(this.left, chunk.length - at);
+        this.left -= passed;
+        at += passed;
+        continue;
+      }
+      const wanted = this.head.length >= 8 ? 16 : 8;
+      const more = chunk.subarray(at, at + wanted - this.head.length);
+      this.head = Buffer.concat([this.head, more]);
+      at += more.length;
+      if (this.head.length < wanted) break;
+      const size = this.head.readUInt32BE(0);
+      if (this.state === "start") this.state = this.head.toString("latin1", 4, 8) === "ftyp" ? "on" : "off";
+      if (this.state === "off") break;
+      if (size === 1 && wanted === 8) continue;
+      const whole = size === 1 ? Number(this.head.readBigUInt64BE(8)) : size;
+      if (whole < this.head.length) return true;
+      this.left = whole - this.head.length;
+      this.head = Buffer.alloc(0);
+    }
+    return false;
+  }
+}
+
 export const headerRenaming = (): Transform => {
   const header = new HeaderRenamer();
+  const watch = new BoxWatch();
   return new Transform({
-    transform: (chunk: Buffer, _encoding, done) => done(null, header.push(chunk)),
+    transform: (chunk: Buffer, _encoding, done) => watch.broken(chunk) ? done(new Error(BROKEN_COPY)) : done(null, header.push(chunk)),
     flush: (done) => done(null, header.rest()),
   });
 };

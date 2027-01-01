@@ -701,6 +701,35 @@ else process.stdout.write("assembled");
   assert.throws(() => mediaResources.get(resourceId, undefined, "media", true), { status: 404 });
 });
 
+test("a playlist whose film comes out broken ends the download and not the server", async (t) => {
+  const harness = await mount({ source: { url: "http://127.0.0.1:1/private/master.m3u8" } });
+  t.after(harness.close);
+  const directory = await mkdtemp(path.join(tmpdir(), "device-ffmpeg-broken-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const ffmpeg = path.join(directory, "ffmpeg");
+  await writeFile(ffmpeg, `#!/usr/bin/env node
+if (process.argv.includes("-h")) {
+  process.stdout.write("extension_picky");
+  process.exit(0);
+}
+const box = (type, size, body) => { const bytes = Buffer.alloc(body + 8); bytes.writeUInt32BE(size, 0); bytes.write(type, 4, "latin1"); return bytes; };
+process.stdout.write(Buffer.concat([box("ftyp", 28, 20), box("moov", 108, 100), box("moof", 0, 100), Buffer.alloc(100000)]));
+setInterval(() => {}, 1000);
+`, { mode: 0o755 });
+  const before = { ffmpeg: process.env.FFMPEG_PATH, open: process.env.ALLOW_PRIVATE_ADDONS };
+  process.env.FFMPEG_PATH = ffmpeg;
+  process.env.ALLOW_PRIVATE_ADDONS = "1";
+  t.after(() => {
+    if (before.ffmpeg === undefined) delete process.env.FFMPEG_PATH; else process.env.FFMPEG_PATH = before.ffmpeg;
+    if (before.open === undefined) delete process.env.ALLOW_PRIVATE_ADDONS; else process.env.ALLOW_PRIVATE_ADDONS = before.open;
+  });
+  const minted = await api(harness.base, "/api/device-download", { method: "POST", user: "bob", body: { title: "Movie" } });
+  const { url } = await minted.json() as { url: string };
+  const answer = await api(harness.base, url, { user: "bob" }).then(async (response) => response.ok ? response.arrayBuffer().then(() => "whole", () => "cut") : "refused");
+  assert.notEqual(answer, "whole");
+  assert.equal((await api(harness.base, "/api/device-download", { method: "POST", user: "bob", body: { title: "Movie" } })).ok, true);
+});
+
 test("a device HLS transfer with no FFmpeg output is killed and releases its claim", { skip: FAKE_FFMPEG_UNSUPPORTED }, async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   const harness = await mount({ source: { url: "http://127.0.0.1:1/private/master.m3u8" } });

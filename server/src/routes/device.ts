@@ -326,6 +326,7 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
       if (res.writableNeedDrain ? quiet >= CLIENT_STALL_MS : !local && quiet >= HLS_STALL_MS) stop();
     }, 1000);
     stall.unref();
+    output.once("error", (error) => { stop(); failed(error.message); });
     child.stdout!.pipe(output);
     child.stdout!.on("data", () => { lastOutputAt = Date.now(); });
     res.on("drain", () => { lastOutputAt = Date.now(); });
@@ -713,7 +714,7 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
           // ADTS frames out of a transport stream need this to be legal inside MP4.
           "-bsf:a", "aac_adtstoasc",
           // Sound out of a transport stream describes itself only once it flows: a header written before it has none.
-          "-movflags", "frag_keyframe+empty_moov+delay_moov+default_base_moof",
+          "-movflags", "frag_keyframe+empty_moov+delay_moov+default_base_moof", "-frag_duration", "10000000",
           "-f", "mp4", "pipe:1",
         ],
         filename: ticket.filename,
