@@ -195,11 +195,14 @@ const mount = async (options: {
   app.use(express.json());
   if (options.slow) app.use((_req, res, next) => {
     const write = res.write.bind(res) as (...args: unknown[]) => boolean;
+    const emit = res.emit.bind(res) as (name: string, ...args: unknown[]) => boolean;
     res.write = ((...args: unknown[]) => {
       write(...args);
-      setTimeout(() => res.emit("drain"), options.slow);
+      setTimeout(() => emit("drain"), options.slow);
       return false;
     }) as typeof res.write;
+    // The socket takes far more than this device does.
+    res.emit = ((name: string, ...args: unknown[]) => name !== "drain" && emit(name, ...args)) as typeof res.emit;
     next();
   });
   registerDeviceRoutes(app, deps);
@@ -775,10 +778,32 @@ next();`, 600],
   assert.equal(runs(pid), false);
 });
 
-test("a copy that comes out broken is made once more with short parts, and never a third time", { skip: FAKE_FFMPEG_UNSUPPORTED }, async (t) => {
+test("a device that leaves while FFmpeg ends gives its conversion back", { skip: FAKE_FFMPEG_UNSUPPORTED, timeout: 20_000 }, async (t) => {
+  // The last piece still waits in the pipe, so FFmpeg is gone before its output is.
+  const started = await fakeFfmpeg(t, `process.stdout.write(Buffer.concat([...head, ...Array.from({ length: 3 }, () => box("mdat", 65536, 65528))]));`);
+  const harness = await mount({ slow: 5_000, source: { url: "http://127.0.0.1:1/private/master.m3u8" } });
+  t.after(harness.close);
+  const minted = await api(harness.base, "/api/device-download", { method: "POST", user: "bob", body: { title: "Movie" } });
+  const { url } = await minted.json() as { url: string };
+  const request = get(`${harness.base}${url}`, { headers: { "x-user": "bob" } });
+  request.on("error", () => undefined);
+  const [response] = await once(request, "response") as [IncomingMessage];
+  response.on("error", () => undefined);
+  const [{ pid, args }] = await started() as [{ pid: number; args: string[] }];
+  for (let attempt = 0; attempt < 200 && runs(pid); attempt += 1) await settle();
+  assert.equal(runs(pid), false);
+  const resourceId = new URL(args[args.indexOf("-i") + 1]!).pathname.split("/").pop()!;
+  const held = () => { try { return Boolean(mediaResources.get(resourceId, undefined, "media", true)); } catch { return false; } };
+  assert.equal(held(), true);
+  request.destroy();
+  for (let attempt = 0; attempt < 100 && held(); attempt += 1) await settle();
+  assert.equal(held(), false);
+});
+
+test("a copy that comes out broken is made once more with short parts and never a third time, whatever link asks", { skip: FAKE_FFMPEG_UNSUPPORTED }, async (t) => {
   const started = await fakeFfmpeg(t, `
-const short = args[args.indexOf("-min_frag_duration") + 1] === "0";
-const whole = short && !args.some((arg) => arg.includes("never"));
+const { existsSync } = await import("node:fs");
+const whole = args[args.indexOf("-min_frag_duration") + 1] === "0" && !existsSync(args[args.indexOf("-i") + 1] + ".never");
 process.stdout.write(Buffer.concat([...head, box("moof", 108, 100), box("mdat", 1008, 1000)]));
 if (!whole) setTimeout(() => process.stdout.write(Buffer.concat(broken)), 200);
 `);
@@ -793,21 +818,26 @@ if (!whole) setTimeout(() => process.stdout.write(Buffer.concat(broken)), 200);
     const response = await fetch(`${harness.base}${url}`, { headers: { "x-user": "ada", ...headers } });
     return { status: response.status, tag: response.headers.get("etag") ?? "", length: await response.arrayBuffer().then((bytes) => bytes.byteLength, () => -1) };
   };
+  const shorts = async () => (await started()).map(({ args }) => args[args.indexOf("-min_frag_duration") + 1] === "0");
   const { url, size } = await mint();
   const first = await ask(url);
   assert.equal(first.length, -1);
   const second = await ask(url, { range: "bytes=100-", "if-range": first.tag });
   assert.deepEqual({ status: second.status, length: second.length }, { status: 200, length: size }, "other bytes start from their beginning");
   assert.notEqual(second.tag, first.tag);
-  assert.deepEqual((await started()).map(({ args }) => args[args.indexOf("-min_frag_duration") + 1] === "0"), [false, true]);
+  assert.equal((await ask((await mint()).url)).length, size);
+  assert.deepEqual(await shorts(), [false, true, true], "a new link knows it too");
 
-  const ticket = [...harness.tickets.values()][0]!;
-  assert.equal(ticket.cutShort, true);
-  if (ticket.copyPlan?.fit === "convert") ticket.copyPlan.args.push("-metadata", "comment=never");
-  ticket.stamp = undefined;
-  assert.equal((await ask(url)).length, -1);
+  const { args } = (await started())[0]!;
+  const film = args[args.indexOf("-i") + 1]!;
+  await writeFile(`${film}.never`, "");
+  assert.equal((await ask((await mint()).url)).length, -1);
+  assert.equal((await ask((await mint()).url)).status, 502);
   assert.equal((await ask(url)).status, 502);
-  assert.equal((await started()).length, 3, "what is known to break is not tried again");
+  assert.equal((await started()).length, 4, "what is known to break is not tried again");
+  await writeFile(film, "another film under the same name");
+  assert.equal((await ask(url)).status, 200);
+  assert.deepEqual((await shorts()).slice(4), [false], "another film starts anew");
 });
 
 test("a device HLS transfer with no FFmpeg output is killed and releases its claim", { skip: FAKE_FFMPEG_UNSUPPORTED }, async (t) => {

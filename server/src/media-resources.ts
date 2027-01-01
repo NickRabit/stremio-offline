@@ -31,10 +31,6 @@ export interface DeviceDownloadTicket {
   copyInfo?: ProbeMediaInfo;
   /** The copy came out longer than its file promised, so the next promise leaves its word aside. */
   outgrown?: boolean;
-  /** The copy came out broken, so the next one is cut at every key frame. */
-  cutShort?: boolean;
-  /** That one came out broken too. The same conversion would only break again. */
-  unmakeable?: boolean;
   /** The version of the source the last converted copy was made of. */
   stamp?: string;
   source: { kind: "local"; path: string } | { kind: "remote"; stream: StreamItem; title: string; media?: MediaInfo };

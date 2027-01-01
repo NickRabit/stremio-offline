@@ -221,6 +221,31 @@ const fragmentLength = (info: MediaInfo, tracks: Track[], texts: DeviceCopyText[
 /** The same conversion with a fragment for every key frame, for a film whose longer ones came out broken. */
 export const cutAtKeyFrames = (args: string[]): string[] => args.map((arg, at) => args[at - 1] === "-min_frag_duration" ? "0" : arg);
 
+/** How a film can still be converted: as planned, cut at every key frame, or not at all. */
+export type CopyForm = "planned" | "short" | "none";
+
+/**
+ * Films whose copy came out broken. FFmpeg would do the same again, and a phone asks with a new link every time,
+ * so it is remembered by the version of the film. A restart forgets it: another version may do better.
+ */
+export class BrokenCopies {
+  private readonly forms = new Map<string, CopyForm>();
+
+  constructor(private readonly most = 500) {}
+
+  form(film: string, args: string[]): CopyForm { return this.forms.get(this.name(film, args)) ?? "planned"; }
+
+  broke(film: string, args: string[], form: CopyForm): void {
+    // One that started earlier says nothing about what is made now.
+    if (this.form(film, args) !== form) return;
+    const shorter = cutAtKeyFrames(args).some((arg, at) => arg !== args[at]);
+    this.forms.set(this.name(film, args), form === "planned" && shorter ? "short" : "none");
+    if (this.forms.size > this.most) this.forms.delete(this.forms.keys().next().value!);
+  }
+
+  private name(film: string, args: string[]): string { return [film, ...args].join("\n"); }
+}
+
 const conversionArgs = (
   info: MediaInfo,
   container: Container,

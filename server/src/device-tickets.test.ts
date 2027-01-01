@@ -34,7 +34,7 @@ test("links come back whole under the same address, once, from a private file", 
 
 test("nothing is written without an open link", async (t) => {
   const dir = await workDir(t);
-  assert.equal(await saveDeviceTickets(dir, new Map([["old", { ...local, expiresAt: 500 }], ["broken", { ...local, unmakeable: true }]]), 1_000), 0);
+  assert.equal(await saveDeviceTickets(dir, new Map([["old", { ...local, expiresAt: 500 }]]), 1_000), 0);
   await assert.rejects(stat(path.join(dir, "device-tickets.json")));
 });
 

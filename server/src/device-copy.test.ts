@@ -6,6 +6,8 @@ import { join, resolve } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 import {
+  BrokenCopies,
+  cutAtKeyFrames,
   DeviceConversionLimiter,
   deviceCopyBound,
   deviceCopyFilename,
@@ -249,6 +251,23 @@ test("fragments are long, but their lists stay under what FFmpeg can go back to"
   assert.equal(length({ video, audioTracks: one, subtitleTracks: [...texts(1, "subrip"), { index: 1, codec: "ass" }] }).least, 0);
 });
 
+test("a broken copy is remembered by its film and by how it was made", () => {
+  const copies = new BrokenCopies(2);
+  const args = ["-min_frag_duration", "9000000", "pipe:1"];
+  copies.broke("one", args, "planned");
+  assert.equal(copies.form("one", args), "short");
+  assert.equal(copies.form("two", args), "planned");
+  copies.broke("one", args, "planned");
+  assert.equal(copies.form("one", args), "short", "one that started before says nothing of the next");
+  copies.broke("one", args, "short");
+  copies.broke("one", args, "planned");
+  assert.equal(copies.form("one", args), "none");
+  copies.broke("two", cutAtKeyFrames(args), "planned");
+  assert.equal(copies.form("two", cutAtKeyFrames(args)), "none", "there is no shorter form of it");
+  copies.broke("three", args, "planned");
+  assert.equal(copies.form("one", args), "planned", "the oldest makes room");
+});
+
 const runFfmpeg = promisify(execFile);
 const hasEncoder = await runFfmpeg(ffmpegPath(), ["-hide_banner", "-encoders"]).then(({ stdout }) => stdout.includes("libx264"), () => false);
 const X264 = ["-c:v", "libx264", "-preset", "ultrafast", "-sc_threshold", "0", "-pix_fmt", "yuv420p"];
@@ -256,7 +275,7 @@ const sixty = { ...info().video!, frameRate: 60 };
 const hard: { name: string; picture: string; every: number; sounds: string[]; subtitles: number; facts: Partial<MediaInfo> }[] = [
   { name: "rare key frames and three sounds", picture: "testsrc=s=64x36:r=60:d=70", every: 3600, sounds: ["cs", "sk", "en"], subtitles: 0, facts: { video: sixty } },
   { name: "thirty tracks of dense subtitles", picture: "testsrc=s=64x36:r=24:d=40", every: 48, sounds: ["cs"], subtitles: 30, facts: { video: { ...sixty, frameRate: 24 } } },
-  { name: "480 pictures a second", picture: "testsrc=s=64x36:r=480:d=30", every: 96, sounds: ["cs"], subtitles: 0, facts: {} },
+  { name: "480 pictures a second", picture: "testsrc=s=64x36:r=480:d=14", every: 96, sounds: ["cs"], subtitles: 0, facts: {} },
 ];
 for (const { name, picture, every, sounds, subtitles, facts: known } of hard) test(`a film with ${name} is copied whole`, { skip: !hasEncoder }, async (t) => {
   const folder = await mkdtemp(join(tmpdir(), "device-copy-"));
@@ -293,6 +312,12 @@ for (const { name, picture, every, sounds, subtitles, facts: known } of hard) te
       .filter(({ codec_type: kind }) => kind !== "subtitle").map(({ codec_type: kind, nb_read_packets: count }) => `${kind} ${count}`);
   };
   assert.deepEqual(await packets(saved), await packets(film));
+  if (!subtitles) return;
+  const cues = await runFfmpeg(ffprobePath(), ["-v", "error", "-select_streams", "s", "-show_entries", "packet=stream_index,size", "-of", "csv=p=0", saved], { maxBuffer: 16 * 1024 * 1024 });
+  // An empty line of mov_text has two bytes.
+  const spoken = new Map<string, number>();
+  for (const [track, size] of cues.stdout.trim().split("\n").map((line) => line.split(","))) if (Number(size) > 2) spoken.set(track!, (spoken.get(track!) ?? 0) + 1);
+  assert.deepEqual([...spoken.values()], texts.map(() => 200), "every line of every track");
 });
 
 test("local conversion input is absolute, pinned by demuxer, and has no network protocol", () => {
