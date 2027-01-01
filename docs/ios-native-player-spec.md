@@ -1,258 +1,170 @@
-# Native playback trial on iPhone and iPad
+# Native playback on iPhone and iPad: what was measured
 
-Proposed. The first build should let someone play the same downloaded film twice
-on one iPhone, once in WebKit and once in AVPlayer, with the same buttons and
-resume history. Keep WebKit as the default. Decide separately for each kind of
-source whether the extra code earns its place.
+Measured on 2027-01-01 with a throwaway app, which is deleted again. This replaces the first version of this document,
+which went straight to putting Apple's player under the web controls.
 
-## What we want to learn
+**Keep the web player.** On a real iPhone a native player sought 0.19 s faster in a saved film, under the limit of 0.3 s set
+beforehand, and HDR looked the same. Only the start of a converted copy was clearly late in the page, and that came from the copy. With longer
+fragments ([#1292](https://github.com/NickRabit/stremio-offline/pull/1292), 0.9.90) the page starts in 0.47 s instead of 1.01 s.
 
-Today [Player.tsx](../web/src/Player.tsx) drives a video element. For a download,
-[PocketScheme](../ios/App/Base/PocketScheme.swift) supplies the bytes. For some
-online MKVs, [FileRelay](../apple-direct/Sources/OfflineDirect/FileRelay.swift)
-prepares HLS on the device. WebKit still shows the picture in both cases.
+Not measured: energy, seeks in 4K and an MP4 over Wi-Fi. The numbers are in [the results](#results-2027-01-01). Whoever opens the
+question again can build the trial from [its description](#the-trial).
 
-Try handing AVPlayer the saved file directly. Can we get a picture sooner, seek
-more reliably or use less energy? Can we recover from an interruption without
-losing the viewer's place? Both routes may use hardware decoding. Treat battery
-life, memory, picture quality and stability as questions to measure.
+## What the code already answers
 
-## First build
+Checked on `main` at 847616cbc (0.9.88).
 
-Add **Settings → Playback → This device → Native player for downloads (experimental)**.
-Default off. Explain that it tries eligible saved films on the next play. Leave
-**Open files on this device** alone. That setting controls online file preparation.
+**For a saved film both routes are Apple's player.** WebKit gives a plain file to `AVPlayer` and shows it in an
+`AVPlayerLayer` (`MediaPlayerPrivateAVFoundationObjC` in WebKit). The native route would change what is around it:
 
-- Store the choice in the app per server and account on this device. Read it again
-  when opening a film. The online and offline pages use different website stores.
-  A choice made before a flight must survive a cold start in airplane mode.
-- Advertise a versioned capability and a separate message handler in
-  [WebPage.swift](../ios/App/Pages/WebPage.swift). The offline page lacks
-  `stremioFiles`. Give the new control its own visibility check in
-  [DeviceFilesSettings.tsx](../web/src/DeviceFilesSettings.tsx). Keep it available
-  when the MKV control is hidden. Hide it in browsers and older apps.
-- Add the active route, WebKit or AVPlayer, to the player controls while testing.
-  When the trial is on and WebKit plays, show why, such as unsupported tracks
-  or native startup failure. Report the actual route after a switch.
-- Follow the [control conventions](ui-conventions.md). Add English and Czech
-  strings in the web catalogues and run `node ios/sync_web.mjs`. Build the
-  bundled offline page with the change too.
+| | Web player | `SystemEngine` |
+| --- | --- | --- |
+| Where the bytes come from | [PocketScheme](../ios/App/Base/PocketScheme.swift), 512 KB at a time through the main thread of the app | The file itself |
+| A seek | Exact: setting `currentTime` passes zero tolerance to the player | Up to 0.5 s to either side, unless the caller asks for an exact one |
+| Controls and subtitles | The page, over the picture | The app |
 
-### Choose once per play
+So the same decoder and much of the same picture path are at work in both, and a large difference in energy or HDR is not
+expected. It still has to be measured. A faster native seek may come from the tolerance alone. The page can give up exactness
+too, with `fastSeek`, which may land on a key frame seconds before the place.
 
-Evaluate these rules in order, before attaching a media source.
+**The server gains almost nothing.**
 
-| Condition | Action |
-| --- | --- |
-| Missing capability, incompatible page, trial off or unreadable preference | Use the existing player. |
-| Protected, live, party, online stream or external playback session | Keep the current route and its access checks. |
-| Saved title missing, incomplete, removed or owned by another account | Refuse native access. Use the existing unavailable-title handling. |
-| Anything except a ready local MP4 with H.264, one AAC track, no subtitles or alternate tracks and known metadata | Use WebKit. Unknown metadata stays on WebKit. |
-| All checks pass and the app confirms the local asset is playable | Open AVPlayer at the requested position and play state. |
+| Film | Work on the server today | With a native player |
+| --- | --- | --- |
+| Saved | None | None |
+| MP4 the page opens | Passes the bytes on | The same |
+| MKV and others the app opens itself ([FileRelay](../apple-direct/Sources/OfflineDirect/FileRelay.swift)) | Passes the bytes on | The same |
+| Converted by the server | FFmpeg | The same, and a seek is worse, see below |
+| MP4 or TS with AC-3 or E-AC-3 from a media server | Sound converted, because the relay is off for media servers (`delete capabilities.engine` in [playback.ts](../server/src/routes/playback.ts)) | Passes the bytes on. The one real gain |
 
-A saved copy opened from the connected library also qualifies. Selecting an
-online source for that same title must still play the online source. Re-evaluate
-on each new episode. Never silently disable a feature to qualify a film.
+**A converted film would seek worse.** The page moves inside what is already converted, and waits up to 8 s for a place at most 20 s
+ahead (`planSeek`). `PlayerModel.seek` waits 0.4 s for more presses and then always asks the server, which starts
+FFmpeg again. Apple TV works this way. It would have to learn the page's rule first.
 
-## Implementation tasks
+## What has been measured
 
-### 1. Prove the picture and controls can coexist
+None of it compares the two players on one iPhone.
 
-Use [SystemEngine](../apple-core/Sources/OfflineEngine/SystemEngine.swift)
-from the shared Apple package. Start with a test file and an AVPlayerLayer
-behind the web controls. Keep the web view transparent only where the picture
-belongs. Match the video rectangle, crop, safe areas and animation during
-rotation, fullscreen changes and iPad split view. Restore the page on close.
+| What | Seek | Where |
+| --- | --- | --- |
+| Web player, online MP4, home Wi-Fi | 0.8 to 1.4 s | iPhone, [audit](playback-performance-audit.md) |
+| Web player, online MP4, VPN | 1.2 to 2.5 s, worst 4.2 s | iPhone, same audit |
+| `AVPlayer`, small 720p saved copies, picture on a television | 0.07 to 0.13 s, once 0.22 s | iPhone with Apple TV, AirPlay trial. By the player's own word, not by the picture |
+| `AVPlayer`, 1080p MP4 from a server | median 0.11 s, p95 0.15 s | Mac, direct playback trial, read from the picture |
+| MKV repacked by the server, 0.4 s of it our own wait | median 0.7 s | Same |
 
-Keep touch handling, VoiceOver focus, gestures and menus in the web page.
-Check that a sheet covers the picture and that a frame from the last film
-never appears behind another page. If this fails on hardware, stop here and
-document the failure before building a second set of controls.
+Energy, memory and HDR on the phone have never been measured for either player.
 
-### 2. Connect a saved film
+## What a native player would cost
 
-Keep [PocketServer.play](../ios/Phone/Sources/OfflinePhone/Pocket/PocketServer.swift)
-as the source of playback metadata. Pass an opaque saved title ID to Swift.
-Accept messages only from the active trusted main frame. Resolve the ID against
-the active account's [PocketStore](../ios/Phone/Sources/OfflinePhone/Pocket/PocketStore.swift)
-using the same ready check as media delivery. Verify the file still exists
-before opening. Never accept a path or arbitrary URL from JavaScript or return
-a file URL to it. Keep the existing download format and server API.
+`apple-core` has most of the logic, because Apple TV needs it. The screens for a touch display do not exist.
 
-Put the operations used by both routes behind a small TypeScript interface.
-Start with open, play, pause, seek, speed and close. Expose duration, position,
-readiness, waiting, playing, ended and failure. Adapt the existing video element
-and the Swift [Engine](../apple-core/Sources/OfflineCore/Player.swift) separately.
-Keep the web element unloaded while native playback owns the film. Do not start
-the TV playback coordinator or a second progress timer.
+| Function | Web | `apple-core` and Apple TV | For a native phone player |
+| --- | --- | --- | --- |
+| Addon subtitles, their delay and timing | Yes | Yes | Screen only |
+| Another source during the film | Yes | Yes (`PlayerModel.change(to:)`) | Screen only |
+| Watching together | Yes | Yes (`PartySeat`) | Screen, and a test of phone against web |
+| Chapters, skipping the intro, next episode, speed, sleep timer | Yes | Yes | Screen only |
+| Progress | Yes | Yes (`PlayKeeper`) | One writer at a time, through the saved films' own `/api/progress` |
+| Lock screen | Yes | Apple TV's `NowPlaying` | Carry over |
+| Picture in picture | Yes | No | New |
+| ASS subtitles with their own look | Yes | No | New, or lost |
+| Louder dialogue, evened out loudness | Yes | No | New, or lost |
 
-| Event | Required behaviour |
-| --- | --- |
-| Open | Assign a new session ID. Keep the player cover active through startup and recovery so reconnect cannot replace the page. |
-| Seek | Use seconds from the start of the film. Reject non-finite values and clamp to duration. Keep the latest target and pause intent. Ignore obsolete completions. |
-| Pause or interruption | Distinguish buffering from a user pause. Resume only if the viewer still wants playback and the system allows it. |
-| End | Deliver completion once. Let the existing web logic choose the next episode. |
-| Close, navigation, web process loss or account change | Invalidate the session, cancel pending work, detach observers and layer, close the engine and release audio. Discard late messages in either direction. |
+Everything in the table would then be kept in step in one more place with every later change.
 
-### 3. Preserve progress and recover once
+**Apple's picture under the web controls is not the cheap way.** `Player.tsx` reads `videoRef.current` in 59 places and many more
+through local names. Subtitles come from the text tracks of the element, styled subtitles and the sound filters hold the element itself,
+and picture in picture and the lock screen come from it too. The page also paints an opaque background under the picture. The page's scripts may be
+suspended while the phone is locked, so they cannot be the only writer of progress.
 
-Feed confirmed playback times into the existing [progress rules](../web/src/player-progress.ts).
-Keep the same progress key, media version, event time and offline queue. On a
-normal close, capture the final confirmed position before teardown. Never save
-a speculative seek, a startup zero over a resume point or a second completion.
-Respect disabled history. Reconnection must preserve newer activity from another
-device. Keep linked Plex and Jellyfin progress within the existing account rules.
+If the trial says yes, build on the AirPlay hand-over instead. There the page gives the film to `PlayerModel` with `SystemEngine`
+and takes it back, and the app has a screen of its own.
 
-On native open failure, a bounded startup timeout or a fatal playback error,
-retain the last confirmed position (or initial resume point), speed and play
-intent. Close native playback before opening the same saved copy in WebKit.
-Allow one handoff per play. If WebKit fails, show the existing error and allow
-an explicit retry. Never fetch an online replacement in airplane mode. A close,
-logout or loss of access cancels recovery. Test failure while paused and while
-a seek is pending. Turning the switch off restores WebKit on the next open.
+## Corrections to the first version
 
-## Acceptance on a real iPhone
+- **The film it asked for hardly exists.** It allowed H.264 with one AAC track and no subtitles. A converted copy keeps up to three sounds and every text
+  subtitle of the source, and HEVC stays HEVC (`deviceCopyPlan`). The rule also left out HDR, one of the reasons to try.
+- **Sound filters were missing from the rule.** Louder dialogue and evened out loudness take the sound out of the element. A native player cannot do that.
+- **The seek comparison was not fair.** One route is exact, the other is not.
+- **"Improves beyond variation" gave no number.** The limits are below.
+- **The small interface was not small.** See above.
+- **AirPlay no longer waits for this.** Sending a saved film to a television works on a real iPhone and Apple TV without a native player for
+  the phone, so the hand-over does not depend on this document. The [AirPlay assignment](ios-airplay-handoff.md) was written
+  before that and still refers to the first version.
 
-1. Install a matching app and web build. Save a qualifying film longer than
-   five minutes and a second film with subtitles. Wait for both to be ready.
-2. With the switch off, enable airplane mode, quit and reopen the app. Play the
-   first film. Verify WebKit in the controls. Pause at 02:00 and close.
-3. Enable the trial, restart offline and reopen the film. Verify AVPlayer and
-   resume within two seconds of 02:00. Seek rapidly to 03:00, 01:00 and 04:00
-   while paused. The picture should settle near 04:00 and stay paused.
-4. Play, rotate, lock and unlock, interrupt audio and reconnect to the server.
-   Check the sound, controls and position. The film stays open. Close it and
-   check Continue watching from another device after sync.
-5. Play the subtitled film. Verify WebKit and the reason. Disable the trial and
-   reopen the first film. Verify WebKit resumes the native session's position.
-6. In a test build inject native failure before the first frame and again in a
-   separate paused session. Verify a single handoff, no overlapping audio and
-   no progress reset. Fail both routes and check that retries stop.
+## The trial
 
-Repeat on an iPad in split view. Check large text and VoiceOver. Compare PiP,
-lock-screen controls, background audio and return to fullscreen with
-WebKit. Record any missing behaviour before offering the trial outside test builds.
+A separate small app, never shipped. No account, server, bridge, progress or change in the shipping app, the web or the server.
+Start from the AirPlay trial app (its film list, player and log) and the clips of the direct playback trial, whose every frame carries its number.
 
-### Automated checks for the first PRs
+One screen: choose a film, choose a route, run. The routes:
 
-- Web tests with a fake bridge cover the decision table, both combinations of
-  the MKV switch with the trial enabled, stale events, rapid seeks, one failed
-  handoff and a page with no bridge.
-- Swift tests with a fake engine cover wrong account, missing file, close during
-  open, repeated close, observer cleanup and a late callback after switching films.
-- Exercise the offline queue with history off, start over, completion, reconnect
-  twice and a newer position on another device. Verify one logical update per
-  event and no writes to another profile. Run existing web playback and Apple
-  package tests and build the iOS app with its bundled page.
+- **Page:** a bare `<video>` in `WKWebView`, the film through a copy of `PocketScheme`, set up as in `WebPage`.
+- **Page, near:** the same with `fastSeek`. Note how far from the place it lands.
+- **Native, exact:** `AVPlayer` with the file URL and zero tolerance.
+- **Native, near:** the same with 0.5 s, as in `SystemEngine`.
 
-## Compare the two routes
+Films: a 1080p H.264 clip and a 4K HEVC HDR10 clip, each as an ordinary MP4 and as a fragmented copy made by the
+arguments of `deviceCopyPlan`, and one real saved film over 90 minutes long. The fragmented copies last 100 minutes: on a Mac the page read the head
+of every fragment before it started, 829 requests for 20 minutes of film and 3734 for 100, so a short copy would hide a slow start. Last, the same MP4 over home Wi-Fi from a plain file server on a computer, through both players.
 
-Use the same build, device, file, brightness, audio output and power mode.
-Alternate which route goes first. Run five cold opens per route and the same
-ten seeks in both directions. Separate cold and warm runs. Measure from the
-tap to the first visible frame and from seek release to the target picture.
-A ready event alone does not count. Use a screen recording for timing and
-separate unrecorded runs for energy. Use Instruments for memory and energy.
-Include the web content process when comparing memory.
+### What is measured
 
-Record device, OS, build, file format and run order. Fill one row per route.
-Keep raw timings and mark unavailable counters as unknown. Exclude titles,
-addresses, paths, cookies and licence data.
+| Question | How | Yes | No |
+| --- | --- | --- | --- |
+| Seeks in a saved film | Twenty places, the same for each route, order of routes turned round. Screen recording, read from the frame numbers | **Native, exact** at least 0.3 s shorter than **Page** in the median, and its worst no worse | Anything less. If only the near routes gain, try `fastSeek` in the page and stop |
+| Seeks in an MP4 over Wi-Fi | The same | The same limit | The same |
+| First picture | Ten starts for each route, from the tap | At least 0.3 s sooner | Less |
+| Energy | The real film overnight, airplane mode, fixed brightness, page, native, native, page, at least 90 minutes each and until the battery has changed three times. Battery level with time in the log, no recording. What follows a stop of the film does not count | At least 15 % less in both pairs | Less, or the pairs disagree |
+| HDR | The same scene on both. `UIScreen.currentEDRHeadroom` in the log, and a person looking | The page stays in the ordinary range, or the person prefers the native picture in all four pairs without knowing which is which | Both the same |
+| Faults | Frozen picture, no sound, wrong place, in all runs | The native route has none | Any that repeats |
 
-| Route and reason | First frame median | Seek median / worst | Stalls / dropped frames | Peak memory / after 10 closes | Energy over same 20 min | Errors |
-| --- | --- | --- | --- | --- | --- | --- |
-| WebKit | | | | | | |
-| AVPlayer | | | | | | |
+The energy rows say nothing about the full player, whose page does more than a bare `<video>`. If the bare page loses by less than
+15 %, play the same film once more in the shipping app before closing the question.
 
-Do not expand if there is lost progress, wrong-account access, double sound,
-a recovery loop, retained players or a repeatable controls regression. Repeat
-the comparison on a second day. Expand only if a reproducible failure disappears
-or the same metric improves beyond run-to-run variation on both days without a
-repeatable regression elsewhere. If results are mixed, keep WebKit as default
-and publish the measurements and the switch-off procedure.
+### What follows
 
-## AirPlay video from iPhone and iPad
+- **No everywhere:** keep the web player and close the topic. AirPlay goes on by itself.
+- **Seeks in a saved film, HDR or energy:** a native player for saved films, switched on by hand, built on the AirPlay hand-over. Specify it then.
+- **First picture of a saved copy only:** look first at the copy itself. Turned into an ordinary MP4 on the phone, or given an index
+  of its fragments, it may start as fast in the page.
+- **Seeks over Wi-Fi only:** look first at how WebKit reads from our server. A second player is the last resort.
+- **Faults or disagreeing runs:** the web player stays.
 
-See the [AirPlay implementation assignment](ios-airplay-handoff.md) for the original
-failures, a standalone device experiment and the test matrix.
+Converted films, protected films, parties and live television stay in the web player whatever the result.
 
-After local playback passes, add AirPlay to the native trial. The viewer should
-be able to send a film to a TV, control it from the phone and bring it back
-without opening it again. Screen mirroring and audio alone do not pass this test.
+The trial does not show the controls over the picture, large text, VoiceOver, the lock screen, accounts or progress. Those belong to the
+specification that follows a yes. The app and its branch are deleted.
 
-The [iOS shell](../ios/App/Pages/WebPage.swift) allows AirPlay, but
-[Player.tsx](../web/src/Player.tsx) explicitly disables remote playback.
-[Playback and seeking regressed](playback.md#remote-playback) when it was enabled.
-Keep those WebKit restrictions in place. The first-build exclusion for an
-existing external session still applies. Start the trial on the device and
-let the viewer choose a TV during playback.
+## Results, 2027-01-01
 
-### Controls and recovery
+iPhone 18 Pro Max, iOS 27.3.1, one run. A 1080p saved copy of 100 minutes in about 1200 fragments, times read from the picture. Five of
+the eighty seeks are left out, as a picture was misread while it changed.
 
-- Put Apple's [route picker](https://developer.apple.com/documentation/avkit/avroutepickerview)
-  beside the fullscreen control for eligible native video. Make it accessible
-  in both orientations. Cancelling leaves playback untouched.
-- Show the active output separately from the engine. Confirm TV playback from
-  [AVPlayer state](https://developer.apple.com/documentation/avfoundation/avplayer/isexternalplaybackactive),
-  not from a tap. Reflect changes made in Control Center. Never label an
-  audio-only connection as video on the TV.
-- Keep one playback session and one progress writer. Pause, resume and seek
-  from the phone. Returning to the device keeps the confirmed position and
-  pause state. On unexpected disconnect, pause locally and offer Resume.
-  Do not start a second player while the receiver still owns playback.
-- If the receiver refuses a file, explain why when known and keep local
-  playback available. Stop external playback on close, logout or account
-  change. Ignore late events from a previous film.
+| | Page | Native | Answer |
+| --- | --- | --- | --- |
+| Exact seek until the film moves, median (worst) | 0.55 s (0.74) | 0.36 s (0.87) | No: 0.19 s, under the limit, and a worse worst |
+| Exact seek until the first picture, median | 0.25 s | 0.18 s | |
+| Near seek until the film moves, median | 0.52 s | 0.31 s | `fastSeek` gains nothing in the page |
+| First picture of the film, median (worst) | 1.01 s (1.20) | 0.24 s (0.28) | Yes: 0.77 s |
+| HDR, four blind pairs | | | No: the same four times |
 
-### Sources and release checks
+`currentEDRHeadroom` stood at 8 throughout, for both, so it told nothing. Not measured: energy, seeks in 4K, an MP4 over Wi-Fi.
 
-Start with the same downloaded MP4. Test with Wi-Fi on and the app server
-unreachable. Verify the TV actually receives video and sound without fetching
-the original again. Never publish a local file server or send the receiver
-a device path, custom scheme or loopback URL. If the system cannot deliver
-that file, record the limitation and keep that route disabled.
+The late first picture comes from the copy, not from the player. The same film in four forms on a Mac, five starts each:
 
-When online MP4 and HLS arrive, test them separately on a receiver that can
-reach the server. Review the existing [receiver grants](../server/src/airplay-access.ts)
-for any receiver fetch. Require scoped, expiring access and verify revocation
-on close. Never forward account cookies or log grant URLs. Keep protected
-sources, parties and the local MKV relay out of this trial. Verify selected
-audio and subtitles on the TV itself before enabling multi-track sources.
+| Form | Requests by the page | Page | Native |
+| --- | --- | --- | --- |
+| As the server makes it, a fragment for every key frame (5 s here) | 3733 | 1.4 s | 0.07 s |
+| The same with an index (`global_sidx`) | 3735 | 1.5 s | 0.06 s |
+| Fragments of 30 s (`-min_frag_duration 30000000`) | 622 | 0.3 s | 0.05 s |
+| One piece (`+faststart`) | 131 | 0.15 s | 0.04 s |
 
-On a physical iPhone and iPad paired with an Apple TV, repeat the following
-with a second AirPlay TV when available. Record sender and receiver models,
-OS versions and results per source.
+So the next step is longer fragments in `deviceCopyPlan`, not a second player. That is [#1292](https://github.com/NickRabit/stremio-offline/pull/1292). Its fragments are about
+15 s long and not 30: FFmpeg cannot write the size of a fragment whose list of samples is over 32 KB into a pipe, and the film breaks there.
 
-1. Cancel the picker, then connect while playing. Check picture, lip sync,
-   phone controls and a single audio output. Lock and unlock the phone.
-2. Pause, seek forward and back rapidly, then resume. Verify the last target
-   within two seconds, no spontaneous resume and no jump to the beginning.
-3. Return to the device once paused and once playing. Repeat three round trips.
-   Close and reopen the film. Check one resume position and no lingering audio.
-4. Disconnect Wi-Fi, turn off the receiver and change output in Control Center
-   in separate runs. Verify recovery without a retry loop. Test a rejected
-   connection and an expired online grant.
-5. Automate cancel, route loss, stale events and close during connection with
-   a fake route observer. Keep the hardware checks for actual video delivery.
-   Disable AirPlay independently of local native playback if these checks fail.
+The iPhone with the new copy: the page shows the first picture in 0.47 s (worst 0.69), `AVPlayer` in 0.23 s. The difference of 0.24 s is under the
+limit of 0.3 s, and seeks stayed as they were, so nothing measured so far speaks for a second player. Films the server hands over unchanged are in one piece already.
 
-## Later work, each behind its own checks
-
-1. Add multiple audio tracks and WebVTT. Preserve language, delay and speed
-   through seeks and handoff. Keep ASS on WebKit until the
-   [canvas renderer](../web/src/ass-canvas.ts) has accurate frame times and
-   matches fonts, positioning, animation and HDR colours.
-2. Try online MP4 and HLS. Respect server source choice, quality, cookies,
-   conversion and audio processing. Test expiry, network loss, server restart
-   and an older server. Check request counts and lip sync after recovery.
-3. Compare [FileEngine](../apple-direct/Sources/OfflineDirect/FileEngine.swift)
-   with the existing MKV relay on the same HEVC HDR film. Check seeking and
-   audio changes. Use Apple TV as a reference and measure full-film memory
-   and frame-rate switching there separately.
-4. Keep parties on WebKit until one clock drives [party sync](../web/src/party-sync.ts)
-   through buffering, reconnection, handoff and next episode for host and guest.
-   Keep protected playback on the licensed route. Never retry protected content
-   through an ordinary file engine.
-
-Changing the default requires a separate decision. This trial changes no
-browser, TV or Kodi behaviour.
+Not tried yet: saving a film through the new server to the phone. The measured file was made by the same arguments on a computer.
