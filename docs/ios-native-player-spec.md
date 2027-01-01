@@ -173,6 +173,9 @@ and publish the measurements and the switch-off procedure.
 
 ## AirPlay video from iPhone and iPad
 
+See the [AirPlay implementation assignment](ios-airplay-handoff.md) for the original
+failures, a standalone device experiment and the test matrix.
+
 After local playback passes, add AirPlay to the native trial. The viewer should
 be able to send a film to a TV, control it from the phone and bring it back
 without opening it again. Screen mirroring and audio alone do not pass this test.
