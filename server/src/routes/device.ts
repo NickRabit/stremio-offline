@@ -675,8 +675,9 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
       const info = ticket.copyInfo;
       if (!info) throw new ResourceError(404, "RESOURCE_NOT_FOUND");
       if (expired()) return expiredAnswer();
-      // A source that does not say which version it is goes by its name.
-      const film = (stamp: string | null | undefined) => stamp ?? (ticket.source.kind === "local" ? ticket.source.path : ticket.source.stream.url!);
+      // A source that does not say which version it is goes by its address.
+      const film = (stamp: string | null | undefined) =>
+        `${ticket.filename}\n${stamp ?? (ticket.source.kind === "local" ? ticket.source.path : ticket.source.stream.url!)}`;
       const formOf = (stamp: string | null | undefined) => brokenCopies.form(film(stamp), copyPlan.args);
       const broke = (stamp: string | null | undefined, form: CopyForm) => brokenCopies.broke(film(stamp), copyPlan.args, form);
       const total = deviceCopyBound(info, copyPlan, ticket.outgrown);
@@ -726,12 +727,14 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
         if (expired()) return expiredAnswer();
         return sendCopy({ req, res, ticketId, ticket, stamp, look, total, transfer, countMeta, expired, expiredAnswer, record, prepare, formOf, broke });
       }
-      const form = formOf(undefined);
+      const stamp = ticket.source.kind === "local" ? await look() : undefined;
+      if (expired()) return expiredAnswer();
+      const form = formOf(stamp);
       if (form === "none") return res.status(502).json({ error: "The stream could not be assembled.", messageKey: "err.deviceAssemblyFailed" });
       const { args, claim } = await prepare(form);
       return pipeFfmpeg({
         res, ticketId, args, filename: ticket.filename, local: ticket.source.kind === "local",
-        transfer, countMeta, ...(claim ? { claim } : {}), queued: true, broken: () => broke(undefined, form), expired, expiredAnswer, record,
+        transfer, countMeta, ...(claim ? { claim } : {}), queued: true, broken: () => broke(stamp, form), expired, expiredAnswer, record,
       });
     }
 

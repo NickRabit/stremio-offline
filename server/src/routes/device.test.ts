@@ -800,7 +800,7 @@ test("a device that leaves while FFmpeg ends gives its conversion back", { skip:
   assert.equal(held(), false);
 });
 
-test("a copy that comes out broken is made once more with short parts and never a third time, whatever link asks", { skip: FAKE_FFMPEG_UNSUPPORTED }, async (t) => {
+for (const duration of [2, undefined]) test(`a copy ${duration ? "" : "of unknown length "}that comes out broken is made once more with short parts and never a third time, whatever link asks`, { skip: FAKE_FFMPEG_UNSUPPORTED }, async (t) => {
   const started = await fakeFfmpeg(t, `
 const { existsSync } = await import("node:fs");
 const whole = args[args.indexOf("-min_frag_duration") + 1] === "0" && !existsSync(args[args.indexOf("-i") + 1] + ".never");
@@ -808,7 +808,7 @@ process.stdout.write(Buffer.concat([...head, box("moof", 108, 100), box("mdat", 
 if (!whole) setTimeout(() => process.stdout.write(Buffer.concat(broken)), 200);
 `);
   const video = { ...phoneMedia().video!, frameRate: 24 };
-  const harness = await mount({ media: phoneMedia({ container: "matroska,webm", size: 5_000, duration: 2, video }) });
+  const harness = await mount({ media: phoneMedia({ container: "matroska,webm", size: 5_000, bitrate: 20_000, duration, video }) });
   t.after(harness.close);
   const mint = async () => {
     const minted = await api(harness.base, "/api/device-download", { method: "POST", user: "ada", body: { title: "Film", fit: "apple" } });
@@ -823,9 +823,10 @@ if (!whole) setTimeout(() => process.stdout.write(Buffer.concat(broken)), 200);
   const first = await ask(url);
   assert.equal(first.length, -1);
   const second = await ask(url, { range: "bytes=100-", "if-range": first.tag });
-  assert.deepEqual({ status: second.status, length: second.length }, { status: 200, length: size }, "other bytes start from their beginning");
-  assert.notEqual(second.tag, first.tag);
-  assert.equal((await ask((await mint()).url)).length, size);
+  assert.equal(second.status, 200);
+  assert.equal(second.length, duration ? size : 28 + 108 + 108 + 1008, "other bytes start from their beginning");
+  if (duration) assert.notEqual(second.tag, first.tag);
+  assert.equal((await ask((await mint()).url)).length, second.length);
   assert.deepEqual(await shorts(), [false, true, true], "a new link knows it too");
 
   const { args } = (await started())[0]!;
