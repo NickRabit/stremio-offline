@@ -109,9 +109,13 @@ server then sends one finished list of the whole film before any of it is made (
 
 - A copied picture can be cut only at its keyframes. Their times are in the index of an MKV or MP4 film, which takes a
   few small reads (`keyframes.ts`). A converted picture is cut every four seconds.
-- The conversion keeps the film's own time, so pieces made from different places fit one header and one list.
+- The conversion keeps the film's own time, so pieces made from different places fit one list. FFmpeg writes into the
+  header how much is skipped before the first picture, and that differs from run to run. The player has the first
+  header for good, so the server moves the times of later pieces to fit it.
 - The television asks for a piece. If the conversion is about to come to it, the answer waits. If not, the server starts
-  the conversion at that piece. Only the last piece asked for does that, and only when the player stays with it.
+  the conversion at that piece. Only the last piece asked for does that, and only when the player stays with it. A piece
+  somebody waits for is made at full speed.
+- After three pieces in a row that could not be made the playback ends and the app opens the film again.
 - A change of sound or quality makes a new list. So does a conversion that comes back from another encoder with a
   different header: the app then opens the film again.
 - Films that do not say where their keyframes are (AVI, TS, an index that cannot be read, a source that is a list of its
