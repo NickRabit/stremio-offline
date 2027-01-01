@@ -211,7 +211,8 @@ test("an HLS master uses the probed rendition and text subtitles keep their orde
   ]);
   assert.equal(valueAfter(plan.args, "-c:s"), "mov_text");
   assert.ok(plan.args.includes("0:s:1"));
-  assert.ok(plan.args.includes("language=cs"));
+  assert.equal(valueAfter(plan.args, "-metadata:s:s:0"), "language=cze");
+  assert.equal(valueAfter(plan.args, "-metadata:s:a:0"), "language=eng");
   assert.ok(plan.args.includes("forced"));
   assert.equal(plan.args.some((item) => item.includes("dvd")), false);
   assert.deepEqual(plan.args.slice(-14), [

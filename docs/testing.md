@@ -284,12 +284,15 @@ caused several of the landscape fixes. Those still need a real device.
 
 ### Remote playback and seek regressions
 
-AirPlay is disabled in the custom player. The video element disallows remote
+AirPlay is disabled in the web player. The app for iPhone and iPad hands the film to Apple's player
+instead; what to try on real devices is in [its specification](airplay-spec.md#before-it-can-be-on-by-default).
+A debug build started with `ATV_TELEVISION=1` pretends that a television was chosen, so the hand-over can be
+walked through in the simulator. The video element disallows remote
 playback, no route picker is offered, and wireless events do not switch the
 playback engine. HLS uses hls.js when supported, with native HLS only as a
 fallback for browsers without MSE support.
 
-Before restoring AirPlay, verify actual iPhone and Mac playback with HomePods
+Before restoring AirPlay in the web player, verify actual iPhone and Mac playback with HomePods
 and video receivers, including HEVC with converted AAC audio, seeking, receiver
 loss, and return to local playback. Browser API mocks cannot establish device
 compatibility or reliable reconnection.

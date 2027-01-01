@@ -2442,6 +2442,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
    *  conversion's first two segments is the handover -- hls.js learns of the third only on its
    *  first playlist reload -- so it counts only when playback has not resumed a while later. */
   const noteStall = () => {
+    // Nobody waits for a paused film, and only `playing` would take the notice away.
+    if (userPausedRef.current) return;
     showBufferSoon();
     const video = videoRef.current;
     if (!video || video.seeking || seekingRef.current) return;
@@ -3186,6 +3188,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     if (!userPausedRef.current) { setUserPaused(true); userPausedRef.current = true; }
     if (seekInFlightRef.current) { movePlaysRef.current = false; setPaused(true); }
     video?.pause();
+    clearBuffering();
     if (video && inPictureInPicture(video)) void exitPictureInPicture(video).catch(() => undefined);
     // The dialog is drawn beside the player, where a fullscreen element would cover it.
     if (playerIsFullscreen(overlayRef.current)) void exitPlayerFullscreen();
@@ -3270,7 +3273,13 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       if (directStartRef.current) directStartRef.current = answer.position;
       reportRef.current = { ...reportRef.current, position: answer.position };
       if (!saved) {
-        audioPreferenceRef.current = sourceSession.audioTracks[answer.sound]?.language ?? audioPreferenceRef.current;
+        // The restart asks for the sound of the held session by its number.
+        const heard = { ...sourceSession, audioTrack: answer.sound };
+        if (heard.audioTracks[answer.sound] && currentSessionRef.current?.id === heard.id) {
+          audioPreferenceRef.current = heard.audioTracks[answer.sound].language ?? audioPreferenceRef.current;
+          currentSessionRef.current = heard;
+          setSession((now) => now?.id === heard.id ? heard : now);
+        }
         handedOverRef.current = false;
         if (answer.playing) {
           setUserPaused(false);
@@ -3407,8 +3416,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   };
 
   const sleepNow = () => {
-    if (handedOverRef.current) return;
     setSleep(null);
+    if (handedOverRef.current) return;
     const video = videoRef.current;
     if (upNext) dismissNext();
     if (video?.ended && !advancingRef.current && !stillAsk) { closePlayer(); return; }

@@ -4124,7 +4124,7 @@ export const cs: Catalog = {
   "airplay.choose": "Vyberte televizi",
   "airplay.chooseHint": "Ťukněte na ikonu a vyberte televizi ze seznamu. Film se na ní spustí sám.",
   "airplay.continueHere": "Pokračovat tady",
-  "airplay.noSubtitles": "Titulky filmu ze serveru se tudy na televizi nedostanou.",
+  "airplay.noSubtitles": "Na televizi se tudy dostanou jen titulky, které jsou přímo ve filmu uloženém v tomhle zařízení.",
   "airplay.soundStays": "Zvuk jde pořád do televize. Vrátíte ho tím, že v seznamu vyberete tohle zařízení.",
   "airplay.failed": "Televize film nepřijala. Možná se nedostane k serveru, nebo tenhle formát neumí.",
   "airplay.setting": "AirPlay na televizi (na zkoušku)",

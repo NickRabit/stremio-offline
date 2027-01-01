@@ -4071,7 +4071,7 @@ export const pl: Catalog = {
   "airplay.choose": "Wybierz telewizor",
   "airplay.chooseHint": "Dotknij ikony i wybierz telewizor z listy. Film sam się na nim zacznie.",
   "airplay.continueHere": "Oglądaj dalej tutaj",
-  "airplay.noSubtitles": "Napisy filmu z serwera nie trafią tą drogą na telewizor.",
+  "airplay.noSubtitles": "Tą drogą na telewizor trafią tylko napisy zawarte w filmie zapisanym na tym urządzeniu.",
   "airplay.soundStays": "Dźwięk nadal idzie do telewizora. Wybierz na liście to urządzenie, aby go przywrócić.",
   "airplay.failed": "Telewizor nie przyjął filmu. Może nie ma połączenia z serwerem albo nie odtwarza tego formatu.",
   "airplay.setting": "AirPlay na telewizor (na próbę)",

@@ -830,7 +830,7 @@ process.stdout.write("converted");
   assert.ok(args.includes("0:a:1"));
   assert.equal(args[args.indexOf("-b:a:0") + 1], "448k");
   assert.equal(args[args.indexOf("-c:s") + 1], "mov_text");
-  assert.ok(args.includes("language=cs"));
+  assert.ok(args.includes("language=cze"));
   assert.equal(args.at(-1), "pipe:1");
 });
 

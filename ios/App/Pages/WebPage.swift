@@ -283,7 +283,7 @@ final class WebBrowser: NSObject, ObservableObject {
     func closeTelevision() {
         guard let play = television else { return }
         television = nil
-        Task { _ = await play.finish() }
+        Task { await play.close() }
     }
 
     private func prepare(initialQuery: String? = nil) async {
@@ -988,7 +988,8 @@ private final class AirPlayBridge: NSObject, WKScriptMessageHandlerWithReply {
                                      pocketServer: pocketServer, preferences: owner.session.preferences,
                                      texts: owner.session.texts, report: report),
               owner.showTelevision(play) else { return (nil, "not a film of this app") }
-        await play.start()
+        // The viewer may go back before the film is prepared.
+        Task { await play.start() }
         let answer = await play.done()
         owner.hideTelevision(play)
         return (answer.raw, nil)

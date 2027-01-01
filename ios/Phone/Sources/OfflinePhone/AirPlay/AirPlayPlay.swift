@@ -25,7 +25,10 @@ public final class AirPlayPlay: Identifiable {
     public private(set) var subtitles: [Choice] = []
     public private(set) var subtitle: Int?
     public private(set) var failed = false
-    public var hasServerSubtitlesNote: Bool { film.saved == nil }
+    /// The film is being closed, which may wait for the server.
+    public private(set) var leaving = false
+    /// The subtitles shown on the phone cannot go to the television.
+    public private(set) var lacksSubtitles: Bool
     public var title: String { film.title }
     public var line: String { film.line }
 
@@ -41,10 +44,16 @@ public final class AirPlayPlay: Identifiable {
     @ObservationIgnored private var subtitleLoad: Task<Void, Never>?
     @ObservationIgnored private var selectionGroup: AVMediaSelectionGroup?
     @ObservationIgnored private var selectionOptions: [AVMediaSelectionOption] = []
+    /// What the phone knows about the texts inside the film, in their order.
+    @ObservationIgnored private let described: [JSON]
+    @ObservationIgnored private let texts: Texts
     @ObservationIgnored private var started = false
     @ObservationIgnored private var finishing = false
+    @ObservationIgnored private var abandoned = false
     /// Whether the film should play once a television shows it.
     @ObservationIgnored private var meant: Bool
+    /// Paused here because the television went away, not by the viewer.
+    @ObservationIgnored private var held = false
     @ObservationIgnored private var ended = false
     @ObservationIgnored private var captured = (position: 0.0, playing: false, sound: 0)
     @ObservationIgnored private var answer: JSON?
@@ -113,11 +122,23 @@ public final class AirPlayPlay: Identifiable {
                                  capabilities: Self.capabilities())
         self.film = film
         meant = film.playing
+        described = saved?["texts"].items ?? []
+        self.texts = texts
+        lacksSubtitles = film.saved == nil
         self.player = player
         self.screen = screen
         self.steady = steady
         journal = client.journal
         self.report = report
+        // The server may have forgotten the source while the film stood. Only the page can look an addon's source up again.
+        player.renewed = { [weak self] order, _, _ in
+            guard film.saved == nil, let path = film.source?["localPath"].text else {
+                self?.failed = true
+                return nil
+            }
+            guard let raw = try? await client.fileSource(path), let fresh = Source(filed(raw.with("playable", true))) else { return nil }
+            return order.with(fresh)
+        }
         player.leave = { [weak self] in
             guard let self else { return }
             ended = true
@@ -182,15 +203,22 @@ public final class AirPlayPlay: Identifiable {
         }
     }
 
+    /// For a screen that is gone: nobody is left to ask about the sound, so the answer never waits for it.
+    public func close() async {
+        abandoned = true
+        if !finishing { _ = await finish() } else if answer == nil, stage == .sound { finalize() }
+    }
+
     public func finish() async -> JSON {
         if let answer { return answer }
         if !finishing {
             finishing = true
+            leaving = true
             activation?.cancel()
             departure?.cancel()
             simulator?.cancel()
             let plays = stage == .choosing ? meant : player.isMeantToPlay
-            captured = (player.position, plays && player.trouble == nil, player.sound)
+            captured = (player.position, plays && player.trouble == nil, player.sounds.isEmpty ? film.sound : player.sound)
             await player.close()
             if film.saved != nil {
                 let report = report
@@ -199,8 +227,9 @@ public final class AirPlayPlay: Identifiable {
             journal.note("INFO", "AirPlay hand-over ended")
             if hasAirPlayOutput {
                 await releaseOutput()
-                if hasAirPlayOutput {
+                if hasAirPlayOutput, !abandoned {
                     stage = .sound
+                    leaving = false
                     journal.note("WARN", "AirPlay output remained after release")
                 } else if answer == nil {
                     finalize()
@@ -255,7 +284,11 @@ public final class AirPlayPlay: Identifiable {
             departure?.cancel()
             departure = nil
             // A change of sound and a reopening come here too; they leave a paused film paused.
-            guard stage != .playing else { return }
+            guard stage != .playing else {
+                if held, meant { player.resume() }
+                held = false
+                return
+            }
             stage = .playing
             steady.isAway = true
             refreshRoute()
@@ -263,12 +296,18 @@ public final class AirPlayPlay: Identifiable {
             journal.note("INFO", "AirPlay television is active")
         } else if stage == .playing {
             departure?.cancel()
-            let mine = stage, plays = player.isMeantToPlay
+            let mine = stage
+            if !held { meant = player.isMeantToPlay }
+            // Without an output to play to, the film would go on from the phone.
+            if !hasAirPlayOutput {
+                held = true
+                player.pause()
+            }
             departure = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(2))
                 guard let self, !Task.isCancelled, stage == mine, stage == .playing, !screen.isExternalPlaybackActive, !finishing else { return }
-                meant = plays
                 player.pause()
+                held = false
                 steady.isAway = false
                 stage = .choosing
                 journal.note("INFO", "AirPlay television is no longer active")
@@ -280,13 +319,24 @@ public final class AirPlayPlay: Identifiable {
         let name = airPlayName
         television = name
         guard started, !finishing else { return }
-        if name != nil {
+        if name == nil, stage == .choosing, activation != nil {
+            activation?.cancel()
+            activation = nil
+            player.pause()
+        } else if name != nil {
             if stage == .choosing {
                 activation?.cancel()
                 player.resume()
                 activation = Task { [weak self] in
-                    try? await Task.sleep(for: .seconds(8))
+                    // The server may still be preparing the film; the television is not to blame for that.
+                    var left = 8
+                    while left > 0 {
+                        try? await Task.sleep(for: .seconds(1))
+                        guard let self, !Task.isCancelled else { return }
+                        if steady.isReady { left -= 1 }
+                    }
                     guard let self, !Task.isCancelled, stage == .choosing, !screen.isExternalPlaybackActive, !finishing else { return }
+                    activation = nil
                     player.pause()
                     failed = true
                     journal.note("WARN", "AirPlay output did not accept playback")
@@ -333,12 +383,28 @@ public final class AirPlayPlay: Identifiable {
             guard let self, !Task.isCancelled, screen.currentItem === item else { return }
             selectionGroup = group
             selectionOptions = options
-            subtitles = options.enumerated().map { index, option in
-                Choice(id: index, label: option.displayName, language: option.extendedLanguageTag ?? option.locale?.identifier)
-            }
+            subtitles = Self.choices(options.map { ($0.displayName, $0.extendedLanguageTag ?? $0.locale?.identifier) },
+                                     described: described, texts)
             let wanted = AirPlayLanguage.code(film.subtitle)
             let found = wanted.flatMap { wanted in self.subtitles.first { AirPlayLanguage.code($0.language) == wanted }?.id }
+            lacksSubtitles = wanted != nil && found == nil
             choose(subtitle: found)
+        }
+    }
+
+    /// A film kept by an older server says nothing about its texts, so the phone's own record names them.
+    static func choices(_ found: [(name: String, language: String?)], described: [JSON], _ texts: Texts) -> [Choice] {
+        let plain = described.filter { !$0["forced"].isTrue }
+        let known = plain.count == found.count ? plain : described.count == found.count ? described : []
+        return found.enumerated().map { index, option in
+            let mine = known.indices.contains(index) ? known[index] : .null
+            // A track without a language comes as three delete characters, in its name too.
+            let blank = CharacterSet.whitespacesAndNewlines.union(.controlCharacters)
+            let told = option.language?.trimmingCharacters(in: blank) ?? ""
+            let language = told.isEmpty || told == "und" ? mine["lang"].text : told
+            let name = [option.name.trimmingCharacters(in: blank), mine["title"].text ?? "", texts.name(ofLanguage: language)]
+                .first { !$0.isEmpty }
+            return Choice(id: index, label: name ?? texts("player_subtitles") + " \(index + 1)", language: language)
         }
     }
 

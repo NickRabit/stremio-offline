@@ -139,7 +139,7 @@
 "airplay_choose_hint": "Toque no ícone e escolha a TV na lista. O filme começa lá sozinho.",
 "airplay_continue_here": "Continuar aqui",
 "airplay_failed": "A TV não aceitou o filme. Talvez ela não alcance o servidor ou não reproduza este formato.",
-"airplay_no_subtitles": "As legendas de um filme do servidor não chegam à TV por este caminho.",
+"airplay_no_subtitles": "Por este caminho só chegam à TV as legendas incluídas em um filme guardado neste dispositivo.",
 "airplay_other": "Outra TV por AirPlay",
 "airplay_other_hint": "Uma TV sem o nosso app",
 "airplay_setting": "AirPlay para uma TV (teste)",

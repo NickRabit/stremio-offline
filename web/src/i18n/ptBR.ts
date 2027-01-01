@@ -4054,7 +4054,7 @@ export const ptBR: Catalog = {
   "airplay.choose": "Escolha uma TV",
   "airplay.chooseHint": "Toque no ícone e escolha a TV na lista. O filme começa lá sozinho.",
   "airplay.continueHere": "Continuar aqui",
-  "airplay.noSubtitles": "As legendas de um filme do servidor não chegam à TV por este caminho.",
+  "airplay.noSubtitles": "Por este caminho só chegam à TV as legendas incluídas em um filme guardado neste dispositivo.",
   "airplay.soundStays": "O som ainda sai pela TV. Escolha este dispositivo na lista para trazê-lo de volta.",
   "airplay.failed": "A TV não aceitou o filme. Talvez ela não alcance o servidor ou não reproduza este formato.",
   "airplay.setting": "AirPlay para uma TV (teste)",

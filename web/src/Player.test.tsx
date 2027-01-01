@@ -5755,6 +5755,68 @@ describe("Player handing a film to AirPlay", () => {
     expect(onProgressSaved).toHaveBeenCalledWith("movie:tt1");
   });
 
+  it("goes on with the sound chosen on the television", async () => {
+    airPlayApp();
+    sessionShape = {
+      audioTracks: [{ index: 0, codec: "aac", language: "en" }, { index: 1, codec: "aac", language: "cs" }],
+      audioTrack: 0,
+    };
+    await mount({ stream: addonRow({ stableKey: "cinema" }) });
+    await at(42);
+    await click(host.querySelector(".player-tv-toggle")!);
+    seekGone = true;
+    const starts = playbackPosts.length;
+    await answer({ position: 200, playing: true, sound: 1, ended: false });
+    await settle();
+    expect(playbackPosts.length).toBeGreaterThan(starts);
+    expect(playbackPosts.at(-1)).toMatchObject({ time: 200, audioTrack: 1, audioLanguage: "cs" });
+  });
+
+  it("shows no loading over a film that came back paused", async () => {
+    airPlayApp();
+    sessionShape = {
+      id: "--this-device--pocket-film",
+      audioTracks: [{ index: 0, codec: "aac", language: "en" }, { index: 1, codec: "aac", language: "cs" }],
+      audioTrack: 0,
+    };
+    await mount({ stream: ownFile({ localPath: "--this-device--/Films/One.mkv" }) });
+    await at(42);
+    const video = host.querySelector<HTMLVideoElement>("video")!;
+    const stall = async () => {
+      await act(async () => { video.dispatchEvent(new Event("waiting")); });
+      await act(async () => { await new Promise((done) => setTimeout(done, 450)); });
+    };
+    await stall();
+    expect(host.querySelector(".player-buffer")).not.toBeNull();
+    await click(host.querySelector(".player-tv-toggle")!);
+    await answer({ position: 200, playing: false, sound: 1, ended: false });
+    expect(host.querySelector(".player-buffer")).toBeNull();
+    // Another sound makes the phone fill its buffer again, and a paused film never says it plays.
+    await stall();
+    expect(host.querySelector(".player-buffer")).toBeNull();
+  });
+
+  it("does not stop a returned film by a sleep timer that ran out meanwhile", async () => {
+    airPlayApp();
+    sessionShape = { id: "--this-device--pocket-film" };
+    await mount({ stream: ownFile({ localPath: "--this-device--/Films/One.mkv" }) });
+    await at(42);
+    await openSettings();
+    const select = host.querySelector<HTMLSelectElement>('select[aria-label="Sleep timer"]')!;
+    const timed = [...select.options].find((option) => option.value !== "off" && option.value !== "end" && option.value !== "")!;
+    await act(async () => { select.value = timed.value; select.dispatchEvent(new Event("change", { bubbles: true })); });
+    await click(host.querySelector(".player-tv-toggle")!);
+    const real = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => real + 5 * 3_600_000);
+    await act(async () => { await new Promise((done) => setTimeout(done, 1_200)); });
+    const pause = vi.spyOn(HTMLMediaElement.prototype, "pause");
+    await answer({ position: 200, playing: true, sound: 0, ended: false });
+    pause.mockClear();
+    await act(async () => { await new Promise((done) => setTimeout(done, 1_200)); });
+    expect(pause).not.toHaveBeenCalled();
+    clock.mockRestore();
+  });
+
   it("stops the film when the phone's own controls start it meanwhile", async () => {
     airPlayApp();
     await mount({ stream: ownFile() });

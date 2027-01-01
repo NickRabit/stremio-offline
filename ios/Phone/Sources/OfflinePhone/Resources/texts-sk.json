@@ -145,7 +145,7 @@
 "airplay_choose_hint": "Ťuknite na ikonu a vyberte televíziu zo zoznamu. Film sa na nej spustí sám.",
 "airplay_continue_here": "Pokračovať tu",
 "airplay_failed": "Televízia film neprijala. Možno sa nedostane k serveru alebo tento formát nevie prehrať.",
-"airplay_no_subtitles": "Titulky filmu zo servera sa touto cestou na televíziu nedostanú.",
+"airplay_no_subtitles": "Na televíziu sa touto cestou dostanú len titulky, ktoré sú priamo vo filme uloženom v tomto zariadení.",
 "airplay_other": "Iná televízia cez AirPlay",
 "airplay_other_hint": "Televízia bez našej aplikácie",
 "airplay_setting": "AirPlay na televíziu (na skúšku)",

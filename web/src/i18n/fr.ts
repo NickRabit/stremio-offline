@@ -4054,7 +4054,7 @@ export const fr: Catalog = {
   "airplay.choose": "Choisir un téléviseur",
   "airplay.chooseHint": "Touchez l’icône et choisissez le téléviseur dans la liste. Le film y démarre tout seul.",
   "airplay.continueHere": "Continuer ici",
-  "airplay.noSubtitles": "Les sous-titres d’un film du serveur n’arrivent pas au téléviseur par ce moyen.",
+  "airplay.noSubtitles": "Par ce moyen, seuls les sous-titres contenus dans un film gardé sur cet appareil arrivent au téléviseur.",
   "airplay.soundStays": "Le son sort encore du téléviseur. Choisissez cet appareil dans la liste pour le récupérer.",
   "airplay.failed": "Le téléviseur n’a pas accepté le film. Il n’atteint peut-être pas le serveur ou ne lit pas ce format.",
   "airplay.setting": "AirPlay vers un téléviseur (essai)",

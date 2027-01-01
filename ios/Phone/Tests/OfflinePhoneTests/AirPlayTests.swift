@@ -237,6 +237,7 @@ final class AirPlayTests: XCTestCase {
         XCTAssertFalse(play.player.isMeantToPlay, "it stood on the phone")
         play.player.resume()
         play.externalChanged(false)
+        XCTAssertFalse(play.player.isMeantToPlay, "without an output it stops at once")
         try await Task.sleep(for: .seconds(2.3))
         XCTAssertEqual(play.stage, .choosing)
         XCTAssertFalse(play.player.isMeantToPlay, "nothing sounds from the phone by itself")
@@ -260,6 +261,18 @@ final class AirPlayTests: XCTestCase {
         await play.start()
         await settle()
         return (play, fake)
+    }
+
+    func testAFilmThatSaysNothingAboutItsTextsIsNamedFromTheRecord() {
+        let texts = phoneTexts()
+        let found = AirPlayPlay.choices([("\u{7F}\u{7F}\u{7F}", "\u{7F}\u{7F}\u{7F}"), ("", nil)],
+                                        described: [["lang": "cs"], ["lang": "en", "forced": true], ["lang": "de", "title": "Hörgeschädigte"]], texts)
+        XCTAssertEqual(found.map(\.language), ["cs", "de"])
+        XCTAssertEqual(found[0].label, texts.name(ofLanguage: "cs"))
+        XCTAssertEqual(found[1].label, "Hörgeschädigte")
+        let own = AirPlayPlay.choices([("Czech", "cs")], described: [], texts)
+        XCTAssertEqual(own, [AirPlayPlay.Choice(id: 0, label: "Czech", language: "cs")])
+        XCTAssertFalse(AirPlayPlay.choices([("", nil)], described: [], texts)[0].label.isEmpty)
     }
 
     func testASavedFilmMustBeReady() {
@@ -307,6 +320,55 @@ final class AirPlayTests: XCTestCase {
         let final = server.bodies("POST /api/progress").last ?? .null
         XCTAssertEqual(final["position"], 52)
         XCTAssertTrue(final["final"].isTrue)
+    }
+
+    private func serverFilm(_ source: JSON, sound: Int = 0) -> AirPlayFilm {
+        AirPlayFilm([
+            "source": source, "position": 35, "duration": 120, "playing": true, "sound": .number(Double(sound)),
+            "title": "Server film", "line": "", "poster": .null, "progress": ["key": "movie:tt1234567"],
+        ])!
+    }
+
+    private func serverPlay(_ film: AirPlayFilm, _ server: FakeServer) -> AirPlayPlay {
+        AirPlayPlay(film, client: makeClient(server), store: nil, pocketServer: nil,
+                    preferences: Preferences(), texts: phoneTexts(), engine: { TestEngine() })!
+    }
+
+    func testAFilmTheServerNeverPreparedKeepsItsSound() async {
+        let server = FakeServer()
+        server.on("POST /api/playback", ["error": "busy"], status: 503)
+        let play = serverPlay(serverFilm(["sourceId": "s1", "kind": "remote"], sound: 2), server)
+        let starting = Task { await play.start() }
+        await settle()
+        let answer = await play.finish()
+        XCTAssertEqual(answer["sound"], 2)
+        starting.cancel()
+    }
+
+    func testAnAddonSourceTheServerForgotFailsAtOnce() async throws {
+        let server = FakeServer()
+        server.on("POST /api/playback", ["error": "gone"], status: 410)
+        let play = serverPlay(serverFilm(["sourceId": "s1", "kind": "remote"]), server)
+        let starting = Task { await play.start() }
+        try await Task.sleep(for: .seconds(0.5))
+        XCTAssertTrue(play.failed)
+        let answer = await play.finish()
+        XCTAssertTrue(answer["playing"].isTrue, "the page finds the source again and goes on")
+        starting.cancel()
+    }
+
+    func testALibraryFileTheServerForgotIsAskedForAgain() async throws {
+        let server = FakeServer()
+        server.on("POST /api/playback", ["error": "gone"], status: 410)
+        server.on("POST /api/library/source", ["sourceId": "s2", "kind": "library", "playable": true])
+        let play = serverPlay(serverFilm(["sourceId": "s1", "kind": "library", "localPath": "Films/One.mkv"]), server)
+        let starting = Task { await play.start() }
+        try await Task.sleep(for: .seconds(0.5))
+        XCTAssertEqual(server.bodies("POST /api/library/source").first?["path"], "Films/One.mkv")
+        XCTAssertEqual(server.bodies("POST /api/playback").last?["sourceId"], "s2")
+        XCTAssertFalse(play.failed)
+        _ = await play.finish()
+        starting.cancel()
     }
 
     private func readyFilm(playing: Bool) throws -> PocketTitle {

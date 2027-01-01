@@ -38,7 +38,7 @@ public struct PlayOrder {
     }
 
     /// The same play under a new id of its source.
-    func with(_ source: Source) -> PlayOrder {
+    public func with(_ source: Source) -> PlayOrder {
         PlayOrder(source: source, start: start, name: name, line: line, poster: poster, key: key, kind: kind, videoId: videoId, keeper: keeper, episode: episode).with(start: nil, tracks: tracks)
     }
 }

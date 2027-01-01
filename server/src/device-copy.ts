@@ -1,5 +1,5 @@
 import path from "node:path";
-import { pickByLanguage } from "./language.js";
+import { pickByLanguage, stremioLanguage } from "./language.js";
 import type { Mp4Layout } from "./mp4-layout.js";
 import { HEVC_COPY_TAG } from "./init-segment.js";
 import { DOLBY_VISION_UNITS_FILTER } from "./playback.js";
@@ -192,6 +192,9 @@ const audioArgs = (track: Track, output: number, container: Container): string[]
   return [...encoded, `-filter:a:${output}`, "aformat=channel_layouts=5.1", `-b:a:${output}`, `${SURROUND_KBPS}k`];
 };
 
+/** MP4 holds three letters and FFmpeg drops anything else without a word. */
+const languageTag = (language: string): string => `language=${stremioLanguage(language) ?? language}`;
+
 const conversionArgs = (
   info: MediaInfo,
   container: Container,
@@ -208,11 +211,12 @@ const conversionArgs = (
   if (info.video?.codec === "hevc" || dolbyVisionUnits(info)) args.push("-bsf:v", DOLBY_VISION_UNITS_FILTER);
   for (const [output, track] of tracks.entries()) {
     args.push(...audioArgs(track, output, container));
+    if (track.language) args.push(`-metadata:s:a:${output}`, languageTag(track.language));
     if (tracks.length > 1) args.push(`-disposition:a:${output}`, output ? "0" : "default");
   }
   for (const [output, text] of texts.entries()) {
     args.push("-map", `0:s:${text.index}`, "-c:s", `mov_text`);
-    if (text.lang) args.push(`-metadata:s:s:${output}`, `language=${text.lang}`);
+    if (text.lang) args.push(`-metadata:s:s:${output}`, languageTag(text.lang));
     if (text.forced) args.push(`-disposition:s:${output}`, "forced");
   }
   // Sound copied out of a transport stream describes itself only once it flows: a header written before it

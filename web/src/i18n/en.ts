@@ -4115,7 +4115,7 @@ export const en = {
   "airplay.choose": "Choose a television",
   "airplay.chooseHint": "Tap the icon and pick the television from the list. The film starts there by itself.",
   "airplay.continueHere": "Continue here",
-  "airplay.noSubtitles": "Subtitles of a film from the server do not get to the television this way.",
+  "airplay.noSubtitles": "Only subtitles inside a film kept in this device get to the television this way.",
   "airplay.soundStays": "The sound still goes to the television. Pick this device in the list to bring it back.",
   "airplay.failed": "The television did not take the film. It may not reach the server, or it cannot play this format.",
   "airplay.setting": "AirPlay to a television (trial)",

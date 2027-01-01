@@ -4068,7 +4068,7 @@ export const sk: Catalog = {
   "airplay.choose": "Vyberte televíziu",
   "airplay.chooseHint": "Ťuknite na ikonu a vyberte televíziu zo zoznamu. Film sa na nej spustí sám.",
   "airplay.continueHere": "Pokračovať tu",
-  "airplay.noSubtitles": "Titulky filmu zo servera sa touto cestou na televíziu nedostanú.",
+  "airplay.noSubtitles": "Na televíziu sa touto cestou dostanú len titulky, ktoré sú priamo vo filme uloženom v tomto zariadení.",
   "airplay.soundStays": "Zvuk ide stále do televízie. Vrátite ho tak, že v zozname vyberiete toto zariadenie.",
   "airplay.failed": "Televízia film neprijala. Možno sa nedostane k serveru alebo tento formát nevie prehrať.",
   "airplay.setting": "AirPlay na televíziu (na skúšku)",

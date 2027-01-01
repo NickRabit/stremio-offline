@@ -30,7 +30,7 @@ Each claim is one of these three:
 | --- | --- |
 | Films for a trip from a server elsewhere | Electron has only **Save to this device**: a plain file that cannot be resumed and has no page, no position and no next episode |
 | A smaller download | The 0.9.68 disk image is 165 MB. A native one is estimated at 60 to 70 MB ([below](#download-size)) |
-| Apple's own decoding, HDR and picture in picture | The same engine as Safari, so what is fixed for Safari and the iPhone helps here too. AirPlay becomes possible, but not by itself: the web's player has it [switched off everywhere](playback.md#remote-playback) |
+| Apple's own decoding, HDR and picture in picture | The same engine as Safari, so what is fixed for Safari and the iPhone helps here too. AirPlay becomes possible, but not by itself: the web's player has it [switched off everywhere](playback.md#remote-playback), and the app for iPhone and iPad [hands the film to Apple's player](airplay-spec.md) |
 | MKV without conversion, later | [AetherEngine](#5-mkv-and-other-files) runs on macOS and cannot be put into Electron's page |
 | Protected films, perhaps | Safari plays them with FairPlay. Whether the web view inside another app may do it is **not known**: the question got no answer within 3 seconds in a bare test program, which is no proof either way |
 | Fewer security updates to follow | WebKit is updated with macOS. Electron brings its own Chromium, and each release of ours fixes only what it carries |

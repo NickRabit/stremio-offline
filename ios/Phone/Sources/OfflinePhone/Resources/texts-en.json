@@ -139,7 +139,7 @@
 "airplay_choose_hint": "Tap the icon and pick the television from the list. The film starts there by itself.",
 "airplay_continue_here": "Continue here",
 "airplay_failed": "The television did not take the film. It may not reach the server, or it cannot play this format.",
-"airplay_no_subtitles": "Subtitles of a film from the server do not get to the television this way.",
+"airplay_no_subtitles": "Only subtitles inside a film kept in this device get to the television this way.",
 "airplay_other": "Another television over AirPlay",
 "airplay_other_hint": "A television without our app",
 "airplay_setting": "AirPlay to a television (trial)",

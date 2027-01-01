@@ -643,5 +643,8 @@ every device then plays on by itself.
 
 ## Remote playback
 
-AirPlay is currently disabled in the custom player following playback and seek
-regressions. There is no route picker; use the browser or desktop player.
+The app for iPhone and iPad can [send a film to a television over AirPlay](airplay-spec.md), once it is
+turned on in **Settings → Playback**. Apple's own player takes the film for that time.
+
+The web player itself has AirPlay switched off everywhere, following playback and seek
+regressions.

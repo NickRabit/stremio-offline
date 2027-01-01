@@ -139,7 +139,7 @@
 "airplay_choose_hint": "Tocca l’icona e scegli il televisore dall’elenco. Il film parte lì da solo.",
 "airplay_continue_here": "Continua qui",
 "airplay_failed": "Il televisore non ha accettato il film. Forse non raggiunge il server o non riproduce questo formato.",
-"airplay_no_subtitles": "I sottotitoli di un film del server non arrivano al televisore in questo modo.",
+"airplay_no_subtitles": "In questo modo arrivano al televisore solo i sottotitoli contenuti in un film salvato su questo dispositivo.",
 "airplay_other": "Un altro televisore con AirPlay",
 "airplay_other_hint": "Un televisore senza la nostra app",
 "airplay_setting": "AirPlay su un televisore (prova)",
