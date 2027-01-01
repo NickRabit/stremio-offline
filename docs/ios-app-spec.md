@@ -163,7 +163,7 @@ looks the same as online, with only the saved titles in it**, not a separate lis
   When the same account of the same server turns up under another address, the folder of the other one is joined to
   this one, with its films, unsent places, unsent stars and list changes, rules, lists and trip, and `addresses.json` leads both addresses there, also
   without a server. Of the same film saved twice the playable copy stays, and it is the person's own when either of them was. A transfer that began at the other address
-  and stands still for two minutes starts anew at this one. Each address still has its own sign-in. A test
+  and stands still for two minutes, a conversion for fifteen, starts anew at this one when this one answers. Each address still has its own sign-in. A test
   instance (`TEST_INSTANCE=1`) has an identifier of its own, because it runs on a copy of another server's data.
 - The session says `pocket: true`. The web then shows Home, Library, Downloads and the search, and leaves out what needs the server.
 - `PocketKeeper` saves titles: what the pages show of a title, its pictures and subtitles first, then

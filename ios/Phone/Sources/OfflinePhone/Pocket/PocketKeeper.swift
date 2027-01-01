@@ -102,6 +102,8 @@ public enum PocketNews: Sendable {
     static let pause = Duration.seconds(30)
     /// How many steps a transfer from another address may stand still.
     private static let strandedSteps = 24
+    /// A conversion that starts over is silent until it gets back to where it broke, for which the carrier gives it 15 minutes.
+    private static let strandedConversion = 180
     /// Posters of catalogues come from their own addresses and must not stay in a cache of the system.
     private static let pictures: URLSession = {
         let settings = URLSessionConfiguration.ephemeral
@@ -227,27 +229,44 @@ public enum PocketNews: Sendable {
         startAnew(wrong)
     }
 
-    /// A transfer that began at another address of the server waits for that one, and it may not be reachable from here.
-    /// When nothing comes, the film is asked for again at this one. Only the time the app runs counts: what came while it
-    /// slept is told after it wakes.
-    private func watchStranded() {
-        let strange = titles.filter { title in
+    /// On their way from another address of the server.
+    private var strange: [PocketTitle] {
+        titles.filter { title in
             title.state == .loading && active.contains(title.id) && title["from"].text.map { $0 != client.address.base } ?? false
-        }.map(\.id)
-        guard !strange.isEmpty, stranded == nil else { return }
-        let came = received
+        }
+    }
+
+    /// A transfer that began at another address of the server waits for that one, and it may not be reachable from here.
+    /// When nothing comes and this address answers, the film is asked for again here. Only the time the app runs counts:
+    /// what came while it slept is told after it wakes.
+    private func watchStranded() {
+        guard stranded == nil, !strange.isEmpty else { return }
         stranded = Task { [weak self] in
-            for _ in 0..<Self.strandedSteps {
-                guard let step = self?.strandedStep else { return }
+            var still: [String: Int] = [:], came: [String: Int] = [:]
+            while let step = self?.strandedStep {
                 try? await Task.sleep(for: step)
-                if Task.isCancelled { return }
+                guard !Task.isCancelled, let self, !self.retired else { return }
+                let strange = self.strange
+                guard !strange.isEmpty else {
+                    self.stranded = nil
+                    return
+                }
+                for title in strange {
+                    still[title.id] = self.received[title.id] == came[title.id] ? (still[title.id] ?? 0) + 1 : 0
+                    came[title.id] = self.received[title.id]
+                }
+                let stuck = Set(strange.filter { title in
+                    still[title.id] ?? 0 >= (title["converted"].isTrue ? Self.strandedConversion : Self.strandedSteps)
+                }.map(\.id))
+                guard !stuck.isEmpty, !self.onMobile || self.mobileAllowed else { continue }
+                // With nobody here either, the part that came is worth more than another beginning.
+                guard (try? await self.ask("/api/auth/me")) != nil else {
+                    for id in stuck { still[id] = 0 }
+                    continue
+                }
+                guard !Task.isCancelled, !self.retired else { return }
+                self.startAnew(self.strange.filter { stuck.contains($0.id) && self.received[$0.id] == came[$0.id] })
             }
-            guard let self, !self.retired else { return }
-            self.stranded = nil
-            if self.onMobile, !self.mobileAllowed { return }
-            self.startAnew(self.titles.filter { title in
-                strange.contains(title.id) && title.state == .loading && self.active.contains(title.id) && self.received[title.id] == came[title.id]
-            })
         }
     }
 

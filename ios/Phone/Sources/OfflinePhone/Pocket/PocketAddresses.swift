@@ -138,11 +138,12 @@ extension PocketStore {
         let its = { (name: String) -> JSON in
             let file = other.appending(path: name + ".json")
             guard FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) else { return .null }
-            guard let value = (try? Data(contentsOf: file)).flatMap({ try? JSON(data: $0) }) else {
+            guard let bytes = try? Data(contentsOf: file) else {
                 whole = false
                 return .null
             }
-            return value
+            // A damaged one will not get better, and waiting for it would join the folders again at every meeting.
+            return (try? JSON(data: bytes)) ?? .null
         }
         /// Rows told apart by their id; the ones here stay as they are.
         let rows = { (name: String) in

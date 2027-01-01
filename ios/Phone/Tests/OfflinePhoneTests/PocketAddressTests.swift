@@ -262,21 +262,28 @@ final class PocketAddressTests: XCTestCase {
 
     /// The transfer was started from the home address, which cannot be reached from outside.
     func testATransferFromTheOtherAddressThatDoesNotMoveStartsAnew() async throws {
-        for moves in [false, true] {
-            let place = root.appending(path: "\(moves)"), carrier = Carrier()
+        for (moves, converted) in [(false, false), (true, false), (false, true)] {
+            let place = root.appending(path: "\(moves) \(converted)"), carrier = Carrier(), outside = server()
             let home = PocketStore(place, server: Self.home, account: "usr_1"), away = PocketStore(place, server: Self.away, account: "usr_1")
-            let coming = try save("Film.mp4", in: home, state: .loading)
+            let coming = try save("Film.mp4", in: home, state: .loading, ["converted": .bool(converted)])
             carrier.running = [coming.id: false]
             await meet(Self.home, home, server(), carrier).retire()
-            let keeper = PocketKeeper(makeClient(server(), address: Address(Self.away)!), away, carrier: carrier, look: { _ in nil }, room: { 0 })
+            let keeper = PocketKeeper(makeClient(outside, address: Address(Self.away)!), away, carrier: carrier, look: { _ in nil }, room: { 0 })
             keeper.strandedStep = .milliseconds(5)
             await keeper.meet()
             XCTAssertEqual(carrier.stopped, [])
             if moves {
-                carrier.told?(coming.id, .received(10, of: 100))
-                try await Task.sleep(for: .milliseconds(400))
+                let coming = Task { for bytes in 1...60 { carrier.told?(coming.id, .received(bytes, of: 100)); try? await Task.sleep(for: .milliseconds(8)) } }
+                await coming.value
                 XCTAssertEqual(carrier.stopped, [], "it goes on by itself")
+            } else if converted {
+                try await Task.sleep(for: .milliseconds(300))
+                XCTAssertEqual(carrier.stopped, [], "a conversion is silent for longer")
             } else {
+                outside.fail("GET /api/auth/me")
+                try await Task.sleep(for: .milliseconds(400))
+                XCTAssertEqual(carrier.stopped, [], "nobody answers here either, so what came is kept")
+                outside.on("GET /api/auth/me", ["id": "usr_1", "username": "ada", "serverId": "srv-1"])
                 await until("called off") { carrier.stopped.contains(coming.id) }
             }
             keeper.retire()
