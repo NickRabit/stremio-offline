@@ -25,6 +25,8 @@ public final class SteadyEngine: Engine {
     var wantsTexts: () -> Bool = { true }
     /// The television does not show the film with subtitles; `sure` when it had the film ready. True when somebody else opens it another way.
     var refusedTexts: (_ sure: Bool) -> Bool = { _ in false }
+    /// How many seconds of this stream the server has handed out.
+    var delivered: () async -> Double = { 0 }
     var textsRefused = false
     /// Another stream is being prepared, so what happens to this one does not matter any more.
     private var replaced = false
@@ -67,6 +69,8 @@ public final class SteadyEngine: Engine {
     /// A television may first have to switch itself to HDR.
     private static let refusedFor = 8.0
     private static let unreadyFor = 15.0
+    /// So much of the film is enough to start with.
+    private static let plenty = 5.0
 
     public init(_ inner: any Engine, file: @escaping (URL) -> URL?, clock: @escaping () -> Double, wait: @escaping (Double) async -> Void) {
         (self.inner, self.file, self.clock, self.wait) = (inner, file, clock, wait)
@@ -271,7 +275,7 @@ public final class SteadyEngine: Engine {
     }
 
     /// A television that refuses an HDR picture says nothing about it. The film only never starts to move.
-    private func looksRefused() -> Bool {
+    private func looksRefused() async -> Bool {
         guard isAway, wanted, isHDR(), let address, file(address) == nil else {
             stood = nil
             return false
@@ -284,7 +288,13 @@ public final class SteadyEngine: Engine {
         // The film may begin a little beside the place asked for, which is no movement yet.
         if abs(place - known.place) > 1 { stood?.since = .infinity }
         if known.ready == nil, inner.isReady { stood?.ready = now }
-        return now - (stood?.since ?? now) >= Self.unreadyFor || stood?.since != .infinity && now - (stood?.ready ?? now) >= Self.refusedFor
+        let waited = now - (stood?.since ?? now)
+        if waited >= Self.unreadyFor || stood?.since != .infinity && now - (stood?.ready ?? now) >= Self.refusedFor { return true }
+        // Not ready, though it has enough to start with: the server is not what holds it.
+        guard waited >= Self.refusedFor, await delivered() >= Self.plenty, stood != nil, stood?.since != .infinity, !replaced, !closed,
+              abs((inner.place ?? currentPlace) - known.place) <= 1 else { return false }
+        stood?.ready = known.since
+        return true
     }
 
     /// First without the subtitles, whose list has to name HDR. Then the server makes an ordinary picture of it.
@@ -354,7 +364,8 @@ public final class SteadyEngine: Engine {
                 await wait(1)
                 guard !Task.isCancelled, !closed, opening == mine else { return }
                 if replaced { continue }
-                if looksRefused() {
+                if await looksRefused() {
+                    guard opening == mine else { return }
                     takeRefusal()
                     continue
                 }

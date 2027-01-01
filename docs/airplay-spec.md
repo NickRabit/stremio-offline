@@ -138,9 +138,9 @@ server puts them there.
 - A file the television plays as it is stays that way while no subtitles are shown. Choosing some prepares the film again
   at the same place.
 - HDR has to be announced in such a list, and Apple's player then refuses it on a screen without HDR. An Apple TV says
-  nothing of it: the phone only sees that the film never starts to move. After 8 seconds (15 while it is not ready) the
+  nothing of it: the phone only sees that the film never starts to move. After 8 seconds (15 while it is not ready and has not taken 5 seconds of the film) the
   app asks the server to start again with `ordinaryPicture`: 1080p H.264 with its colours converted, which can have
-  subtitles. The television is remembered until the app ends, and the refused list is never offered to it again, because
+  subtitles. The television is remembered for a day, when it refuses again for 30 days, and the refused list is never offered to it again, because
   a second try made the Apple TV let go of AirPlay. With subtitles off the film goes in HDR, as the list of the picture
   alone. That list is also used when the server cannot convert: it needs FFmpeg 9 and does not do it on full VAAPI.
   No way is known to show subtitles over the HDR picture itself on such a screen. A progressive MP4 with its own text

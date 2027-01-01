@@ -2778,6 +2778,7 @@ test("the lead cap suspends at the high mark, resumes at the low mark, and stops
   await produce(362);
   assert.equal(await suspended, "SIGSTOP");
   assert.equal(manager.status(session.id).conversion, "running");
+  assert.equal(manager.status(session.id).fetched, 2);
   assert.equal(await manager.usableFallback(session), true, "a suspended process is still a usable fallback");
   assert.equal(session.suspendedSince !== undefined, true);
 

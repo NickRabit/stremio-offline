@@ -295,6 +295,8 @@ export interface PlaybackStatus {
   acceleration: boolean;
   /** The server falls behind over reading a large picture, which a lower quality leaves as costly. */
   tooHeavy?: boolean;
+  /** How many seconds of the current conversion the player has taken. */
+  fetched?: number;
 }
 
 export function shortConversion(reached: number | undefined, expected: number | undefined): boolean {
@@ -1390,9 +1392,10 @@ export class PlaybackManager {
     const acceleration = this.hasAcceleration();
     if (session.mode === "direct") return { generation: session.generation, conversion: "direct", acceleration };
     const ending = session.ending?.generation === session.generation ? session.ending : undefined;
-    if (!ending) return { generation: session.generation, conversion: "running", acceleration, ...(this.tooHeavy(session) ? { tooHeavy: true } : {}) };
+    const fetched = session.ledger?.generations.get(session.generation)?.fetchedSeconds;
+    if (!ending) return { generation: session.generation, conversion: "running", acceleration, ...(fetched === undefined ? {} : { fetched }), ...(this.tooHeavy(session) ? { tooHeavy: true } : {}) };
     if (ending.failed) return { generation: session.generation, conversion: "failed", reached: ending.reached, acceleration };
-    if (!ending.short) return { generation: session.generation, conversion: "complete", acceleration };
+    if (!ending.short) return { generation: session.generation, conversion: "complete", acceleration, ...(fetched === undefined ? {} : { fetched }) };
     return { generation: session.generation, conversion: "short", reached: ending.reached, acceleration };
   }
 

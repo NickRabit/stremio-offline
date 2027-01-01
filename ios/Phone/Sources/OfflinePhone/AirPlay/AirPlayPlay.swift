@@ -44,8 +44,10 @@ public final class AirPlayPlay: Identifiable {
     @ObservationIgnored private var televisions: Set<String> = []
     /// The film is sent in ordinary colours, because this television takes no HDR with subtitles.
     public private(set) var isOrdinary = false
-    /// Televisions without HDR, which take an HDR film only without subtitles. Known until the app ends.
-    @ObservationIgnored private static var flat: Set<String> = []
+    /// Televisions without HDR, which take an HDR film only without subtitles, and until when that is believed.
+    private static let flatKey = "airplayWithoutHDR"
+    /// An Apple TV may move to another screen, and a slow one may look the same once. Found again, it holds for longer.
+    private static let (firstFlat, againFlat) = (24 * 3600.0, 30 * 24 * 3600.0)
     /// Those that only may be such, because the film never got ready on them. Known for this film.
     @ObservationIgnored private var perhapsFlat: Set<String> = []
     /// The server tried to make an ordinary picture and could not.
@@ -175,6 +177,10 @@ public final class AirPlayPlay: Identifiable {
         }
         steady.isHDR = { [weak player] in player?.descriptor["playing"]["hdr"].text != nil }
         steady.wantsTexts = { [weak self] in self?.wanted != nil }
+        steady.delivered = { [weak player] in
+            guard film.saved == nil, let id = player?.descriptor["id"].text else { return 0 }
+            return (try? await client.json("/api/playback/\(id)/status", timeout: 3))?["fetched"].double ?? 0
+        }
         steady.refusedTexts = { [weak self] sure in self?.refusedWithSubtitles(sure: sure) ?? false }
         (made as? SystemEngine)?.refusedTexts = { [weak steady] in steady?.heardRefusal() ?? false }
         // The server may have forgotten the source while the film stood. Only the page can look an addon's source up again.
@@ -298,8 +304,18 @@ public final class AirPlayPlay: Identifiable {
         player.also["ordinaryPicture"] = false
     }
 
+    static func isKnownFlat(_ name: String, now: Date = Date()) -> Bool {
+        (UserDefaults.standard.dictionary(forKey: flatKey)?[name] as? Double).map { now.timeIntervalSince1970 < $0 } ?? false
+    }
+
+    static func rememberFlat(_ name: String, now: Date = Date()) {
+        var all = UserDefaults.standard.dictionary(forKey: flatKey) ?? [:]
+        all[name] = now.timeIntervalSince1970 + (all[name] == nil ? firstFlat : againFlat)
+        UserDefaults.standard.set(all, forKey: flatKey)
+    }
+
     private func isFlat(_ name: String?) -> Bool {
-        name.map { Self.flat.contains($0) || perhapsFlat.contains($0) } ?? false
+        name.map { Self.isKnownFlat($0) || perhapsFlat.contains($0) } ?? false
     }
 
     /// Another television may take what the last one refused, and the other way round.
@@ -313,7 +329,7 @@ public final class AirPlayPlay: Identifiable {
     @discardableResult
     func refusedWithSubtitles(sure: Bool = true) -> Bool {
         guard let name = airPlayName else { return false }
-        if sure { Self.flat.insert(name) } else { perhapsFlat.insert(name) }
+        if sure { Self.rememberFlat(name) } else { perhapsFlat.insert(name) }
         return fitPicture()
     }
 

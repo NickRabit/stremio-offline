@@ -160,6 +160,42 @@ final class AirPlayTests: XCTestCase {
         }
     }
 
+    func testATelevisionThatNeverGetsReadyIsRecognisedSoonerWhenTheServerIsNotToBlame() async {
+        let list = URL(string: "http://home/p/1/texts.m3u8?airplay=x")!
+        for (given, expected) in [(18.0, 8), (0.0, 15)] {
+            let time = TestClock(), waiter = TestWaiter(time), inner = TestEngine()
+            inner.announces = false
+            inner.isReady = false
+            let steady = SteadyEngine(inner, file: { _ in nil }, clock: { time.now }, wait: { await waiter.wait($0) })
+            var verdicts: [Bool] = [], at = 0
+            steady.isHDR = { true }
+            steady.delivered = { given }
+            steady.refusedTexts = { verdicts.append($0); return true }
+            steady.open(list, cookies: [], at: 12, sound: nil, playing: true, picture: true)
+            steady.isAway = true
+            await settle()
+            for second in 1...17 where verdicts.isEmpty {
+                await waiter.advance(1)
+                await settle()
+                at = second
+            }
+            XCTAssertEqual(verdicts, [given > 0])
+            XCTAssertTrue((expected...expected + 1).contains(at), "\(at) s, expected \(expected)")
+            steady.close()
+        }
+    }
+
+    func testATelevisionWithoutHDRIsRememberedForADayAndThenForAMonth() {
+        let name = "Flat \(UUID())", now = Date(), day = 24 * 3600.0
+        XCTAssertFalse(AirPlayPlay.isKnownFlat(name, now: now))
+        AirPlayPlay.rememberFlat(name, now: now)
+        XCTAssertTrue(AirPlayPlay.isKnownFlat(name, now: now + day / 2))
+        XCTAssertFalse(AirPlayPlay.isKnownFlat(name, now: now + day * 2))
+        AirPlayPlay.rememberFlat(name, now: now + day * 2)
+        XCTAssertTrue(AirPlayPlay.isKnownFlat(name, now: now + day * 20))
+        XCTAssertFalse(AirPlayPlay.isKnownFlat(name, now: now + day * 40))
+    }
+
     /// The owner's Apple TV let go of AirPlay when subtitles were chosen again on a film it had refused with them.
     func testSubtitlesOnATelevisionWithoutHDRComeWithAnOrdinaryPicture() async throws {
         let server = FakeServer()
