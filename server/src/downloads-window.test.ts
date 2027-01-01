@@ -42,7 +42,7 @@ test("a single-stream transfer paused by the window resumes by Range", async () 
   const clock = { value: windowAt(1) };
   const window = { start: "01:00", end: "07:00" };
   const { directory, queue, downloads } = await tempQueue(windowHooks(clock, () => window));
-  const { server, port, requests } = await rangeServer({ total: 8 * MB });
+  const { server, port, requests } = await rangeServer({ total: 8 * MB, holdFirstBody: true });
   try {
     const job = await queue.add("Scheduled", { url: `http://127.0.0.1:${port}/film.mkv` });
     await waitFor(queue, () => queue.get(job.id)?.received! > 256 * 1024, 30_000);
@@ -63,7 +63,7 @@ test("a single-stream transfer paused by the window resumes by Range", async () 
     await waitFor(queue, () => queue.get(job.id)?.status === "completed", 30_000);
     const resumed = requests().slice(before).find((range) => range.startsWith("bytes="));
     assert.ok(resumed, `the resumed transfer should ask for a range: ${requests().slice(before).join(", ")}`);
-    assert.ok(Number(/^bytes=(\d+)-/.exec(resumed!)?.[1]) > 0);
+    assert.equal(Number(/^bytes=(\d+)-/.exec(resumed!)?.[1]), partialSize);
   } finally {
     await queue.stop();
     server.close();
@@ -75,7 +75,7 @@ test("a rule-picked transfer paused by the window resumes by Range instead of fr
   const clock = { value: windowAt(12) };
   const window = { start: "01:00", end: "07:00" };
   const { directory, queue, downloads } = await tempQueue(windowHooks(clock, () => window));
-  const { server, port, requests } = await rangeServer({ total: 8 * MB });
+  const { server, port, requests } = await rangeServer({ total: 8 * MB, holdFirstBody: true });
   try {
     const job = await queue.add("Rule picked", { url: `http://127.0.0.1:${port}/film.mkv` });
     const stored = (queue as unknown as { jobs: DownloadJob[] }).jobs.find((item) => item.id === job.id)!;
@@ -97,7 +97,7 @@ test("a rule-picked transfer paused by the window resumes by Range instead of fr
     await waitFor(queue, () => queue.get(job.id)?.status === "completed", 30_000);
     const resumed = requests().slice(before).find((range) => range.startsWith("bytes="));
     assert.ok(resumed, `the resumed transfer should ask for a range: ${requests().slice(before).join(", ")}`);
-    assert.ok(Number(/^bytes=(\d+)-/.exec(resumed!)?.[1]) > 0, `the transfer restarted from zero: ${resumed}`);
+    assert.equal(Number(/^bytes=(\d+)-/.exec(resumed!)?.[1]), partialSize);
   } finally {
     await queue.stop();
     server.close();
@@ -141,7 +141,7 @@ test("a person's pause remains theirs when the window closes and opens", async (
   const clock = { value: windowAt(3) };
   const window = { start: "01:00", end: "07:00" };
   const { directory, queue } = await tempQueue(windowHooks(clock, () => window));
-  const { server, port } = await rangeServer({ total: 8 * MB });
+  const { server, port } = await rangeServer({ total: 8 * MB, holdFirstBody: true });
   try {
     const job = await queue.add("Personal pause", { url: `http://127.0.0.1:${port}/film.mkv` });
     await waitFor(queue, () => queue.get(job.id)?.received! > 128 * 1024, 30_000);
@@ -184,7 +184,7 @@ test("Download now releases an aborted scheduled transfer and keeps it exempt", 
   const clock = { value: windowAt(1) };
   const window = { start: "01:00", end: "07:00" };
   const { directory, queue } = await tempQueue(windowHooks(clock, () => window));
-  const { server, port } = await rangeServer({ total: 8 * MB });
+  const { server, port } = await rangeServer({ total: 8 * MB, holdFirstBody: true });
   try {
     const job = await queue.add("Scheduled now", { url: `http://127.0.0.1:${port}/film.mkv` });
     await waitFor(queue, () => queue.get(job.id)?.received! > 128 * 1024, 30_000);
@@ -226,7 +226,7 @@ test("removing the window while an aborted transfer settles releases it without 
   const clock = { value: windowAt(1) };
   let window: { start: string; end: string } | undefined = { start: "01:00", end: "07:00" };
   const { directory, queue } = await tempQueue(windowHooks(clock, () => window));
-  const { server, port } = await rangeServer({ total: 8 * MB });
+  const { server, port } = await rangeServer({ total: 8 * MB, holdFirstBody: true });
   try {
     const job = await queue.add("Window race", { url: `http://127.0.0.1:${port}/film.mkv` });
     await waitFor(queue, () => queue.get(job.id)?.received! > 128 * 1024, 30_000);
@@ -256,7 +256,7 @@ test("resuming a job the window paused while its transfer settles does not count
     ...windowHooks(clock, () => window),
     libraryState: async () => { await hold; return undefined; },
   });
-  const { server, port } = await rangeServer({ total: 8 * MB });
+  const { server, port } = await rangeServer({ total: 8 * MB, holdFirstBody: true });
   try {
     const job = await queue.add("Resume race", { url: `http://127.0.0.1:${port}/film.mkv` });
     await waitFor(queue, () => queue.get(job.id)?.received! > 128 * 1024, 30_000);
