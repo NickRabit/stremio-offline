@@ -23,6 +23,8 @@ export interface ConversionStart {
   released(): void;
   /** The copy came out longer than promised, so the next one needs a longer promise. */
   outgrown(): void;
+  /** FFmpeg wrote what no player reads on, and would do so again. */
+  broken(): void;
 }
 
 interface Reader {
@@ -55,7 +57,10 @@ class Conversion {
     this.child.stderr?.on("data", (chunk) => { this.error = `${this.error}${String(chunk)}`.slice(-2000); });
     this.child.stdout?.on("data", (chunk: Buffer) => {
       this.lastOutputAt = Date.now();
-      if (!this.over && this.boxes.broken(chunk)) return this.fail(BROKEN_COPY);
+      if (!this.over && this.boxes.broken(chunk)) {
+        this.start.broken();
+        return this.fail(BROKEN_COPY);
+      }
       this.take(this.header.push(chunk));
     });
     this.child.once("error", () => this.fail(this.error || "FFmpeg could not be started."));
