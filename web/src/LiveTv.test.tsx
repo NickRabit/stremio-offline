@@ -41,12 +41,12 @@ const rows = () => [...document.querySelectorAll<HTMLButtonElement>(".live-tv-ro
 const remote = () => document.querySelector(".live-tv-remote");
 const bar = () => document.querySelector(".live-tv-bar");
 
-function Sender({ request }: { request: TvRequest }) {
+function Sender({ request, other, always }: { request: TvRequest; other?: () => void; always?: boolean }) {
   const tv = useLiveTv();
-  return tv.available ? <button onClick={() => void tv.play(request).then((taken) => answers.push(taken))}>send</button> : null;
+  return tv.available || always ? <button onClick={() => void tv.play(request, other).then((taken) => answers.push(taken))}>send</button> : null;
 }
-const mount = async (request: TvRequest = movie, over: { account?: string; enabled?: boolean } = {}) => {
-  await act(async () => { root.render(<LiveTvProvider account={over.account ?? "owner"} enabled={over.enabled ?? true}><Sender request={request}/></LiveTvProvider>); });
+const mount = async (request: TvRequest = movie, over: { account?: string; enabled?: boolean } = {}, other?: () => void, always = false) => {
+  await act(async () => { root.render(<LiveTvProvider account={over.account ?? "owner"} enabled={over.enabled ?? true}><Sender request={request} other={other} always={always}/></LiveTvProvider>); });
   await flush();
 };
 const openPicker = async (request?: TvRequest) => { await mount(request); await click(button("send")); };
@@ -118,6 +118,49 @@ describe("Play on TV", () => {
     expect(rows().map((row) => [row.querySelector("strong")!.textContent, row.disabled])).toEqual([["Living room", false], ["Bedroom", true]]);
     expect(rows()[1]!.textContent).toContain("Open Stremio Offline on this TV");
     expect(document.body.textContent).toContain("Play from the phone");
+  });
+
+  it("offers the AirPlay row only to a caller that supplies one", async () => {
+    await openPicker();
+    expect(rows().map((row) => row.querySelector("strong")!.textContent)).not.toContain("Another television over AirPlay");
+    targets = [];
+    const other = vi.fn();
+    await mount(movie, {}, other, true);
+    await click(button("send"));
+    const row = rows().find((entry) => entry.textContent?.includes("Another television over AirPlay"));
+    expect(row?.disabled).toBe(false);
+  });
+
+  it("keeps the AirPlay row while the television list loads or fails", async () => {
+    const answering = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((input, init) => {
+      const path = new URL(String(input), "http://localhost").pathname;
+      return path === "/api/live/targets" ? Promise.resolve(json({ error: "offline" }, 502)) : answering(input, init);
+    });
+    await mount(movie, {}, vi.fn(), true);
+    await click(button("send"));
+    expect(rows().some((row) => row.textContent?.includes("Another television over AirPlay"))).toBe(true);
+    vi.mocked(fetch).mockImplementation((input, init) => {
+      const path = new URL(String(input), "http://localhost").pathname;
+      return path === "/api/live/targets" ? new Promise<Response>(() => undefined) : answering(input, init);
+    });
+    await mount(movie, {}, vi.fn(), true);
+    await click(button("send"));
+    expect(rows().some((row) => row.textContent?.includes("Another television over AirPlay"))).toBe(true);
+  });
+
+  it("closes the dialog and resolves false before choosing AirPlay", async () => {
+    const order: string[] = [];
+    const other = vi.fn(() => {
+      order.push(document.querySelector(".live-tv-card") ? "open" : "closed");
+    });
+    await mount(movie, {}, other);
+    await click(button("send"));
+    const row = rows().find((entry) => entry.textContent?.includes("Another television over AirPlay"))!;
+    await click(row);
+    const result = await Promise.resolve(answers[0]);
+    expect(result).toBe(false);
+    expect(order).toEqual(["closed"]);
   });
 
   it("sends the title and opens the remote", async () => {

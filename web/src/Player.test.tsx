@@ -5527,6 +5527,270 @@ describe("Player handing over to a television", () => {
   });
 });
 
+describe("Player handing a film to AirPlay", () => {
+  type Film = {
+    saved: string | null;
+    source: Record<string, unknown> | null;
+    position: number;
+    duration: number;
+    playing: boolean;
+    sound: number;
+    subtitle: string | null;
+    title: string;
+    line: string;
+    poster: string | null;
+    progress: Record<string, unknown> | null;
+  };
+  let films: Film[];
+  let sent: Array<Record<string, unknown>>;
+  let reply: (answer: unknown) => void;
+  let refused: boolean;
+  const deferred = () => {
+    let resolve!: (answer: unknown) => void;
+    const promise = new Promise<unknown>((done) => { resolve = done; });
+    return { promise, resolve };
+  };
+  const answer = async (value: unknown) => {
+    await act(async () => { reply(value); await Promise.resolve(); });
+    await settle();
+  };
+  const mount = async (over: Partial<Parameters<typeof Player>[0]> = {}, television = false) => {
+    const value = props({ progressKey: "movie:tt1", ...over });
+    await act(async () => {
+      root.render(<LiveTvProvider account="owner" enabled={television}><Player {...value}/></LiveTvProvider>);
+    });
+    await settle();
+    return value;
+  };
+  const at = async (seconds: number) => {
+    const video = host.querySelector<HTMLVideoElement>("video")!;
+    await act(async () => {
+      video.currentTime = seconds;
+      video.dispatchEvent(new Event("timeupdate", { bubbles: true }));
+    });
+  };
+  const airPlayApp = (onFilm?: (film: Film) => Promise<unknown>) => {
+    films = [];
+    const postMessage = vi.fn((message: Record<string, unknown>) => {
+      if ("ask" in message) return Promise.resolve({ on: true });
+      if ("allow" in message) return Promise.resolve({ on: message.allow });
+      const film = message.film as Film;
+      films.push(film);
+      if (onFilm) return onFilm(film);
+      const next = deferred();
+      reply = next.resolve;
+      return next.promise;
+    });
+    vi.stubGlobal("webkit", { messageHandlers: { stremioAirPlay: { postMessage } } });
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("StremioOfflinePhone/1");
+    window.stremioOfflineApp = { airPlay: true };
+    return postMessage;
+  };
+  afterEach(() => { delete window.stremioOfflineApp; });
+
+  it("shows no AirPlay button in a browser without a television", async () => {
+    await mount();
+    expect(host.querySelector(".player-tv-toggle")).toBeNull();
+  });
+
+  it("hands a saved film over in one tap, without deleting its playback", async () => {
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play");
+    airPlayApp();
+    sessionShape = {
+      id: "--this-device--pocket-film",
+      audioTracks: [{ index: 0, codec: "aac", language: "en" }, { index: 1, codec: "aac", language: "cs" }],
+      audioTrack: 0,
+    };
+    await mount({
+      stream: ownFile({ localPath: "--this-device--/Films/One.mkv", sourceId: "--this-device--/Films/One.mkv", addonKey: "local" }),
+      progressKey: "file:--this-device--/Films/One.mkv",
+      progressPoster: "/one.jpg",
+      progressAddonKey: "local",
+    });
+    await at(42);
+    await click(host.querySelector(".player-tv-toggle")!);
+    expect(document.querySelector(".live-tv-card")).toBeNull();
+    expect(films).toEqual([{
+      saved: "--this-device--pocket-film",
+      source: null,
+      position: 42,
+      duration: 3600,
+      playing: true,
+      sound: 0,
+      subtitle: null,
+      title: "One",
+      line: "",
+      poster: "/one.jpg",
+      progress: {
+        key: "file:--this-device--/Films/One.mkv",
+        path: "--this-device--/Films/One.mkv",
+        poster: "/one.jpg",
+        addonKey: "local",
+      },
+    }]);
+    expect(vi.mocked(fetch).mock.calls.some(([input, init]) =>
+      String(input).includes("/api/playback/") && init?.method === "DELETE")).toBe(false);
+    play.mockClear();
+    await answer({ position: 120, playing: true, sound: 1, ended: false });
+    expect(host.querySelector("video")!.currentTime).toBe(120);
+    expect(play).toHaveBeenCalled();
+    await openSettings();
+    expect(host.querySelector<HTMLSelectElement>('select[aria-label="Audio track"]')!.value).toBe("1");
+  });
+
+  it("names an embedded add-on subtitle for a saved film and omits shuffled progress", async () => {
+    airPlayApp();
+    sessionShape = { id: "--this-device--pocket-film" };
+    await mount({
+      stream: ownFile({ localPath: "--this-device--/Films/One.mkv" }),
+      subtitles: [{ subtitleId: "embedded-cs", lang: "cs", embedded: true }],
+      subtitleLanguage: "cs",
+      shuffle: true,
+    });
+    await at(42);
+    await openSettings();
+    await act(async () => {
+      const select = host.querySelector<HTMLSelectElement>('select[aria-label="Subtitles"]')!;
+      select.value = "addon:0";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await settle();
+    await click(host.querySelector(".player-tv-toggle")!);
+    expect(films[0]).toMatchObject({ subtitle: "cs", progress: null });
+  });
+
+  it("puts the AirPlay row in the television dialog and hands the film over from it", async () => {
+    airPlayApp();
+    const inner = globalThis.fetch as typeof fetch;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), "http://localhost").pathname;
+      if (path === "/api/live/targets") return Promise.resolve(json({ targets: [{ id: "tv-1", name: "Living room", reachable: true, playing: null }] }));
+      if (path === "/api/live") return new Promise<Response>(() => undefined);
+      return inner(input, init);
+    }));
+    await mount({ stream: addonRow({ stableKey: "cinema" }), tvTitle: { kind: "title", type: "movie", id: "tt1" } }, true);
+    await at(42);
+    await click(host.querySelector(".player-tv-toggle")!);
+    const row = [...document.querySelectorAll<HTMLButtonElement>(".live-tv-row")]
+      .find((button) => button.textContent?.includes("Another television over AirPlay"));
+    expect(row).toBeDefined();
+    await click(row!);
+    expect(films[0]).toMatchObject({ position: 42, playing: true, source: { sourceId: "addon-1", stableKey: "cinema" } });
+  });
+
+  it("releases a library film, looks up its fresh id and resumes there through Play", async () => {
+    airPlayApp();
+    const order: string[] = [];
+    const inner = globalThis.fetch as typeof fetch;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), "http://localhost").pathname;
+      if (path === "/api/library/source" && init?.method === "POST") {
+        order.push("source");
+        return Promise.resolve(json(ownFile({ sourceId: "fresh-library-id" })));
+      }
+      if (path === "/api/playback/sess1" && init?.method === "DELETE") order.push("stop");
+      return inner(input, init);
+    }));
+    await mount({ stream: ownFile() });
+    await at(42);
+    await click(host.querySelector(".player-tv-toggle")!);
+    expect(order).toEqual(["stop", "source"]);
+    expect(films[0]).toMatchObject({
+      saved: null,
+      source: { sourceId: "fresh-library-id", kind: "library", localPath: "Films/One.mkv" },
+    });
+    await answer({ position: 200, playing: false, sound: 0, ended: false });
+    seekGone = true;
+    await click(host.querySelector(".play-toggle")!);
+    await settle();
+    expect(playbackPosts.at(-1)).toMatchObject({ time: 200 });
+  });
+
+  it("stays paused and usable after a refusal", async () => {
+    airPlayApp(async () => { throw new Error("refused"); });
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play");
+    sessionShape = { id: "--this-device--pocket-film" };
+    await mount({ stream: ownFile({ localPath: "--this-device--/Films/One.mkv" }) });
+    await at(42);
+    await click(host.querySelector(".player-tv-toggle")!);
+    expect(host.querySelector(".player-error")?.textContent).toContain(en["airplay.failed"]);
+    expect(host.querySelector(".play-toggle")?.getAttribute("aria-label")).toBe("Play");
+    play.mockClear();
+    await click(host.querySelector(".play-toggle")!);
+    expect(play).toHaveBeenCalled();
+  });
+
+  it("closes on a finished film without writing the old place again", async () => {
+    airPlayApp();
+    const onClose = vi.fn();
+    sessionShape = { id: "--this-device--pocket-film" };
+    await mount({ stream: ownFile({ localPath: "--this-device--/Films/One.mkv" }), onClose });
+    await at(42);
+    await click(host.querySelector(".player-tv-toggle")!);
+    expect(films).toHaveLength(1);
+    progressPosts = [];
+    await answer({ position: 3500, playing: false, sound: 0, ended: true });
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(progressPosts).toEqual([]);
+  });
+
+  it("names what the place is kept under even in the first seconds", async () => {
+    airPlayApp();
+    sessionShape = { id: "--this-device--pocket-film" };
+    await mount({ stream: ownFile({ localPath: "--this-device--/Films/One.mkv" }) });
+    await at(2);
+    await click(host.querySelector(".player-tv-toggle")!);
+    expect(films[0]).toMatchObject({ position: 2, progress: { key: "movie:tt1" } });
+  });
+
+  it("tells the page behind it that the television saved a place", async () => {
+    airPlayApp();
+    const onProgressSaved = vi.fn();
+    sessionShape = { id: "--this-device--pocket-film" };
+    await mount({ stream: ownFile({ localPath: "--this-device--/Films/One.mkv" }), onProgressSaved });
+    await at(42);
+    await click(host.querySelector(".player-tv-toggle")!);
+    onProgressSaved.mockClear();
+    await answer({ position: 3500, playing: false, sound: 0, ended: true });
+    expect(onProgressSaved).toHaveBeenCalledWith("movie:tt1");
+  });
+
+  it("stops the film when the phone's own controls start it meanwhile", async () => {
+    airPlayApp();
+    await mount({ stream: ownFile() });
+    await at(42);
+    await click(host.querySelector(".player-tv-toggle")!);
+    const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockClear();
+    const starts = playbackPosts.length;
+    await act(async () => { host.querySelector("video")!.dispatchEvent(new Event("play", { bubbles: true })); });
+    await settle();
+    expect(pause).toHaveBeenCalled();
+    expect(playbackPosts).toHaveLength(starts);
+  });
+
+  it("ignores Play and saves nothing while out, including after unmount", async () => {
+    airPlayApp();
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play");
+    const onClose = vi.fn();
+    sessionShape = { id: "--this-device--pocket-film" };
+    await mount({ stream: ownFile({ localPath: "--this-device--/Films/One.mkv" }), onClose });
+    await at(42);
+    await click(host.querySelector(".player-tv-toggle")!);
+    progressPosts = [];
+    play.mockClear();
+    await click(host.querySelector(".play-toggle")!);
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true }));
+    });
+    expect(play).not.toHaveBeenCalled();
+    act(() => root.unmount());
+    await settle();
+    expect(progressPosts).toEqual([]);
+    await answer({ position: 900, playing: true, sound: 0, ended: false });
+    expect(onClose).not.toHaveBeenCalled();
+  });
+});
+
 describe("Player chapters, segments and next episode", () => {
   const videoAt = async (seconds: number) => {
     const video = host.querySelector<HTMLVideoElement>("video")!;

@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Check, ChevronRight, Pause, Play, RotateCcw, RotateCw, SkipForward, Square, Tv, X } from "lucide-react";
+import { Airplay, Check, ChevronRight, Pause, Play, RotateCcw, RotateCw, SkipForward, Square, Tv, X } from "lucide-react";
 import { api, ApiError, describeError } from "./api";
 import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
@@ -13,7 +13,7 @@ interface LiveTvValue {
   /** The account is open on a television, so sending there makes sense. */
   available: boolean;
   /** Asks which television and sends the title there. True once a television took it. */
-  play(request: TvRequest): Promise<boolean>;
+  play(request: TvRequest, other?: () => void): Promise<boolean>;
   want(): void;
 }
 
@@ -49,7 +49,7 @@ const keepRemote = (followed: Followed | null) => {
 export function LiveTvProvider({ account, enabled, children }: { account: string; enabled: boolean; children: ReactNode }) {
   const [televisions, setTelevisions] = useState<LiveTelevision[]>([]);
   const readAt = useRef(-Infinity);
-  const [asked, setAsked] = useState<{ request: TvRequest; done: (taken: boolean) => void } | null>(null);
+  const [asked, setAsked] = useState<{ request: TvRequest; done: (taken: boolean) => void; other?: () => void } | null>(null);
   const [followed, setFollowed] = useState<Followed | null>(null);
   const [remoteOpen, setRemoteOpen] = useState(false);
 
@@ -78,7 +78,7 @@ export function LiveTvProvider({ account, enabled, children }: { account: string
     });
     read();
   }, [account, enabled]);
-  const play = useCallback((request: TvRequest) => new Promise<boolean>((done) => setAsked({ request, done })), []);
+  const play = useCallback((request: TvRequest, other?: () => void) => new Promise<boolean>((done) => setAsked({ request, done, other })), []);
   const available = enabled && televisions.length > 0;
   const value = useMemo(() => ({ available, play, want }), [available, play, want]);
 
@@ -90,10 +90,16 @@ export function LiveTvProvider({ account, enabled, children }: { account: string
   }, [account]);
   const forget = useCallback(() => { keepRemote(null); setFollowed(null); setRemoteOpen(false); }, []);
   const finish = (taken: boolean) => { asked?.done(taken); setAsked(null); };
+  const chooseOther = () => {
+    const other = asked?.other;
+    finish(false);
+    if (other) void Promise.resolve().then(other);
+  };
 
   return <LiveTvContext.Provider value={value}>
     {children}
     {asked && <TvPicker request={asked.request} onClose={() => finish(false)}
+      onOther={asked.other ? chooseOther : undefined}
       onSent={(television) => { finish(true); follow(television, true); }}
       onRemote={(television) => { finish(false); follow(television, true); }}/>}
     {followed && <FollowedTelevision key={followed.id} television={followed} open={remoteOpen} onOpen={setRemoteOpen} onGone={forget}/>}
@@ -101,9 +107,10 @@ export function LiveTvProvider({ account, enabled, children }: { account: string
 }
 
 /** Which television, and whether it may give up what it plays. */
-function TvPicker({ request, onClose, onSent, onRemote }: {
+function TvPicker({ request, onClose, onOther, onSent, onRemote }: {
   request: TvRequest;
   onClose: () => void;
+  onOther?: () => void;
   onSent: (television: LiveTelevision) => void;
   onRemote: (television: LiveTelevision) => void;
 }) {
@@ -184,9 +191,14 @@ function TvPicker({ request, onClose, onSent, onRemote }: {
                   onClick={() => onRemote(television)}>{t("live.remote")}</button>}
               </li>)}
             </ul>}
-            {televisions?.some((television) => !television.reachable) && <p className="identify-hint">{t("live.notAnsweringHelp", { setting: t("tv.playFromPhone") })}</p>}
-            {televisions !== null && <p className="identify-hint">{t("live.sameAccount")}</p>}
           </>}
+        {onOther && <div className="live-tv-list"><button type="button" className="live-tv-row" disabled={sending !== null} onClick={onOther}>
+          <Airplay/><span><strong>{t("airplay.other")}</strong><small>{t("airplay.otherHint")}</small></span>
+        </button></div>}
+        {!replacing && <>
+          {televisions?.some((television) => !television.reachable) && <p className="identify-hint">{t("live.notAnsweringHelp", { setting: t("tv.playFromPhone") })}</p>}
+          {televisions !== null && <p className="identify-hint">{t("live.sameAccount")}</p>}
+        </>}
       </div>
       <footer className="dialog-foot">
         {error && <p className="login-error" role="alert">{error}</p>}
