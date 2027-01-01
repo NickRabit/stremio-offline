@@ -18,7 +18,7 @@ a difference from it needs a reason, and the reason is here.
 | Catalogues of addons with genres | Yes | Yes | Yes | Yes |
 | Libraries of own files, Jellyfin, Emby and Plex | Yes | Yes | Yes | Yes |
 | Folders with the covers of what is inside | Yes | Yes | Yes | Yes |
-| One search in catalogues, libraries and servers, with its history | Yes | Yes | Yes | Yes |
+| One search in catalogues, libraries and servers, with its history | Yes | Yes. When a title has several sources, the remote selects the first and Back returns to the title. | Yes | Yes |
 | Searching by voice | No [2] | Yes | System [3] | Not yet |
 | People and everything they made | Yes | Yes | Yes | Yes |
 | Play random from a library or a folder | Yes | Yes | Yes | Yes |
@@ -35,7 +35,7 @@ a difference from it needs a reason, and the reason is here.
 | Seasons with posters, ratings of episodes | Yes | Yes | Yes | Yes |
 | Hiding pictures of episodes not seen yet | Yes | Yes | Yes | Yes |
 | Trailers | Yes | Yes | YouTube app only [6] | Yes |
-| Sources with sorting and filters, and why one breaks the rules | Yes | Yes | Yes | Yes |
+| Sources with sorting and filters, and why one breaks the rules | Yes | Yes. The loading indicator fits inside the Sources button without moving its neighbours. | Yes | Yes |
 | Resume, from the beginning | Yes | Yes | Yes | Yes |
 | Watched marks for an episode, a season and a series | Yes | Yes | Yes | Yes |
 | Favourite, add to a list, status | Yes | Yes | Yes | Yes |

@@ -87,11 +87,8 @@ import cz.stremiooffline.tv.data.VideoDto
 import cz.stremiooffline.tv.playback.Progress
 import cz.stremiooffline.tv.playback.VersionProgress
 import cz.stremiooffline.tv.ui.components.CardRowInset
-import cz.stremiooffline.tv.ui.components.FocusButton
 import cz.stremiooffline.tv.ui.components.WhenServerReturns
 import cz.stremiooffline.tv.ui.components.serverAway
-import cz.stremiooffline.tv.ui.components.FocusButtonKind
-import cz.stremiooffline.tv.ui.components.TvSpinner
 import cz.stremiooffline.tv.ui.components.WideCard
 import cz.stremiooffline.tv.ui.detail.SavedPlaybackProgress
 import cz.stremiooffline.tv.ui.detail.PlayTarget
@@ -1597,18 +1594,10 @@ fun CatalogDetailScreen(
       Spacer(Modifier.height(3.dp))
       DetailActionRow(
         primary = {
-          FocusButton(
-            text = when {
-              pendingPlay -> texts.playWhenReady
-              findingSources -> texts.findingSources
-              resuming -> stringResource(R.string.tv_resume)
-              else -> stringResource(R.string.player_play)
-            },
+          DetailPlayButton(
+            pendingPlay, findingSources, resuming,
+            modifier = Modifier.focusRequester(focus.primary),
             onClick = { playPressed() },
-            kind = FocusButtonKind.Primary,
-            leading = if (pendingPlay || findingSources) ({ TvSpinner() }) else null,
-            height = DetailActionHeight,
-            modifier = Modifier.focusRequester(focus.primary).testTag(TagCatalogPrimary),
           )
         },
         // A stored position is what offers a fresh start beside Play, for the row Play would play.
@@ -1617,17 +1606,14 @@ fun CatalogDetailScreen(
           modifier = Modifier.onFocusChanged { focus.startOverFocused = it.isFocused },
         ) { startOverPressed() } else null,
         sources = {
-          FocusButton(
-            // A lookup that failed counted nothing, so it must not read as "none".
-            text = if (sourcesUnread && rows.isEmpty()) stringResource(R.string.sources_heading)
-            else stringResource(R.string.tv_sources_count, rows.size.toString()),
+          DetailSourcesButton(
+            count = rows.size.takeUnless { sourcesUnread && rows.isEmpty() },
+            loading = anyAsking,
+            modifier = Modifier.focusRequester(focus.sourcesOpener),
             onClick = {
               cancelPendingPlay()
               pick.sourcesOpen = true
             },
-            leading = if (anyAsking) ({ TvSpinner() }) else null,
-            height = DetailActionHeight,
-            modifier = Modifier.focusRequester(focus.sourcesOpener).testTag(TagCatalogSources),
           )
         },
         // A series opens one panel for this episode's chosen source, a season or the whole show.
@@ -2361,8 +2347,6 @@ private data class DetailTexts(
   val sourcesFailed: String,
   val actionError: String,
   val toLibrary: String,
-  val findingSources: String,
-  val playWhenReady: String,
 )
 
 @Composable
@@ -2377,8 +2361,6 @@ private fun detailTexts(): DetailTexts = DetailTexts(
   sourcesFailed = stringResource(R.string.player_sources_failed),
   actionError = stringResource(R.string.tv_err_generic),
   toLibrary = stringResource(R.string.save_to_library),
-  findingSources = stringResource(R.string.tv_finding_sources),
-  playWhenReady = stringResource(R.string.tv_play_when_ready),
 )
 
 /** The focus requesters the screen hands the remote between and the three flags that say which

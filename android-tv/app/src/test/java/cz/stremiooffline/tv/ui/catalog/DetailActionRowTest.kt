@@ -2,6 +2,8 @@
 
 package cz.stremiooffline.tv.ui.catalog
 
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.isFocused
@@ -24,6 +26,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /** The one action row every detail draws: one order, whatever a detail happens to offer. */
 @RunWith(RobolectricTestRunner::class)
@@ -123,6 +126,44 @@ class DetailActionRowTest {
       listOf(primaryTag, "row_sources", "row_to_library", "row_favourite", "row_add_to_list", "row_watched"),
       drawnOrder(),
     )
+  }
+
+  @Test
+  @Config(qualifiers = "cs-w840dp-h540dp-xhdpi")
+  @GraphicsMode(GraphicsMode.Mode.NATIVE)
+  fun `a resumed series keeps the folder on the same line while sources load`() {
+    val loading = mutableStateOf(true)
+    val pending = mutableStateOf(false)
+    val finding = mutableStateOf(false)
+    compose.setContent {
+      DetailActionRow(
+        modifier = Modifier.width(840.dp),
+        primary = { DetailPlayButton(pending.value, finding.value, true) {} },
+        sources = { DetailSourcesButton(26, loading.value) {} },
+        startOver = action("start"),
+        toLibrary = action("save"),
+        favourite = action("star"),
+        addToList = action("list"),
+        titleStatus = action("status"),
+        follow = action("follow", "Sledovat"),
+        unwatched = action("forget"),
+        watched = action("watched"),
+        extras = listOf(action(TagCatalogShowInLibrary)),
+        caption = caption,
+      )
+    }
+    fun position(tag: String) = compose.onNodeWithTag(tag).fetchSemanticsNode().positionInRoot
+    val folder = position(TagCatalogShowInLibrary)
+    assertEquals(position(TagCatalogPrimary).y, folder.y)
+    compose.runOnIdle { loading.value = false }
+    assertEquals(folder, position(TagCatalogShowInLibrary))
+    compose.runOnIdle {
+      loading.value = true
+      finding.value = true
+    }
+    assertEquals(folder.y, position(TagCatalogShowInLibrary).y)
+    compose.runOnIdle { pending.value = true }
+    assertEquals(folder.y, position(TagCatalogShowInLibrary).y)
   }
 
   @Test
