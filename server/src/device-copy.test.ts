@@ -235,10 +235,10 @@ test("fragments are long, but their lists stay under what FFmpeg can go back to"
   const one = [sound("ac3", 0, "cs")];
   const three = [sound("aac", 0, "cs"), sound("aac", 1, "sk"), sound("aac", 2, "en")];
   const film = length({ video, audioTracks: one });
-  assert.ok(film.least > 10 && film.most * (60 * 16 + 47 * 8) < 24 * 1024, JSON.stringify(film));
+  assert.ok(film.least > 10 && film.most * (60 * 16 + 47 * 8) < 28 * 1024, JSON.stringify(film));
   assert.deepEqual(length({ audioTracks: one }), film, "a film that hides its rate, or changes it on the way, counts as 60");
   const fast = length({ video: { ...video, frameRate: 120 }, audioTracks: three });
-  assert.ok(fast.most * (120 * 16 + 3 * 94 * 8) < 24 * 1024, JSON.stringify(fast));
+  assert.ok(fast.most * (120 * 16 + 3 * 94 * 8) < 28 * 1024, JSON.stringify(fast));
   const heavy = length({ video, audioTracks: one, bitrate: 80_000_000 });
   assert.ok(heavy.least < 2, JSON.stringify(heavy));
   const playlist = length({ container: "hls", video, audioTracks: one, bitrate: 9, size: 116 }, { playlist: true });

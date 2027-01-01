@@ -193,7 +193,7 @@ const audioArgs = (track: Track, output: number, container: Container): string[]
 };
 
 const FRAGMENT_BYTES = 16 * 1024 * 1024;
-const FRAGMENT_LIST_BYTES = 24 * 1024;
+const FRAGMENT_LIST_BYTES = 28 * 1024;
 const STYLED_SUBTITLES = new Set(["ass", "ssa"]);
 
 /**
