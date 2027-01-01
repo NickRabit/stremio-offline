@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
+import { execFile } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import test from "node:test";
+import { promisify } from "node:util";
 import {
   DeviceConversionLimiter,
   deviceCopyBound,
@@ -11,6 +15,7 @@ import {
   deviceCopySize,
   type DeviceCopyPlan,
 } from "./device-copy.js";
+import { ffmpegPath } from "./media-tools.js";
 import type { MediaInfo } from "./probe.js";
 
 const info = (overrides: Partial<MediaInfo> = {}): MediaInfo => ({
@@ -144,9 +149,8 @@ test("the wanted sound becomes track zero and is copied only when MP4 accepts it
   assert.ok(chosen.args.includes("0:a:1"));
   assert.equal(chosen.sounds[0]?.index, 1);
   assert.equal(chosen.sounds[0]?.codec, "aac");
-  assert.deepEqual(chosen.args.slice(-5), [
-    "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", "pipe:1",
-  ]);
+  assert.deepEqual(chosen.args.slice(-3), ["-f", "mp4", "pipe:1"]);
+  assert.equal(valueAfter(chosen.args, "-movflags"), "frag_keyframe+empty_moov+default_base_moof");
   assert.ok(chosen.args.includes("aformat=channel_layouts=5.1"));
   assert.equal(valueAfter(chosen.args, "-b:a:0"), "448k");
 
@@ -214,11 +218,62 @@ test("an HLS master uses the probed rendition and text subtitles keep their orde
   assert.ok(plan.args.includes("language=cs"));
   assert.ok(plan.args.includes("forced"));
   assert.equal(plan.args.some((item) => item.includes("dvd")), false);
-  assert.deepEqual(plan.args.slice(-14), [
+  assert.deepEqual(plan.args.slice(-18, -7), [
     "-map_metadata", "-1", "-map_chapters", "-1", "-dn",
     "-avoid_negative_ts", "make_zero", "-max_muxing_queue_size", "4096",
-    "-movflags", "frag_keyframe+empty_moov+delay_moov+default_base_moof", "-f", "mp4", "pipe:1",
+    "-movflags", "frag_keyframe+empty_moov+delay_moov+default_base_moof",
   ]);
+});
+
+test("fragments are long, but their lists stay under what FFmpeg can go back to", () => {
+  const sound = (codec: string, index: number, language: string) => ({ index, codec, language, channels: 6 });
+  const length = (facts: Partial<MediaInfo>, options = {}) => {
+    const { args } = convert(deviceCopyPlan(info({ container: "matroska,webm", bitrate: 5_000_000, ...facts }), { audioLanguage: "cs", secondAudioLanguage: "sk", ...options }));
+    return { least: Number(valueAfter(args, "-min_frag_duration")) / 1e6, most: Number(valueAfter(args, "-frag_duration")) / 1e6 };
+  };
+  const video = { ...info().video!, frameRate: 24 };
+  const one = [sound("ac3", 0, "cs")];
+  const three = [sound("aac", 0, "cs"), sound("aac", 1, "sk"), sound("aac", 2, "en")];
+  const film = length({ video, audioTracks: one });
+  assert.ok(film.least > 10 && film.most * (60 * 16 + 47 * 8) < 24 * 1024, JSON.stringify(film));
+  assert.deepEqual(length({ audioTracks: one }), film, "a film that hides its rate, or changes it on the way, counts as 60");
+  const fast = length({ video: { ...video, frameRate: 120 }, audioTracks: three });
+  assert.ok(fast.most * (120 * 16 + 3 * 94 * 8) < 24 * 1024, JSON.stringify(fast));
+  const heavy = length({ video, audioTracks: one, bitrate: 80_000_000 });
+  assert.ok(heavy.least < 2, JSON.stringify(heavy));
+  const playlist = length({ container: "hls", video, audioTracks: one, bitrate: 9, size: 116 }, { playlist: true });
+  assert.ok(playlist.least < 10, "the size of a playlist says nothing about the film");
+  const texts = (count: number, codec: string) => Array.from({ length: count }, (_, index) => ({ index, codec }));
+  assert.ok(length({ video, audioTracks: one, subtitleTracks: texts(30, "subrip") }).least > 7);
+  assert.equal(length({ video, audioTracks: one, subtitleTracks: [...texts(1, "subrip"), { index: 1, codec: "ass" }] }).least, 0);
+});
+
+const runFfmpeg = promisify(execFile);
+const hasEncoder = await runFfmpeg(ffmpegPath(), ["-hide_banner", "-encoders"]).then(({ stdout }) => stdout.includes("libx264"), () => false);
+test("a film with rare key frames and three sounds is copied whole", { skip: !hasEncoder }, async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), "device-copy-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const film = join(folder, "film.mkv");
+  const quiet = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y"];
+  await runFfmpeg(ffmpegPath(), [...quiet, "-f", "lavfi", "-i", "testsrc=s=64x36:r=60:d=70", "-f", "lavfi", "-i", "sine=440:r=48000:d=70",
+    "-map", "0:v", "-map", "1:a", "-map", "1:a", "-map", "1:a", "-c:v", "libx264", "-preset", "ultrafast", "-g", "3600", "-keyint_min", "3600", "-sc_threshold", "0",
+    "-pix_fmt", "yuv420p", "-c:a", "aac", "-metadata:s:a:0", "language=cze", "-metadata:s:a:1", "language=slo", "-metadata:s:a:2", "language=eng", film]);
+  const facts = info({
+    container: "matroska,webm", video: { ...info().video!, frameRate: 60 },
+    audioTracks: ["cs", "sk", "en"].map((language, index) => ({ index, codec: "aac", language, channels: 1 })),
+  });
+  const plan = convert(deviceCopyPlan(facts, { audioLanguage: "cs", secondAudioLanguage: "sk" }));
+  const { stdout } = await runFfmpeg(ffmpegPath(), [...quiet, ...deviceCopyInput(facts, { kind: "local", path: film }), ...plan.args], { encoding: "buffer", maxBuffer: 64 * 1024 * 1024 });
+  const copy = stdout as unknown as Buffer;
+  const boxes: string[] = [];
+  for (let at = 0; at + 8 <= copy.length;) {
+    const size = copy.readUInt32BE(at);
+    assert.ok(size >= 8, `box ${boxes.length} (${copy.toString("latin1", at + 4, at + 8)}) has the size ${size}`);
+    boxes.push(copy.toString("latin1", at + 4, at + 8));
+    at += size;
+  }
+  assert.equal(boxes.filter((name) => name === "moof").length, boxes.filter((name) => name === "mdat").length);
+  assert.ok(boxes.filter((name) => name === "moof").length > 5);
 });
 
 test("local conversion input is absolute, pinned by demuxer, and has no network protocol", () => {

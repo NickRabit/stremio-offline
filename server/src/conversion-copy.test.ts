@@ -10,7 +10,7 @@ import path from "node:path";
 import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { HeaderRenamer, readyInit } from "./init-segment.js";
+import { BoxWatch, HeaderRenamer, readyInit } from "./init-segment.js";
 import { ffmpegPath } from "./media-tools.js";
 import { PlaybackManager, SerialOperations } from "./playback.js";
 
@@ -175,5 +175,27 @@ test("a header sent in pieces is renamed and nothing else changes", () => {
   for (const other of [Buffer.from("converted"), film("avc1"), film("hev1").subarray(0, 40), Buffer.alloc(0)]) {
     const header = new HeaderRenamer();
     assert.deepEqual(Buffer.concat([header.push(other), header.rest()]), other);
+  }
+});
+
+test("a part without its size is noticed in any pieces, and nothing else is", () => {
+  const box = (type: string, body: number, size = body + 8) => {
+    const bytes = Buffer.alloc(body + 8);
+    bytes.writeUInt32BE(size, 0);
+    bytes.write(type, 4, "latin1");
+    return bytes;
+  };
+  const wide = Buffer.concat([box("mdat", 8, 1), Buffer.alloc(40)]);
+  wide.writeBigUInt64BE(56n, 8);
+  const head = [box("ftyp", 20), box("moov", 300), box("moof", 90), box("mdat", 500), wide, box("moof", 90)];
+  const broken = (film: Buffer, size: number) => {
+    const watch = new BoxWatch();
+    for (let at = 0; at < film.length; at += size) if (watch.broken(film.subarray(at, at + size))) return true;
+    return false;
+  };
+  for (const size of [1, 7, 8, 64, 10_000]) {
+    assert.equal(broken(Buffer.concat([...head, box("mdat", 70)]), size), false, `whole in pieces of ${size}`);
+    assert.equal(broken(Buffer.concat([...head, box("mdat", 70), box("moof", 90, 0), box("mdat", 70)]), size), true, `broken in pieces of ${size}`);
+    assert.equal(broken(Buffer.from("converted film that is no MP4 at all"), size), false);
   }
 });

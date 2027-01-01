@@ -1,7 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 import type { Writable } from "node:stream";
 import type { DeviceConversionLimiter } from "./device-copy.js";
-import { HeaderRenamer } from "./init-segment.js";
+import { BoxWatch, BROKEN_COPY, HeaderRenamer } from "./init-segment.js";
 import { log } from "./logger.js";
 
 /** What went out last. A device that lost its connection asks for a little less than was sent. */
@@ -45,6 +45,7 @@ class Conversion {
   private filling = false;
   private idleSince?: number;
   private readonly header = new HeaderRenamer();
+  private readonly boxes = new BoxWatch();
   private readonly watch: NodeJS.Timeout;
   private readonly child: ChildProcess;
 
@@ -52,7 +53,11 @@ class Conversion {
     private readonly crowded: () => boolean, private readonly closed: () => void) {
     this.child = start.spawn();
     this.child.stderr?.on("data", (chunk) => { this.error = `${this.error}${String(chunk)}`.slice(-2000); });
-    this.child.stdout?.on("data", (chunk: Buffer) => { this.lastOutputAt = Date.now(); this.take(this.header.push(chunk)); });
+    this.child.stdout?.on("data", (chunk: Buffer) => {
+      this.lastOutputAt = Date.now();
+      if (!this.over && this.boxes.broken(chunk)) return this.fail(BROKEN_COPY);
+      this.take(this.header.push(chunk));
+    });
     this.child.once("error", () => this.fail(this.error || "FFmpeg could not be started."));
     this.child.once("close", (code) => {
       if (this.over || this.filling) return;

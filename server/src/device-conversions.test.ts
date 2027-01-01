@@ -198,3 +198,10 @@ test("a device that is gone before its turn came starts nothing", async () => {
   assert.equal(at.children().length, 0);
   assert.equal(at.slots.full, false);
 });
+
+test("a copy FFmpeg wrote a part of without its size fails, though FFmpeg calls it done", async () => {
+  const film = Buffer.concat([mp4Header("avc1"), box("moof", Buffer.alloc(80)), box("mdat", Buffer.alloc(900)), Buffer.from("\0\0\0\0moof", "latin1"), Buffer.alloc(5000)]);
+  const at = bench({ spawn: () => spawn(process.execPath, ["-e", `process.stdout.write(Buffer.from("${film.toString("base64")}", "base64"))`], { stdio: ["ignore", "pipe", "pipe"] }) });
+  assert.match(await at.send("a", new Device(), 0, await at.start()), /without its size/);
+  assert.equal(at.slots.full, false);
+});
