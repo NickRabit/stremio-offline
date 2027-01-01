@@ -137,8 +137,10 @@ server puts them there.
   Subtitles of addons are read when the television first asks for them.
 - A file the television plays as it is stays that way while no subtitles are shown. Choosing some prepares the film again
   at the same place.
-- HDR has to be announced in such a list, and Apple's player then refuses it on a screen without HDR. The app opens the
-  picture alone and says that the subtitles cannot get there.
+- HDR has to be announced in such a list, and Apple's player then refuses it on a screen without HDR. An Apple TV says
+  nothing of it: the phone only sees that the film never starts to move. After 8 seconds (15 while it is not ready) the
+  app opens the list of the picture alone, without subtitles. When that stands too, the server makes an ordinary picture
+  of it, 1080p with its colours converted, which can have subtitles. Needs FFmpeg 9 and does not cover full VAAPI.
 - FFmpeg reports the progress of the slowest output, here a subtitle with few lines, and its own brake follows it too.
   The server therefore counts the picture itself, brakes such a run instead of FFmpeg and keeps it about 120 seconds
   ahead. It never stops one with a growing list for good: Apple's player takes a list that has not grown for a while as
