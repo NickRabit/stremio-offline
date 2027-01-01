@@ -114,13 +114,15 @@ class PartyDriver(
   private val now: () -> Long,
   private val report: (PartyStatus) -> Unit,
   /** Tells the server where the picture of somebody watching alone really is. */
-  private val anchor: (Double) -> Unit = {},
+  private val anchor: (PartyStatus, Double) -> Unit = { _, _ -> },
 ) {
   /** Nobody else is there to be in step with, so neither the speed nor the place is corrected. */
   var alone = false
   private var anchoredAt = 0L
   /** The move after which the picture has played alone. Its own pause leaves it where it stands. */
   private var ownRevision: Int? = null
+  /** Where that picture was last seen. */
+  private var ownPlace: Double? = null
   private var timeline: PartyTimelineDto? = null
   private var apart = false
   private var played = false
@@ -184,11 +186,13 @@ class PartyDriver(
     // The others would wait in vain at every start and seek.
     if (player.failed()) {
       starvedSince = null
-      return report(PartyStatus.Apart)
+      report(PartyStatus.Apart)
+      return keep(PartyStatus.Apart, line, now)
     }
     if (player.busy()) {
       starvedSince = null
-      return report(PartyStatus.Loading)
+      report(PartyStatus.Loading)
+      return keep(PartyStatus.Loading, line, now)
     }
     seekingSince?.takeIf { player.ready() }?.let {
       lead = ((now - it) / 1000.0).coerceIn(0.2, 8.0)
@@ -205,7 +209,12 @@ class PartyDriver(
     if (!player.paused()) player.stop()
     val place = line.revision to line.position
     // A paused picture is set exactly; one that only waits for somebody is not moved for a trifle.
-    if (!(alone && ownRevision == line.revision) && abs(player.position() - line.position) > (if (line.paused) 0.2 else 0.5) && placedFor != place) {
+    val stays = alone && ownRevision == line.revision
+    if (stays && line.paused && player.ready() && abs(player.position() - line.position) > 0.2 && placedFor != place) {
+      placedFor = place
+      anchor(PartyStatus.Ready, player.position())
+    }
+    if (!stays && abs(player.position() - line.position) > (if (line.paused) 0.2 else 0.5) && placedFor != place) {
       placedFor = place
       player.seek(line.position)
       return report(PartyStatus.Loading)
@@ -216,10 +225,7 @@ class PartyDriver(
 
   private fun run(line: PartyTimelineDto, now: Long) {
     val ahead = player.position() - partyPosition(line, now)
-    if (alone) {
-      ownRevision = line.revision
-      return runAlone(ahead, now)
-    }
+    if (alone) return runAlone(line, now)
     if (!player.ready()) {
       val since = starvedSince ?: now.also { starvedSince = it }
       if (seekingSince != null || !played) report(PartyStatus.Loading)
@@ -253,18 +259,29 @@ class PartyDriver(
     }
   }
 
-  private fun runAlone(ahead: Double, now: Long) {
+  private fun runAlone(line: PartyTimelineDto, now: Long) {
     rate(1.0)
     starvedSince = null
     aligning = false
     attempts = 0
     if (player.paused()) start()
-    if (!player.ready()) return report(PartyStatus.Loading)
-    report(PartyStatus.Ready)
+    if (ownRevision != line.revision) {
+      ownRevision = line.revision
+      ownPlace = null
+    }
+    if (player.ready()) ownPlace = player.position()
+    val status = if (player.ready()) PartyStatus.Ready else PartyStatus.Loading
+    report(status)
+    keep(status, line, now)
+  }
+
+  /** The time line of somebody alone stays with the picture, also while that stands. */
+  private fun keep(status: PartyStatus, line: PartyTimelineDto, now: Long) {
+    val place = ownPlace?.takeIf { alone && ownRevision == line.revision && line.playing } ?: return
     // The same rest after a start as the correction takes.
-    if (abs(ahead) <= 0.3 || now - movedAt < SETTLE_MS || now - anchoredAt < SETTLE_MS) return
+    if (abs(place - partyPosition(line, now)) <= 0.3 || now - movedAt < SETTLE_MS || now - anchoredAt < SETTLE_MS) return
     anchoredAt = now
-    anchor(player.position())
+    anchor(status, place)
   }
 
   private fun stand() {

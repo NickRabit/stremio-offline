@@ -139,6 +139,12 @@ class PartyPlayerTest {
       line.trySend(PartyEvent.View(party))
     }
 
+    /** Somebody comes; the server leaves the time line as it is. */
+    fun joined(name: String) {
+      party = party.copy(members = party.members + PartyMemberDto("m2", name, status = "ready"), now = clock())
+      line.trySend(PartyEvent.View(party))
+    }
+
     fun now() = partyPosition(party.timeline, clock())
 
     override fun partyEvents(id: String): Flow<PartyEvent> = flow {
@@ -320,6 +326,21 @@ class PartyPlayerTest {
     pass(1_500)
     // Closer than this a paused picture is left where it is.
     assertEquals(api.now(), place(), 0.2)
+  }
+
+  @Test
+  fun `somebody who joins is noticed though the time line stays as it is`() {
+    mount()
+    focus(TAG_OSD_PARTY)
+    key(Key.DirectionCenter)
+    until("held") { room.view != null && !player.playWhenReady }
+    compose.runOnUiThread { api.change(state = "playing", position = 500.0) }
+    until("runs") { player.isPlaying }
+    compose.runOnUiThread { api.change(state = "playing", position = place() + 2) }
+    pass(7_000)
+    assertEquals(1f, player.playbackParameters.speed)
+    compose.runOnUiThread { api.joined("Ann") }
+    until("catches up") { player.playbackParameters.speed > 1f }
   }
 
   @Test

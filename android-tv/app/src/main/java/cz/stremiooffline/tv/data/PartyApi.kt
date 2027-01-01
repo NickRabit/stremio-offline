@@ -126,7 +126,10 @@ data class PartyDto(
   val members: List<PartyMemberDto> = emptyList(),
   val last: PartyDeedDto? = null,
   val now: Long = 0,
-)
+) {
+  /** Somebody who only lost the connection is nobody to be in step with. */
+  val alone: Boolean get() = members.all { it.you || it.status == "lost" }
+}
 
 @Serializable
 data class PartyStartedDto(val id: String, val code: String, val expiresIn: Int)

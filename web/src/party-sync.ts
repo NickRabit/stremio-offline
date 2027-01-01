@@ -93,7 +93,7 @@ interface DriverDeps {
   now(): number;
   report(status: PartyStatus): void;
   /** Tells the server where the picture of somebody watching alone really is. */
-  anchor?(position: number): void;
+  anchor?(status: PartyStatus, position: number): void;
   /** The browser wants a touch before it plays. */
   onTouchNeeded(needed: boolean): void;
 }
@@ -104,8 +104,8 @@ export class PartyDriver {
   /** Nobody else is there to be in step with, so neither the speed nor the place is corrected. */
   alone = false;
   private anchoredAt = -Infinity;
-  /** The move after which the picture has played alone. Its own pause leaves it where it stands. */
-  private ownRevision?: number;
+  /** The move after which the picture has played alone, and where it was last seen. Its own pause leaves it there. */
+  private own?: { revision: number; place?: number };
   private timeline?: PartyTimeline;
   private apart = false;
   private touch = false;
@@ -178,8 +178,8 @@ export class PartyDriver {
     const now = this.deps.now();
     if (player.ended() && partyPosition(timeline, now) > player.position() - 2) { this.report("ready"); return; }
     // The others would wait in vain at every start and seek.
-    if (player.failed()) { this.starvedSince = undefined; this.report("apart"); return; }
-    if (player.busy()) { this.starvedSince = undefined; this.report("loading"); return; }
+    if (player.failed()) { this.starvedSince = undefined; this.report("apart"); this.keep("apart", timeline, now); return; }
+    if (player.busy()) { this.starvedSince = undefined; this.report("loading"); this.keep("loading", timeline, now); return; }
     if (this.seekingSince !== undefined && player.ready()) {
       this.lead = Math.min(8, Math.max(0.2, (now - this.seekingSince) / 1000));
       this.seekingSince = undefined;
@@ -201,7 +201,12 @@ export class PartyDriver {
     }
     if (!player.paused()) player.pause();
     const place = `${timeline.revision} ${timeline.position}`;
-    if (!(this.alone && this.ownRevision === timeline.revision) && Math.abs(player.position() - timeline.position) > PLACED_S[timeline.state] && this.placedFor !== place) {
+    const stays = this.alone && this.own?.revision === timeline.revision;
+    if (stays && timeline.state === "paused" && player.ready() && Math.abs(player.position() - timeline.position) > PLACED_S.paused && this.placedFor !== place) {
+      this.placedFor = place;
+      this.deps.anchor?.("ready", player.position());
+    }
+    if (!stays && Math.abs(player.position() - timeline.position) > PLACED_S[timeline.state] && this.placedFor !== place) {
       this.placedFor = place;
       player.seek(timeline.position);
       this.report("loading");
@@ -216,7 +221,7 @@ export class PartyDriver {
   private run(timeline: PartyTimeline, now: number) {
     const { player } = this.deps;
     const ahead = player.position() - partyPosition(timeline, now);
-    if (this.alone) { this.ownRevision = timeline.revision; this.runAlone(ahead, now); return; }
+    if (this.alone) { this.runAlone(timeline, now); return; }
     if (!player.ready()) {
       this.starvedSince ??= now;
       // Safari loads nothing before it is asked to play.
@@ -252,19 +257,33 @@ export class PartyDriver {
     this.seekAhead(timeline, now);
   }
 
-  private runAlone(ahead: number, now: number) {
+  /** Where the picture of somebody alone was left, for a stream that has to be opened again. */
+  ownPlace(revision: number): number | undefined {
+    return this.alone && this.own?.revision === revision ? this.own.place : undefined;
+  }
+
+  private runAlone(timeline: PartyTimeline, now: number) {
     const { player } = this.deps;
     this.setRate(1);
     this.starvedSince = undefined;
     this.aligning = false;
     this.attempts = 0;
     if (player.paused()) this.start();
-    if (!player.ready()) { this.report("loading"); return; }
-    this.report(this.touch ? "loading" : "ready");
+    if (this.own?.revision !== timeline.revision) this.own = { revision: timeline.revision };
+    if (player.ready()) this.own.place = player.position();
+    const status = player.ready() && !this.touch ? "ready" : "loading";
+    this.report(status);
+    if (!player.paused()) this.keep(status, timeline, now);
+  }
+
+  /** The time line of somebody alone stays with the picture, also while that stands. */
+  private keep(status: PartyStatus, timeline: PartyTimeline, now: number) {
+    const place = this.ownPlace(timeline.revision);
+    if (place === undefined || timeline.state !== "playing" || Math.abs(place - partyPosition(timeline, now)) <= 0.3) return;
     // The same rest after a start as the correction takes.
-    if (player.paused() || Math.abs(ahead) <= 0.3 || now - this.movedAt < SETTLE_MS || now - this.anchoredAt < SETTLE_MS) return;
+    if (now - this.movedAt < SETTLE_MS || now - this.anchoredAt < SETTLE_MS) return;
     this.anchoredAt = now;
-    this.deps.anchor?.(player.position());
+    this.deps.anchor?.(status, place);
   }
 
   private seekAhead(timeline: PartyTimeline, now: number) {

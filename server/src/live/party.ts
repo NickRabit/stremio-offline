@@ -376,7 +376,7 @@ export class PartyRegistry {
     if (report.status === "stalled" && before !== "stalled") this.stall(party, member, now);
     // With nobody to be in step with, the time line follows the picture and not the other way round.
     const line = party.timeline;
-    if (report.position !== undefined && party.members.size === 1 && line.state === "playing" && now >= line.at) party.timeline = { ...line, position: report.position, at: now };
+    if (report.position !== undefined && this.isAlone(party, member) && line.state !== "waiting" && now >= line.at) party.timeline = { ...line, position: report.position, at: now };
     this.settle(party);
     this.publish(party);
     return party.timeline;
@@ -457,12 +457,19 @@ export class PartyRegistry {
       if (!this.parties.has(party.id)) continue;
       const line = party.timeline;
       const duration = party.members.get(party.hostId)?.duration;
-      if (line.state === "playing" && duration && partyPosition(line, now) >= duration) {
+      // The line runs on while the picture of somebody alone stands loading; the film is not over by that.
+      const stands = members.some((member) => member.connected && member.status !== "ready" && this.isAlone(party, member));
+      if (line.state === "playing" && duration && partyPosition(line, now) >= duration && !stands) {
         party.timeline = { ...line, state: "paused", position: duration, at: now };
         this.publish(party);
       } else if (line.state === "waiting" && this.settle(party)) this.publish(party);
     }
     if (!this.parties.size) this.close();
+  }
+
+  /** Somebody who only lost the connection is nobody to be in step with. */
+  private isAlone(party: Party, member: Member): boolean {
+    return [...party.members.values()].every((entry) => entry === member || !entry.connected);
   }
 
   private need(partyId: string): Party {

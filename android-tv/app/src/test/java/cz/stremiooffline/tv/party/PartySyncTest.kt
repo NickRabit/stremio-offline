@@ -128,7 +128,7 @@ class PartySyncTest {
     val reports = mutableListOf<PartyStatus>()
     var said = 0
     val anchors = mutableListOf<Double>()
-    val driver = PartyDriver(film, test.backgroundScope, { test.currentTime + START }, anchor = { anchors += it }, report = { said++; if (reports.lastOrNull() != it) reports += it })
+    val driver = PartyDriver(film, test.backgroundScope, { test.currentTime + START }, anchor = { _, place -> anchors += place }, report = { said++; if (reports.lastOrNull() != it) reports += it })
     var line = PartyTimelineDto(1, "paused", 100.0, START)
     val now get() = test.currentTime + START
     val ahead get() = film.at - partyPosition(line, now)
@@ -151,6 +151,27 @@ class PartySyncTest {
   }
 
   private fun rig(block: Rig.() -> Unit) = runTest { Rig(this).block() }
+
+  @Test
+  fun `the time line of somebody alone stays with a picture that stands or was paused`() = rig {
+    film.at = 100.0
+    driver.alone = true
+    go("playing")
+    pass(6_000)
+    val stood = film.at
+    film.loading = 7_000
+    pass(6_000)
+    assertEquals(2, anchors.size)
+    anchors.forEach { assertEquals(stood, it, 0.3) }
+    assertFalse(PartyStatus.Stalled in reports)
+    film.loading = 0
+    line = PartyTimelineDto(1, "paused", stood + 9, now)
+    driver.follow(line)
+    pass(2_000)
+    assertEquals(3, anchors.size)
+    assertEquals(film.at, anchors.last(), 0.3)
+    assertEquals(emptyList<Double>(), film.seeks)
+  }
 
   @Test
   fun `somebody alone keeps the speed and the place, and is corrected once there are two`() = rig {

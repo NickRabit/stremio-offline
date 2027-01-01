@@ -73,7 +73,7 @@ describe("PartyDriver", () => {
     driver = new PartyDriver({
       player: film.player, now: () => Date.now(),
       report: (status) => { if (reports.at(-1) !== status) reports.push(status); },
-      onTouchNeeded: (needed) => { touch.push(needed); }, anchor: (position) => { anchors.push(position); },
+      onTouchNeeded: (needed) => { touch.push(needed); }, anchor: (_, position) => { anchors.push(position); },
     });
   });
   afterEach(() => { driver.stop(); vi.useRealTimers(); });
@@ -108,6 +108,29 @@ describe("PartyDriver", () => {
     driver.alone = false;
     await pass(500);
     expect(film.rates).toEqual([1.05]);
+  });
+
+  it("keeps the time line of somebody alone with a picture that stands, failed or was paused", async () => {
+    film.at = 100;
+    driver.alone = true;
+    go({ state: "playing" });
+    await pass(6_000);
+    const stood = film.at;
+    film.loading = 7_000;
+    await pass(6_000);
+    expect(anchors).toHaveLength(2);
+    expect(reports).not.toContain("stalled");
+    film.broken = true;
+    film.at = 0;
+    await pass(6_000);
+    expect(anchors).toHaveLength(3);
+    for (const place of [...anchors, driver.ownPlace(line.revision)!]) expect(Math.abs(place - stood)).toBeLessThan(0.3);
+    film.broken = false;
+    film.at = stood;
+    film.loading = 0;
+    go({ position: stood + 9 });
+    await pass(2_000);
+    expect([anchors.at(-1), anchors.length, film.seeks]).toEqual([stood, 4, []]);
   });
 
   it("goes to the place, says it is ready and starts at the agreed instant", async () => {

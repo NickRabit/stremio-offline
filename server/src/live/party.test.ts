@@ -280,6 +280,21 @@ test("the time line follows the picture of somebody who is alone, and nobody's o
   assert.equal(position(), 118.5);
 });
 
+test("the film of somebody alone is not over while the picture stands loading, and its own pause says where it is", (t) => {
+  const { parties, id, ann, view, ready, pass } = setup(t);
+  ready(ann);
+  parties.command(id, ann, { action: "resume" });
+  const revision = view().timeline.revision;
+  pass(START_LEAD_MS + 1_000);
+  parties.report(id, ann, { revision, status: "loading", duration: 120 });
+  pass(40_000);
+  assert.equal(view().timeline.state, "playing");
+  parties.report(id, ann, { revision, status: "ready", position: 101 });
+  parties.command(id, ann, { action: "pause" });
+  parties.report(id, ann, { revision, status: "ready", position: 100.5 });
+  assert.deepEqual([view().timeline.state, view().timeline.position], ["paused", 100.5]);
+});
+
 test("a party nobody is connected to ends, and its place is free again", (t) => {
   const { parties, id, host, pass } = setup(t);
   parties.lost(id, host);

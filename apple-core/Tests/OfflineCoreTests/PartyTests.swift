@@ -55,7 +55,7 @@ import XCTest
     private let film = Film(), time = ManualTime()
     private var reports: [PartyStatus] = [], said = 0, anchors: [Double] = []
     private var line = PartyLine(1, .paused, 100, at: 0)
-    private lazy var driver = PartyDriver(film, now: { [time] in time.now + 1000 }, pace: time.pace) { [unowned self] in said += 1; if reports.last != $0 { reports.append($0) } } anchor: { [unowned self] in anchors.append($0) }
+    private lazy var driver = PartyDriver(film, now: { [time] in time.now + 1000 }, pace: time.pace) { [unowned self] in said += 1; if reports.last != $0 { reports.append($0) } } anchor: { [unowned self] in anchors.append($1) }
     private var ahead: Double { film.place - line.place(at: time.now + 1000) }
 
     private func go(_ state: PartyLine.State, in seconds: Double = 0) async {
@@ -106,6 +106,41 @@ import XCTest
         XCTAssertEqual(film.speed, 1)
         XCTAssertEqual(ahead, 0, accuracy: 0.12)
         XCTAssertEqual(film.moves, [])
+    }
+
+    func testTheLineOfSomebodyAloneStaysWithAPictureThatStandsFailedOrWasPaused() async {
+        film.place = 100
+        driver.alone = true
+        await go(.playing)
+        await pass(6)
+        let stood = film.place
+        film.loading = 7
+        await pass(6)
+        XCTAssertEqual(anchors.count, 2)
+        XCTAssertFalse(reports.contains(.stalled))
+        (film.hasFailed, film.place) = (true, 0)
+        await pass(6)
+        XCTAssertEqual(anchors.count, 3)
+        for place in anchors { XCTAssertEqual(place, stood, accuracy: 0.3) }
+        (film.hasFailed, film.place, film.loading) = (false, stood, 0)
+        line = PartyLine(1, .paused, stood + 9, at: time.now + 1000)
+        driver.follow(line)
+        await pass(2)
+        XCTAssertEqual(anchors.count, 4)
+        XCTAssertEqual(anchors.last ?? 0, film.place, accuracy: 0.3)
+        XCTAssertEqual(film.moves, [])
+    }
+
+    func testAPauseDoesNotSkipWhatSpeakersOverTheAirAreBehind() async {
+        (film.isOverTheAir, film.place, film.startLag) = (true, 100, 2)
+        await go(.playing)
+        await pass(10)
+        line = PartyLine(1, .paused, line.place(at: time.now + 1000), at: time.now + 1000)
+        driver.follow(line)
+        await pass(2)
+        XCTAssertFalse(film.plays)
+        XCTAssertEqual(film.moves, [])
+        XCTAssertEqual(reports.last, .ready)
     }
 
     func testSomebodyAloneKeepsTheSpeedAndThePlaceAndIsCorrectedOnceThereAreTwo() async {

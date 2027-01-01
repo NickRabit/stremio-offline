@@ -211,8 +211,8 @@ class PartyRoom(
 
   /** Where a player that is about to open the title should start. */
   private fun startAt(): Double {
-    val line = view?.timeline ?: return 0.0
-    return partyPosition(line, now()) + if (line.playing) LATE_S else 0.0
+    val now = view ?: return 0.0
+    return partyPosition(now.timeline, now()) + if (now.timeline.playing && !now.alone) LATE_S else 0.0
   }
 
   /** The follower plays [title] now; the one it advanced to is not always the right one. */

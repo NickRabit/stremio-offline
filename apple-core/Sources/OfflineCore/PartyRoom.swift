@@ -181,7 +181,7 @@ public enum PartyNotice: Equatable, Sendable {
     }
 
     /// Where a player that is about to open the title should start.
-    private var start: Double { view.map { $0.line.place(at: now) + ($0.line.state == .playing ? Self.late : 0) } ?? 0 }
+    private var start: Double { view.map { $0.line.place(at: now) + ($0.line.state == .playing && !$0.isAlone ? Self.late : 0) } ?? 0 }
 
     /// The follower plays another title now; the one it advanced to is not always the right one.
     func turned(_ plays: (LiveTitle) -> Bool) {
