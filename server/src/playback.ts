@@ -521,7 +521,8 @@ const PIECE_FAILURES = 3;
 /** The picture can be there a moment before its last line is. */
 const TEXTS_SETTLE_S = 2;
 const isHdr = (video?: MediaInfo["video"]) => video?.transfer === "smpte2084" || video?.transfer === "arib-std-b67";
-const ORDINARY_COLORS = "out_primaries=bt709:out_transfer=bt709:out_color_matrix=bt709:intent=perceptual";
+/** A step of its own after the picture is made smaller: together they take twice as long. */
+const ORDINARY_COLORS = "scale=out_primaries=bt709:out_transfer=bt709:out_color_matrix=bt709:intent=perceptual";
 /** How often it is looked at; a fast disk makes a minute of a small film in a blink. */
 const PACE_MS = 25;
 
@@ -3076,7 +3077,7 @@ export class PlaybackManager {
     const { copyVideo } = this.plan(session);
     const quality = session.quality;
     const bitrate = quality !== null ? QUALITY_BITRATE[quality] : undefined;
-    const ordinary = this.ordinaryColors(session, hardware) ? `scale=-2:min(${quality ?? 1080}\\,ih):${ORDINARY_COLORS}` : undefined;
+    const ordinary = this.ordinaryColors(session, hardware) ? `scale=-2:min(${quality ?? 1080}\\,ih),${ORDINARY_COLORS}` : undefined;
     // Read here, after the awaits that came before: a path switched off meanwhile gives the
     // software arguments rather than a VAAPI command with no device.
     const accel = hardware ? this.accelerator() : null;

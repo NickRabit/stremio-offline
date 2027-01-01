@@ -5722,7 +5722,7 @@ test("a television that refused HDR gets ordinary colours, and nobody else's con
     const session = film(capabilities, transfer);
     return { line: manager.args(session, 0, "/out", false).join(" ") as string, pq: manager.pqPicture("s") as boolean };
   };
-  const colours = /-vf scale=-2:min\(1080\\,ih\):out_primaries=bt709:out_transfer=bt709/;
+  const colours = /-vf scale=-2:min\(1080\\,ih\),scale=out_primaries=bt709:out_transfer=bt709/;
   const television = args({ wholeList: true }, "smpte2084");
   assert.match(television.line, colours);
   assert.equal(television.pq, false, "its list may name subtitles again");
