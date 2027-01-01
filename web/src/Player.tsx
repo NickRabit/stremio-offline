@@ -1663,7 +1663,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       // one the version's remote state is the store, read with the guard it has always had.
       // A position handed over -- a source switch, a card's resume -- wins over the store, so the
       // store is not read: a slow read, or a media server's own, would only hold the start back.
-      const together = seatRef.current.startAt();
+      const together = seatRef.current.startAt(startAtSeconds);
       const saved = fromBeginning || startAtSeconds !== undefined || together !== undefined ? null : await versionSavedRow(progressKey, remoteItem);
       // The player may have been closed or handed another film while the state was in flight;
       // starting a session here would leave an orphan nobody watches.

@@ -41,9 +41,10 @@ it("tells titles apart by what names them", () => {
 /** A film that plays on fake time, with a load after each seek. */
 class Film {
   at = 0; playing = false; rate = 1; loadMs = 0; loading = 0; opened = true; broken = false; refuse = false; first = false;
-  seeks: number[] = []; plays = 0; short = 0;
+  seeks: number[] = []; rates: number[] = []; plays = 0; short = 0; lag = 0;
   pass(ms: number) {
     if (this.loading > 0) { this.loading -= ms; return; }
+    if (this.playing && this.lag > 0) { this.lag -= ms; return; }
     if (this.playing) this.at += ms / 1000 * this.rate;
   }
   player = {
@@ -52,7 +53,7 @@ class Film {
     play: async () => { this.plays += 1; if (this.refuse) throw Object.assign(new Error("no"), { name: "NotAllowedError" }); this.playing = true; },
     pause: () => { this.playing = false; },
     seek: (to: number) => { this.seeks.push(to); this.at = to - this.short; this.loading = this.loadMs; },
-    setRate: (rate: number) => { this.rate = rate; },
+    setRate: (rate: number) => { this.rate = rate; this.rates.push(rate); },
   };
 }
 
@@ -60,6 +61,7 @@ describe("PartyDriver", () => {
   let film: Film;
   let reports: string[];
   let touch: boolean[];
+  let anchors: number[];
   let driver: PartyDriver;
   let line: PartyTimeline;
   beforeEach(() => {
@@ -67,10 +69,11 @@ describe("PartyDriver", () => {
     film = new Film();
     reports = [];
     touch = [];
+    anchors = [];
     driver = new PartyDriver({
       player: film.player, now: () => Date.now(),
       report: (status) => { if (reports.at(-1) !== status) reports.push(status); },
-      onTouchNeeded: (needed) => { touch.push(needed); },
+      onTouchNeeded: (needed) => { touch.push(needed); }, anchor: (_, position) => { anchors.push(position); },
     });
   });
   afterEach(() => { driver.stop(); vi.useRealTimers(); });
@@ -83,6 +86,52 @@ describe("PartyDriver", () => {
     }
   };
   const ahead = () => film.at - partyPosition(line, Date.now());
+
+  it("leaves the speed and the place of somebody alone as they are, and corrects once there are two", async () => {
+    film.at = 100;
+    film.lag = 2_000;
+    driver.alone = true;
+    go({ state: "playing" });
+    await pass(4_500);
+    expect(anchors).toEqual([]);
+    await pass(1_000);
+    expect(anchors).toHaveLength(1);
+    expect(Math.abs(anchors[0]! - film.at)).toBeLessThan(0.6);
+    await pass(10_000);
+    expect([film.rates, film.seeks, film.playing]).toEqual([[], [], true]);
+    go({ position: 117 });
+    await pass(500);
+    expect([film.seeks, film.playing]).toEqual([[], false]);
+    go({ state: "playing", position: film.at + 2 });
+    await pass(6_000);
+    expect([film.rates, film.seeks]).toEqual([[], []]);
+    driver.alone = false;
+    await pass(500);
+    expect(film.rates).toEqual([1.05]);
+  });
+
+  it("keeps the time line of somebody alone with a picture that stands, failed or was paused", async () => {
+    film.at = 100;
+    driver.alone = true;
+    go({ state: "playing" });
+    await pass(6_000);
+    const stood = film.at;
+    film.loading = 7_000;
+    await pass(6_000);
+    expect(anchors).toHaveLength(2);
+    expect(reports).not.toContain("stalled");
+    film.broken = true;
+    film.at = 0;
+    await pass(6_000);
+    expect(anchors).toHaveLength(3);
+    for (const place of [...anchors, driver.ownPlace(line.revision)!]) expect(Math.abs(place - stood)).toBeLessThan(0.3);
+    film.broken = false;
+    film.at = stood;
+    film.loading = 0;
+    go({ position: stood + 9 });
+    await pass(2_000);
+    expect([anchors.at(-1), anchors.length, film.seeks]).toEqual([stood, 4, []]);
+  });
 
   it("goes to the place, says it is ready and starts at the agreed instant", async () => {
     film.loadMs = 600;

@@ -625,6 +625,8 @@ one account or several: browsers, phones and televisions with the
   others are told who did it. The host can choose **Only I control playback**;
   another person's pause then stops only their own device, and Play returns
   them to the others.
+- Until somebody else joins, nothing is corrected: the film plays at its own pace
+  and the party follows it, so whoever joins lands where it really is.
 - When somebody's playback stalls, the others wait for them, at most 30 seconds.
   Who joins late, falls behind or picks another source catches up by themselves,
   and nobody waits for a source that failed to play.
@@ -637,7 +639,9 @@ one account or several: browsers, phones and televisions with the
 
 The devices usually stay within about a third of a second of each other, and
 within a second and a half on a television that passes surround sound through to
-an amplifier. In one room two loudspeakers that far apart are heard as an echo.
+an amplifier. An Apple TV with speakers over the air, such as a HomePod, keeps
+its speed too and may stay up to three seconds behind. In one room two
+loudspeakers that far apart are heard as an echo.
 A party lives in the server's memory and ends with a restart of the server;
 every device then plays on by itself.
 

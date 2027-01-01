@@ -68,6 +68,8 @@ public struct PartyView: Equatable, Sendable {
     public let members: [PartyMember]
     let last: Deed?
     let now: Double
+    /// Somebody who only lost the connection is nobody to be in step with.
+    var isAlone: Bool { members.allSatisfy { $0.isMe || $0.status == .lost } }
 
     init(_ said: JSON) {
         let own = said["own"]
@@ -109,9 +111,10 @@ extension Client {
     func partyCode(_ id: String) async throws -> PartyCode { try PartyCode(await json(party(id, "/code"), [:])) }
     func commandParty(_ id: String, _ command: PartyCommand) async throws { _ = try await json(party(id, "/command"), command.json) }
     func controlParty(_ id: String, hostOnly: Bool) async throws { _ = try await json(party(id), ["control": .string(hostOnly ? "host" : "all")], method: "PATCH") }
-    func reportToParty(_ id: String, _ revision: Int, _ status: PartyStatus, duration: Double?) async throws {
+    func reportToParty(_ id: String, _ revision: Int, _ status: PartyStatus, duration: Double?, position: Double? = nil) async throws {
         var body: [String: JSON] = ["revision": .number(Double(revision)), "status": .string(status.rawValue)]
         body["duration"] = duration.map { .number($0) }
+        body["position"] = position.map { .number($0) }
         _ = try await json(party(id, "/member"), .object(body), method: "PUT")
     }
     func leaveParty(_ id: String) async throws { _ = try await json(party(id, "/member"), method: "DELETE") }
@@ -124,10 +127,12 @@ enum Correction: Equatable {
 }
 
 /// What brings the picture back in step; the web player answers the same table of cases (`web/src/party-drift-cases.json`).
-/// `ahead` is negative when the picture is behind; `fixed` is a sound that cannot change its speed.
-func correctDrift(_ ahead: Double, direct: Bool, sinceMove: Double, sinceSeek: Double, rate: Double, fixed: Bool = false) -> Correction {
+/// `ahead` is negative when the picture is behind; `fixed` is a sound that cannot change its speed, `air` one that must not
+/// and starts late each time, so a jump would only bring the same delay again.
+func correctDrift(_ ahead: Double, direct: Bool, sinceMove: Double, sinceSeek: Double, rate: Double, fixed: Bool = false, air: Bool = false) -> Correction {
     if sinceMove < 5 { return .rate(1) }
-    let off = abs(ahead), far = fixed ? (ahead > 0 ? 10 : direct ? 1.5 : 5) : direct ? 3.0 : 10
+    let fixed = fixed || air
+    let off = abs(ahead), far = fixed ? (ahead > 0 ? 10 : !direct ? 5 : air ? 3 : 1.5) : direct ? 3.0 : 10
     if off > far, sinceSeek >= 30 { return .seek }
     if fixed { return ahead > 0.3 ? .wait : .rate(1) }
     let wanted = ahead > 0 ? 0.95 : 1.05
@@ -174,6 +179,8 @@ func correctDrift(_ ahead: Double, direct: Bool, sinceMove: Double, sinceSeek: D
     /// The original file, where a move costs nothing.
     var isDirect: Bool { get }
     var hasFixedRate: Bool { get }
+    /// The sound goes to speakers over the air. They take a while to start, and a changed speed is heard as a fault.
+    var isOverTheAir: Bool { get }
     func run()
     func stand()
     func move(to place: Double)
@@ -186,6 +193,14 @@ func correctDrift(_ ahead: Double, direct: Bool, sinceMove: Double, sinceSeek: D
     private let now: () -> Double
     private let pace: Pace
     private let report: (PartyStatus) -> Void
+    /// Tells the server where the picture of somebody watching alone really is.
+    private let anchor: (PartyStatus, Double) -> Void
+    /// Nobody else is there to be in step with, so neither the speed nor the place is corrected.
+    var alone = false
+    private var anchoredAt = -Double.infinity
+    /// The move after which the picture has played alone or behind the others, and where it was last seen alone.
+    /// A pause leaves it where it stands.
+    private var own: (revision: Int, place: Double?)?
     private var line: PartyLine?
     private var apart = false
     private var played = false
@@ -202,7 +217,9 @@ func correctDrift(_ ahead: Double, direct: Bool, sinceMove: Double, sinceSeek: D
     private var seekingSince: Double?
     private var start: Task<Void, Never>?
 
-    init(_ player: any PartyPlayer, now: @escaping () -> Double, pace: Pace, report: @escaping (PartyStatus) -> Void) { (self.player, self.now, self.pace, self.report) = (player, now, pace, report) }
+    init(_ player: any PartyPlayer, now: @escaping () -> Double, pace: Pace, report: @escaping (PartyStatus) -> Void, anchor: @escaping (PartyStatus, Double) -> Void = { _, _ in }) {
+        (self.player, self.now, self.pace, self.report, self.anchor) = (player, now, pace, report, anchor)
+    }
 
     func follow(_ line: PartyLine) {
         self.line = line
@@ -239,8 +256,12 @@ func correctDrift(_ ahead: Double, direct: Bool, sinceMove: Double, sinceSeek: D
         let now = now()
         if player.isOver, line.place(at: now) > player.place - 2 { return report(.ready) }
         // The others would wait in vain at every start and move.
-        if player.hasFailed { starvedSince = nil; return report(.apart) }
-        if player.isBusy { starvedSince = nil; return report(.loading) }
+        if player.hasFailed || player.isBusy {
+            let status = player.hasFailed ? PartyStatus.apart : .loading
+            starvedSince = nil
+            report(status)
+            return keep(status, line, now)
+        }
         if let since = seekingSince, player.isReady { (lead, seekingSince, movedAt) = (min(8, max(0.2, now - since)), nil, now) }
         line.state != .playing || now < line.at ? hold(player, line, now) : run(player, line, now)
     }
@@ -250,7 +271,13 @@ func correctDrift(_ ahead: Double, direct: Bool, sinceMove: Double, sinceSeek: D
         set(rate: 1)
         if !player.isPaused { player.stand() }
         // A paused picture is set exactly; one that only waits for somebody is not moved for a trifle.
-        if abs(player.place - line.position) > (line.state == .paused ? 0.2 : 0.5), placedFor.map({ $0 != (line.revision, line.position) }) ?? true {
+        let late = line.position - player.place, played = own?.revision == line.revision
+        let stays = played && (alone || player.isOverTheAir && late > 0 && late < (player.isDirect ? 3 : 5))
+        if stays, alone, line.state == .paused, player.isReady, abs(late) > 0.2, placedFor.map({ $0 != (line.revision, line.position) }) ?? true {
+            placedFor = (line.revision, line.position)
+            anchor(.ready, player.place)
+        }
+        if !stays, abs(player.place - line.position) > (line.state == .paused ? 0.2 : 0.5), placedFor.map({ $0 != (line.revision, line.position) }) ?? true {
             placedFor = (line.revision, line.position)
             player.move(to: line.position)
             return report(.loading)
@@ -261,6 +288,8 @@ func correctDrift(_ ahead: Double, direct: Bool, sinceMove: Double, sinceSeek: D
 
     private func run(_ player: any PartyPlayer, _ line: PartyLine, _ now: Double) {
         let ahead = player.place - line.place(at: now)
+        if alone { return runAlone(player, line, now) }
+        if player.isOverTheAir { own = (line.revision, nil) }
         guard player.isReady else {
             let since = starvedSince ?? now
             starvedSince = since
@@ -283,7 +312,7 @@ func correctDrift(_ ahead: Double, direct: Bool, sinceMove: Double, sinceSeek: D
         if aligning, ahead > 0.15, ahead < 60 { return stand(player) }
         aligning = false
         if abs(ahead) < 1 { attempts = 0 }
-        switch correctDrift(ahead, direct: player.isDirect, sinceMove: now - movedAt, sinceSeek: now - soughtAt, rate: rate, fixed: player.hasFixedRate) {
+        switch correctDrift(ahead, direct: player.isDirect, sinceMove: now - movedAt, sinceSeek: now - soughtAt, rate: rate, fixed: player.hasFixedRate, air: player.isOverTheAir) {
         case .rate(let rate): set(rate: rate)
         case .wait: stand(player)
         case .seek:
@@ -291,6 +320,29 @@ func correctDrift(_ ahead: Double, direct: Bool, sinceMove: Double, sinceSeek: D
             set(rate: 1)
             seekAhead(player, line, now)
         }
+    }
+
+    private func runAlone(_ player: any PartyPlayer, _ line: PartyLine, _ now: Double) {
+        if own?.revision != line.revision { own = (line.revision, nil) }
+        set(rate: 1)
+        (starvedSince, aligning, attempts) = (nil, false, 0)
+        if player.isPaused {
+            movedAt = now
+            player.run()
+        }
+        if player.isReady { (played, own) = (true, (line.revision, player.place)) }
+        let status = player.isReady ? PartyStatus.ready : .loading
+        report(status)
+        keep(status, line, now)
+    }
+
+    /// The time line of somebody alone stays with the picture, also while that stands.
+    private func keep(_ status: PartyStatus, _ line: PartyLine, _ now: Double) {
+        guard alone, line.state == .playing, let own, own.revision == line.revision, let place = own.place else { return }
+        // The same rest after a start as the correction takes.
+        guard abs(place - line.place(at: now)) > 0.3, now - movedAt >= 5, now - anchoredAt >= 5 else { return }
+        anchoredAt = now
+        anchor(status, place)
     }
 
     private func stand(_ player: any PartyPlayer) {

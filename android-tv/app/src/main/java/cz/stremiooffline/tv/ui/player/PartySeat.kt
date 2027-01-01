@@ -103,7 +103,7 @@ class PartySeat internal constructor(
   private var running = false
   internal var awake by mutableStateOf(false)
 
-  private val driver = PartyDriver(this, scope, { room?.now() ?: 0L }, ::report)
+  private val driver = PartyDriver(this, scope, { room?.now() ?: 0L }, ::report, ::anchor)
   private var reported: Triple<Int, PartyStatus, Long>? = null
   private var reporting: Triple<Int, PartyStatus, Long>? = null
   private var reportedAt = 0L
@@ -224,7 +224,10 @@ class PartySeat internal constructor(
       overtaken++
     }
     running = !line.paused && !apart
-    moving = null
+    // The line of somebody alone also moves by itself, which is no answer to a step made here.
+    val same = before?.timeline?.let { it.revision == line.revision && it.state == line.state } == true && before?.own?.title == now.own.title
+    if (!same) moving = null
+    driver.alone = now.alone
     driver.follow(line)
   }
 
@@ -246,6 +249,8 @@ class PartySeat internal constructor(
       followed()
       while (true) {
         delay(TICK_MS)
+        // Somebody coming or going leaves the time line as it is.
+        driver.alone = party?.alone == true
         driver.tick()
       }
     } finally {
@@ -306,6 +311,12 @@ class PartySeat internal constructor(
     scope.launch {
       if (room.report(status, line.revision, duration.takeIf { it > 0 }) && reporting == what) reported = what
     }
+  }
+
+  private fun anchor(status: PartyStatus, position: Double) {
+    val room = room ?: return
+    val line = party?.timeline ?: return
+    scope.launch { room.report(status, line.revision, null, position) }
   }
 
   override fun position(): Double {

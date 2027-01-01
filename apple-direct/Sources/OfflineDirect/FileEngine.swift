@@ -138,6 +138,13 @@ public final class FileEngine: OfflineCore.Engine {
     /// How it plays, for the log.
     private var route: String { "\(inner.videoRoute)/\(inner.videoFormat)/\(inner.audioDelivery)" }
 
+    /// What the player inside is doing, for the log.
+    public var standing: [String: String] {
+        guard let player = inner.currentAVPlayer else { return [:] }
+        let state = switch player.timeControlStatus { case .paused: "paused"; case .playing: "playing"; case .waitingToPlayAtSpecifiedRate: "waiting"; @unknown default: "other" }
+        return ["state": state, "why": player.reasonForWaitingToPlay?.rawValue ?? ""]
+    }
+
     /// What it knows itself, for the diagnostics panel.
     public var facts: [PlayerModel.Fact] {
         let rate = Double(inner.sourceVideoBitrate), ahead = inner.bufferedPosition - inner.clock.currentTime

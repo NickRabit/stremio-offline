@@ -39,23 +39,23 @@ import XCTest
 
     /// A film on the test's own time, with a load after each move.
     private final class Film: PartyPlayer {
-        var place = 0.0, plays = false, speed = 1.0, load = 0.0, loading = 0.0, opened = true, hasFailed = false, hasFixedRate = false, isOver = false, short = 0.0
-        var moves: [Double] = []
-        func pass(_ seconds: Double) { if loading > 1e-9 { loading -= seconds } else if plays { place += seconds * speed } }
+        var place = 0.0, plays = false, speed = 1.0, load = 0.0, loading = 0.0, opened = true, hasFailed = false, hasFixedRate = false, isOverTheAir = false, isOver = false, short = 0.0
+        var moves: [Double] = [], lag = 0.0, startLag = 0.0, speeds: [Double] = []
+        func pass(_ seconds: Double) { if loading > 1e-9 { loading -= seconds } else if plays { if lag > 1e-9 { lag -= seconds } else { place += seconds * speed } } }
         var isBusy: Bool { !opened }
         var isReady: Bool { loading <= 1e-9 }
         var isPaused: Bool { !plays }
         var isDirect: Bool { true }
-        func run() { plays = true }
+        func run() { plays = true; lag = max(lag, startLag) }
         func stand() { plays = false }
-        func move(to place: Double) { moves.append(place); self.place = place - short; loading = load }
-        func set(rate: Double) { speed = rate }
+        func move(to place: Double) { moves.append(place); self.place = place - short; loading = load; lag = max(lag, startLag) }
+        func set(rate: Double) { speed = rate; speeds.append(rate) }
     }
 
     private let film = Film(), time = ManualTime()
-    private var reports: [PartyStatus] = [], said = 0
+    private var reports: [PartyStatus] = [], said = 0, anchors: [Double] = []
     private var line = PartyLine(1, .paused, 100, at: 0)
-    private lazy var driver = PartyDriver(film, now: { [time] in time.now + 1000 }, pace: time.pace) { [unowned self] in said += 1; if reports.last != $0 { reports.append($0) } }
+    private lazy var driver = PartyDriver(film, now: { [time] in time.now + 1000 }, pace: time.pace) { [unowned self] in said += 1; if reports.last != $0 { reports.append($0) } } anchor: { [unowned self] in anchors.append($1) }
     private var ahead: Double { film.place - line.place(at: time.now + 1000) }
 
     private func go(_ state: PartyLine.State, in seconds: Double = 0) async {
@@ -106,6 +106,68 @@ import XCTest
         XCTAssertEqual(film.speed, 1)
         XCTAssertEqual(ahead, 0, accuracy: 0.12)
         XCTAssertEqual(film.moves, [])
+    }
+
+    func testTheLineOfSomebodyAloneStaysWithAPictureThatStandsFailedOrWasPaused() async {
+        film.place = 100
+        driver.alone = true
+        await go(.playing)
+        await pass(6)
+        let stood = film.place
+        film.loading = 7
+        await pass(6)
+        XCTAssertEqual(anchors.count, 2)
+        XCTAssertFalse(reports.contains(.stalled))
+        (film.hasFailed, film.place) = (true, 0)
+        await pass(6)
+        XCTAssertEqual(anchors.count, 3)
+        for place in anchors { XCTAssertEqual(place, stood, accuracy: 0.3) }
+        (film.hasFailed, film.place, film.loading) = (false, stood, 0)
+        line = PartyLine(1, .paused, stood + 9, at: time.now + 1000)
+        driver.follow(line)
+        await pass(2)
+        XCTAssertEqual(anchors.count, 4)
+        XCTAssertEqual(anchors.last ?? 0, film.place, accuracy: 0.3)
+        XCTAssertEqual(film.moves, [])
+    }
+
+    func testAPauseDoesNotSkipWhatSpeakersOverTheAirAreBehind() async {
+        (film.isOverTheAir, film.place, film.startLag) = (true, 100, 2)
+        await go(.playing)
+        await pass(10)
+        line = PartyLine(1, .paused, line.place(at: time.now + 1000), at: time.now + 1000)
+        driver.follow(line)
+        await pass(2)
+        XCTAssertFalse(film.plays)
+        XCTAssertEqual(film.moves, [])
+        XCTAssertEqual(reports.last, .ready)
+    }
+
+    func testSomebodyAloneKeepsTheSpeedAndThePlaceAndIsCorrectedOnceThereAreTwo() async {
+        film.place = 100
+        film.lag = 2
+        driver.alone = true
+        await go(.playing)
+        await pass(4.5)
+        XCTAssertEqual(anchors, [])
+        await pass(1)
+        XCTAssertEqual(anchors.count, 1)
+        XCTAssertEqual(anchors.first ?? 0, film.place, accuracy: 0.6)
+        await pass(10)
+        XCTAssertEqual(film.speeds + film.moves, [])
+        XCTAssertTrue(film.plays)
+        line = PartyLine(1, .paused, 117, at: time.now + 1000)
+        driver.follow(line)
+        await pass(0.5)
+        XCTAssertFalse(film.plays)
+        XCTAssertEqual(film.moves, [], "a pause does not move the picture")
+        line = PartyLine(1, .playing, film.place + 2, at: time.now + 1000)
+        driver.follow(line)
+        await pass(6)
+        XCTAssertEqual(film.speeds + film.moves, [])
+        driver.alone = false
+        await pass(0.5)
+        XCTAssertEqual(film.speeds, [1.05])
     }
 
     func testMovesWhenFarBehindAndWaitsWhenItLandsAhead() async {
@@ -212,6 +274,23 @@ import XCTest
         XCTAssertTrue(film.plays)
         XCTAssertEqual(ahead, 0, accuracy: 0.1)
         XCTAssertEqual(film.moves, [])
+    }
+
+    func testSpeakersOverTheAirNeverHearAnotherSpeedNorAJumpAfterEachStart() async {
+        (film.isOverTheAir, film.place, film.startLag) = (true, 100, 2)
+        await go(.playing)
+        await pass(70)
+        XCTAssertEqual(film.speeds, [])
+        XCTAssertEqual(film.moves, [])
+        XCTAssertEqual(ahead, -2, accuracy: 0.1)
+        film.place -= 4
+        await pass(2)
+        XCTAssertEqual(film.moves.count, 1, "too far behind, it moves")
+        await pass(70)
+        XCTAssertEqual(film.moves.count, 1)
+        XCTAssertEqual(film.speeds, [])
+        XCTAssertTrue(film.plays)
+        XCTAssertLessThan(abs(ahead), 3)
     }
 
     func testAMemberWhoseVersionIsOverDoesNotHoldTheOthersUp() async {

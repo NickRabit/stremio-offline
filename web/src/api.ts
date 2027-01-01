@@ -929,7 +929,7 @@ export const api = {
     request<void>(`/api/parties/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(body) }),
   commandParty: (id: string, command: PartyCommand) =>
     request<{ timeline: PartyTimeline }>(`/api/parties/${encodeURIComponent(id)}/command`, { method: "POST", body: JSON.stringify(command) }),
-  reportToParty: (id: string, body: { revision: number; status: PartyStatus; duration?: number }) =>
+  reportToParty: (id: string, body: { revision: number; status: PartyStatus; duration?: number; position?: number }) =>
     request<{ timeline: PartyTimeline }>(`/api/parties/${encodeURIComponent(id)}/member`, { method: "PUT", body: JSON.stringify(body) }),
   leaveParty: (id: string) => request<void>(`/api/parties/${encodeURIComponent(id)}/member`, { method: "DELETE" }),
   requestDeviceUpdate: (id: string) =>

@@ -26,7 +26,7 @@ interface PartyApi {
 
   suspend fun controlParty(id: String, hostOnly: Boolean): Unit = throw ApiError(ApiFailure.Generic)
 
-  suspend fun reportToParty(id: String, revision: Int, status: PartyStatus, duration: Double?): Unit = throw ApiError(ApiFailure.Generic)
+  suspend fun reportToParty(id: String, revision: Int, status: PartyStatus, duration: Double?, position: Double? = null): Unit = throw ApiError(ApiFailure.Generic)
 
   suspend fun leaveParty(id: String): Unit = throw ApiError(ApiFailure.Generic)
 
@@ -126,7 +126,10 @@ data class PartyDto(
   val members: List<PartyMemberDto> = emptyList(),
   val last: PartyDeedDto? = null,
   val now: Long = 0,
-)
+) {
+  /** Somebody who only lost the connection is nobody to be in step with. */
+  val alone: Boolean get() = members.all { it.you || it.status == "lost" }
+}
 
 @Serializable
 data class PartyStartedDto(val id: String, val code: String, val expiresIn: Int)
@@ -156,7 +159,7 @@ internal data class PartyCommandBody(val action: String, val revision: Int? = nu
 internal data class PartyControlBody(val control: String)
 
 @Serializable
-internal data class PartyReportBody(val revision: Int, val status: String, val duration: Double? = null)
+internal data class PartyReportBody(val revision: Int, val status: String, val duration: Double? = null, val position: Double? = null)
 
 internal fun partyEvent(event: String, data: String): PartyEvent? = when (event) {
   "party" -> PartyEvent.View(ApiJson.decodeFromString(PartyDto.serializer(), data))
