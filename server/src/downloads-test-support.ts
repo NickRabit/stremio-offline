@@ -139,7 +139,7 @@ export const filled = (from: number, length: number) => Buffer.from(Array.from({
 
 /** Serves byte ranges, and every byte says where in the file it belongs, so a segment written
  *  to the wrong offset cannot pass unnoticed. */
-export const rangeServer = (options: { total?: number; ranges?: boolean; cutAt?: number; probeOnly?: boolean } = {}) => new Promise<{
+export const rangeServer = (options: { total?: number; ranges?: boolean; cutAt?: number; probeOnly?: boolean; holdFirstBody?: boolean } = {}) => new Promise<{
   server: Server; port: number; peak: () => number; requests: () => string[];
 }>((resolve) => {
   const total = options.total ?? SEGMENTED_TOTAL;
@@ -153,6 +153,11 @@ export const rangeServer = (options: { total?: number; ranges?: boolean; cutAt?:
     const probe = Boolean(match && match[1] === "0" && match[2] === "0");
     if (!match || options.ranges === false || (options.probeOnly && !probe)) {
       res.writeHead(200, { "content-length": String(total), "content-type": "video/mp4" });
+      // Pause tests need a partial file until the client closes this response.
+      if (options.holdFirstBody && requests.length === 1) {
+        res.write(filled(0, MB));
+        return;
+      }
       // Paced the way the range branch is, and stopping the moment the client gives up. A
       // segment request answered with the whole file is a body nobody wants: written in one
       // synchronous burst, four of those queue the file four times over and hold the loop
