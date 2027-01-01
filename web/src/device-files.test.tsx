@@ -13,6 +13,14 @@ const insideTheApp = (answer: unknown = {}) => {
   window.stremioOfflineApp = { files: skills };
   return postMessage;
 };
+const insideAirPlay = () => {
+  const postMessage = vi.fn(async (message: { ask?: boolean; allow?: boolean }) =>
+    message.allow === undefined ? { on: true } : { on: message.allow });
+  vi.stubGlobal("navigator", { userAgent: "StremioOfflinePhone/1" });
+  vi.stubGlobal("webkit", { messageHandlers: { stremioAirPlay: { postMessage } } });
+  window.stremioOfflineApp = { airPlay: true };
+  return postMessage;
+};
 afterEach(() => {
   delete window.stremioOfflineApp;
   localStorage.clear();
@@ -115,5 +123,17 @@ describe("DeviceFilesSettings", () => {
     expect(host.querySelector("select")!.value).toBe("0");
     await choose("1");
     expect(deviceFilesOn()).toBe(true);
+  });
+
+  it("offers AirPlay without direct files and writes its switch", async () => {
+    const postMessage = insideAirPlay();
+    await act(async () => { root.render(<DeviceFilesSettings/>); });
+    expect(host.textContent).toContain("AirPlay to a television");
+    const select = host.querySelector<HTMLSelectElement>('select[aria-label="AirPlay to a television (trial)"]')!;
+    expect(select.value).toBe("1");
+    await choose("0");
+    expect(postMessage).toHaveBeenCalledWith({ ask: true });
+    expect(postMessage).toHaveBeenCalledWith({ allow: false });
+    expect(select.value).toBe("0");
   });
 });

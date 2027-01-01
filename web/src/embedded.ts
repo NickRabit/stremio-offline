@@ -147,7 +147,7 @@ declare global {
     stremioOfflineLeave?: () => Promise<LeaveAnswer>;
     stremioOfflineStand?: (stand: PageStand) => void;
     /** Set by the app before the page starts; an older app sets nothing. */
-    stremioOfflineApp?: { changesServer?: boolean; files?: FileSkills };
+    stremioOfflineApp?: { changesServer?: boolean; files?: FileSkills; airPlay?: boolean };
   }
 }
 
