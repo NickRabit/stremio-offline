@@ -77,6 +77,7 @@ export const en = {
   "pair.validFor": "Expires in",
   "pair.warning": "Only approve a code shown on a device you want to sign in.",
   "pair.success": "Device approved. It finishes signing in on its own.",
+  "app.openIn": "Open in the app",
   "pair.expires": "This code expires in {seconds} seconds.",
   "pair.phone": "Sign in with phone",
   "phone.scan": "Scan the QR code with a phone that is signed in, then approve this browser there.",

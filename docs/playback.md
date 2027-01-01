@@ -611,7 +611,10 @@ one account or several: browsers, phones and televisions with the
 - **Watch together** is in a title's details, in the menu of a library file and
   among the player's controls, on the television too. It shows a code and a QR
   link, valid for ten minutes; whoever is invited opens the link, or types the
-  code under **Join with a code** in the account menu.
+  code under **Join with a code** in the account menu. The camera of an iPhone or
+  iPad opens the link in the browser, where **Open in the app** hands the code
+  over to the [app](ios-app-spec.md); it then asks the server it is signed in to,
+  whatever address it knows that server at.
 - The invited person first sees who invites them, to what and how far it is, and
   can watch there or on a television of their account. Somebody without access
   to the title is refused and does not learn what it was.

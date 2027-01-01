@@ -9,6 +9,7 @@ import { t, useI18n } from "./i18n";
 import { commandId, followLive } from "./live-tv";
 import { sameTitle, ServerClock } from "./party-sync";
 import { isLoopbackHost } from "./PhoneSignIn";
+import { OpenInApp } from "./OpenInApp";
 import { ScanCode } from "./ScanCode";
 import type { LiveTelevision, LiveTitle, PartyCommand, PartyMember, PartyPreview, PartyStatus, PartyTitle, PartyView } from "./types";
 
@@ -470,6 +471,7 @@ function JoinDialog({ code: linked, id, instead, left, onClose, onJoined, onNoti
         <button type="button" className="icon-button" aria-label={t("common.close")} onClick={onClose}><X/></button>
       </div>
       <form id="party-join" className="dialog-body" onSubmit={(event) => { event.preventDefault(); if (code.trim()) void inspect({ code: code.trim() }); }}>
+        {linked && !replacing && <OpenInApp link={{ party: linked }}/>}
         {replacing ? <p className="live-tv-question">{replacing.playing
           ? t("live.replaceTitle", { title: replacing.playing, tv: replacing.name }) : t("live.replaceAny", { tv: replacing.name })}</p>
           : preview ? <div className="party-preview">

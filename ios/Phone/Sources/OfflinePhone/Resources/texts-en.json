@@ -147,6 +147,7 @@
 "app_go_to_clean_catalog": "Back to a clean catalog",
 "app_go_to_library": "Go to the library",
 "app_go_to_start": "Go to the start page",
+"app_open_in": "Open in the app",
 "app_server_no_internet": "No internet",
 "app_server_no_internet_hint": "The server cannot reach the internet. Local files still play; catalogues, descriptions and online sources come back with the connection.",
 "app_server_online": "Server online",

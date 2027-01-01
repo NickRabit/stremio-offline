@@ -106,6 +106,8 @@ private struct EntranceView: View {
     @StateObject private var network: NetworkWatch
     @StateObject private var coordinator: FrameCoordinator
     @State private var changeNotice: OfflineStripNotice?
+    /// A code handed over by the browser waits here through the sign-in, no longer than the server keeps it.
+    @State private var scanned: ScannedCode?
 
     init(entrance: Entrance, choices: Choices) {
         self.entrance = entrance
@@ -120,10 +122,14 @@ private struct EntranceView: View {
             ForEach(frames) { frame in
                 InsideFrame(entrance: entrance, session: frame.session, choices: choices,
                             shown: frame.shown, initialQuery: frame.query, coordinator: coordinator,
-                            notice: frame.shown ? activeNotice : nil, closeNotice: { changeNotice = nil })
+                            notice: frame.shown ? activeNotice : nil, closeNotice: { changeNotice = nil },
+                            scanned: $scanned)
                     .id(frame.id)
                     .zIndex(frame.shown ? 1 : 0)
             }
+        }
+        .onOpenURL { link in
+            if let query = WebAddress.scanned(link) { scanned = ScannedCode(query: query) }
         }
         .onChange(of: phase, initial: true) { _, now in
             entrance.active(now == .active)
@@ -212,6 +218,12 @@ private struct EntranceView: View {
     private var activeNotice: OfflineStripNotice? {
         entrance.offer == .device ? .offer : changeNotice
     }
+}
+
+struct ScannedCode: Equatable {
+    let query: String
+    private let until = Date.now.addingTimeInterval(600)
+    var isValid: Bool { Date.now < until }
 }
 
 private struct FrameEntry: Identifiable {

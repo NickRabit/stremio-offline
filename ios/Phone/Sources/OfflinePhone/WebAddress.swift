@@ -59,6 +59,16 @@ public enum WebAddress {
         return "?" + pairs.map { encoded($0.0) + "=" + encoded($0.1) }.joined(separator: "&")
     }
 
+    /// What a page in the browser handed over from a scanned code: the code alone, never an address. Anybody may send such
+    /// a link, so nothing else gets through, and the page still asks before it joins or approves.
+    public static func scanned(_ link: URL) -> String? {
+        guard link.scheme?.lowercased() == "stremio-offline", link.host?.lowercased() == "open",
+              let items = URLComponents(url: link, resolvingAgainstBaseURL: false)?.queryItems, items.count == 1, let item = items.first,
+              ["pair", "party"].contains(item.name), let code = item.value, (1...16).contains(code.count),
+              code.unicodeScalars.allSatisfy({ $0.isASCII && ($0.properties.isAlphabetic || $0.properties.numericType != nil || $0 == "-") }) else { return nil }
+        return "?" + item.name + "=" + encoded(code)
+    }
+
     static func encoded(_ value: String) -> String {
         value.utf8.map { byte -> String in
             switch byte {

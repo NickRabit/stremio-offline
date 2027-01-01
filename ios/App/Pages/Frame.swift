@@ -12,6 +12,7 @@ struct InsideFrame: View {
     let coordinator: FrameCoordinator
     let notice: OfflineStripNotice?
     let closeNotice: () -> Void
+    @Binding var scanned: ScannedCode?
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var browser: WebBrowser
@@ -23,13 +24,14 @@ struct InsideFrame: View {
 
     init(entrance: Entrance, session: Session, choices: Choices, shown: Bool,
          initialQuery: String?, coordinator: FrameCoordinator,
-         notice: OfflineStripNotice?, closeNotice: @escaping () -> Void) {
+         notice: OfflineStripNotice?, closeNotice: @escaping () -> Void, scanned: Binding<ScannedCode?>) {
         self.entrance = entrance
         self.session = session
         self.choices = choices
         self.shown = shown
         self.coordinator = coordinator
         (self.notice, self.closeNotice) = (notice, closeNotice)
+        _scanned = scanned
         let navigation = Navigation(account: session.account, preferences: session.preferences,
                                     restricted: session.server.restricted, pocket: session.pocket)
         let start = navigation.start
@@ -113,8 +115,9 @@ struct InsideFrame: View {
             })
             await light.run()
         }
-        .onAppear { activate() }
-        .onChange(of: shown) { _, _ in activate() }
+        .onAppear { activate(); openScanned() }
+        .onChange(of: shown) { _, _ in activate(); openScanned() }
+        .onChange(of: scanned) { _, _ in openScanned() }
         .onDisappear { coordinator.retire(browser) }
         .sheet(item: Binding(
             get: { shown ? profileRequest : nil },
@@ -132,6 +135,15 @@ struct InsideFrame: View {
                 .presentationBackground(.clear)
                 .presentationDetents([.large])
         }
+    }
+
+    /// Without the server there is nobody to ask about the code, so it waits for it.
+    private func openScanned() {
+        guard shown, !session.pocket, let code = scanned else { return }
+        scanned = nil
+        guard code.isValid else { return }
+        (moreOpen, accountOpen) = (false, false)
+        browser.open(scanned: code.query)
     }
 
     private func activate() {

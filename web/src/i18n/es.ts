@@ -3512,6 +3512,7 @@ export const es: Catalog = {
   "pair.validFor": "Caduca en",
   "pair.warning": "Aprueba solo un código mostrado en un dispositivo en el que quieras iniciar sesión.",
   "pair.success": "Dispositivo aprobado. Terminará de iniciar sesión por sí solo.",
+  "app.openIn": "Abrir en la aplicación",
   "pair.expires": "Este código caduca en {seconds} segundos.",
   "pair.phone": "Iniciar sesión con el teléfono",
   "phone.scan": "Escanea el código QR con un teléfono que tenga la sesión iniciada y aprueba allí este navegador.",

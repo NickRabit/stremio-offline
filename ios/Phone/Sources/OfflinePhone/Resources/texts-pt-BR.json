@@ -147,6 +147,7 @@
 "app_go_to_clean_catalog": "Voltar para um catálogo limpo",
 "app_go_to_library": "Ir para a biblioteca",
 "app_go_to_start": "Ir para a página inicial",
+"app_open_in": "Abrir no aplicativo",
 "app_server_no_internet": "Sem internet",
 "app_server_no_internet_hint": "O servidor não alcança a internet. Arquivos locais continuam tocando; catálogos, descrições e fontes on-line voltam com a conexão.",
 "app_server_online": "Servidor on-line",
