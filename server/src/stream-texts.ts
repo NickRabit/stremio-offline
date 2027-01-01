@@ -201,7 +201,7 @@ export function codecsOf(init: Buffer): string | undefined {
   return sound && `${picture},${sound}`;
 }
 
-export function textMaster(texts: StreamTexts, hdr?: Hdr, address: Address = itself, codecs?: string): string {
+export function textMaster(texts: StreamTexts, hdr?: Hdr, address: Address = itself, codecs?: string, bitrate = 0): string {
   const lines = ["#EXTM3U", "#EXT-X-VERSION:7", "#EXT-X-INDEPENDENT-SEGMENTS"];
   texts.offers.forEach((offer, track) => {
     if (!shownTexts(texts).includes(offer)) return;
@@ -209,11 +209,11 @@ export function textMaster(texts: StreamTexts, hdr?: Hdr, address: Address = its
     lines.push(`#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="texts",NAME="${offer.label}"${offer.language ? `,LANGUAGE="${offer.language}"` : ""},DEFAULT=${first},AUTOSELECT=${first},FORCED=NO,URI="${address(`text-${track}.m3u8`)}"`);
   });
   const named = lines.length > 3 ? ',SUBTITLES="texts"' : "";
-  return `${[...lines, `#EXT-X-STREAM-INF:BANDWIDTH=8000000${hdr ? `,RESOLUTION=${hdr.width}x${hdr.height},FRAME-RATE=${hdr.frameRate.toFixed(3)}${codecs ? `,CODECS="${codecs}"` : ""},VIDEO-RANGE=${hdr.range}` : ""}${named}`, address("index-0.m3u8")].join("\n")}\n`;
+  return `${[...lines, `#EXT-X-STREAM-INF:BANDWIDTH=${Math.max(8_000_000, Math.round(bitrate * 1.5))}${hdr ? `,RESOLUTION=${hdr.width}x${hdr.height},FRAME-RATE=${hdr.frameRate.toFixed(3)}${codecs ? `,CODECS="${codecs}"` : ""},VIDEO-RANGE=${hdr.range}` : ""}${named}`, address("index-0.m3u8")].join("\n")}\n`;
 }
 
 /** Where one run of the conversion lies in the film. */
-export interface TextPlace { directory: string; offset: number; streamStart: number }
+export interface TextPlace { directory: string; offset: number; streamStart: number; /** Of the whole file, in bits a second. */ bitrate?: number }
 
 /** Those beside the film are read once. After a failure the film goes on without them, and they are tried again later. */
 function beside(texts: StreamTexts, offer: TextOffer): Promise<Cue[]> {
@@ -268,7 +268,7 @@ export async function wholeTextFile(name: string, texts: StreamTexts, film: Whol
 export async function textFile(name: string, texts: StreamTexts, place: TextPlace, hdr: Hdr | undefined, address: Address = itself, wait: (ms: number) => Promise<unknown> = sleep): Promise<TextFile | undefined> {
   if (name === MASTER) {
     const init = hdr && await readFile(path.join(place.directory, "init.mp4")).catch(() => undefined);
-    return { type: "playlist", body: textMaster(texts, hdr, address, init && codecsOf(init)) };
+    return { type: "playlist", body: textMaster(texts, hdr, address, init && codecsOf(init), place.bitrate) };
   }
   const match = TEXT_NAME.exec(name);
   const track = match ? Number(match[1]) : -1;

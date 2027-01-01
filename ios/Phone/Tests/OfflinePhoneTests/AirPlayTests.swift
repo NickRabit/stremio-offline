@@ -117,6 +117,71 @@ final class AirPlayTests: XCTestCase {
         steady.close()
     }
 
+    /// An Apple TV on a screen without HDR says nothing when it refuses the list that names HDR. The film only never moves.
+    func testAnHDRFilmATelevisionRefusesWithSubtitlesPlaysWithoutThem() async {
+        let list = URL(string: "http://home/p/1/texts.m3u8?airplay=x")!, bare = "http://home/p/1/index-0.m3u8?airplay=x"
+        for (hdr, moves, reads) in [(true, false, true), (true, true, true), (false, false, true), (true, false, false)] {
+            let time = TestClock(), waiter = TestWaiter(time), inner = TestEngine()
+            inner.announces = false
+            let steady = SteadyEngine(inner, file: { _ in nil }, clock: { time.now }, wait: { await waiter.wait($0) })
+            var reads = reads, refused = 0
+            steady.isHDR = { hdr }
+            steady.wantsTexts = { reads }
+            steady.refusedTexts = { refused += 1 }
+            steady.open(list, cookies: [], at: 12, sound: nil, playing: true, picture: true)
+            XCTAssertEqual(inner.opens.map(\.url.absoluteString), [reads ? list.absoluteString : bare], "nobody reads, so nothing may stop the film")
+            steady.isAway = true
+            await settle()
+            inner.emit(.time(12))
+            inner.emit(.waiting(true))
+            for second in 1...9 {
+                if moves { (inner.place, _) = (12 + Double(second), inner.emit(.time(12 + Double(second)))) }
+                await waiter.advance(1)
+                await settle()
+            }
+            let left = hdr && !moves && reads
+            XCTAssertEqual(refused, left ? 1 : 0)
+            XCTAssertEqual(inner.opens.last?.url.absoluteString, left || !reads ? bare : list.absoluteString, "\(hdr) \(moves) \(reads)")
+            guard left else {
+                let before = inner.opens.count
+                if hdr, !reads {
+                    reads = true
+                    steady.textsChanged()
+                    XCTAssertEqual(inner.opens.last?.url, list, "chosen later, they are tried")
+                } else { XCTAssertEqual(before, 1) }
+                steady.close()
+                continue
+            }
+            steady.open(list, cookies: [], at: 40, sound: nil, playing: true, picture: true)
+            XCTAssertEqual(inner.opens.last?.url.absoluteString, bare, "the next place is not held up again")
+            steady.textsChanged(refused: false)
+            XCTAssertEqual(inner.opens.last?.url, list, "another television is asked anew")
+            steady.close()
+        }
+    }
+
+    func testAnHDRFilmThatStandsEvenWithoutSubtitlesIsMadeOrdinary() async {
+        for (ready, seconds) in [(true, 9), (false, 16)] {
+            let time = TestClock(), waiter = TestWaiter(time), inner = TestEngine()
+            (inner.announces, inner.isReady) = (false, ready)
+            let steady = SteadyEngine(inner, file: { _ in nil }, clock: { time.now }, wait: { await waiter.wait($0) })
+            var heard: [EngineEvent] = []
+            steady.happened = { heard.append($0) }
+            steady.isHDR = { true }
+            steady.isAway = true
+            steady.open(URL(string: "http://home/p/1/master.m3u8")!, cookies: [], at: 12, sound: nil, playing: true, picture: true)
+            await settle()
+            inner.place = 12.4
+            inner.emit(.waiting(true))
+            for _ in 1..<seconds { await waiter.advance(1); await settle() }
+            XCTAssertFalse(heard.contains(.unreadable), "a television may take a while to switch")
+            await waiter.advance(1)
+            await settle()
+            XCTAssertEqual(heard.filter { $0 == .unreadable }.count, 1)
+            steady.close()
+        }
+    }
+
     func testAStuckClockNudgesReopensAndThenReportsTheLoss() async {
         let time = TestClock(), waiter = TestWaiter(time)
         let inner = TestEngine()

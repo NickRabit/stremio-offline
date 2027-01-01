@@ -42,6 +42,8 @@ public final class AirPlayPlay: Identifiable {
     @ObservationIgnored private let output: @MainActor () -> String?
     @ObservationIgnored private let second: Double
     @ObservationIgnored private var televisions: Set<String> = []
+    /// Televisions without HDR, which take an HDR film only without subtitles. Known until the app ends.
+    @ObservationIgnored private static var flat: Set<String> = []
     /// The output the phone had before this screen; nobody chose it here.
     @ObservationIgnored private var found: String?
     @ObservationIgnored private var probing: String?
@@ -159,7 +161,14 @@ public final class AirPlayPlay: Identifiable {
         journal = client.journal
         self.report = report
         (self.output, self.second) = (output, second)
-        steady.tells = { [weak self] what in self?.step(what) }
+        steady.tells = { [weak self] what in
+            self?.step(what)
+            // The viewer may close the app over a film that stands.
+            if what.hasPrefix("refused") { self?.tellSteps() }
+        }
+        steady.isHDR = { [weak player] in player?.descriptor["playing"]["hdr"].text != nil }
+        steady.wantsTexts = { [weak self] in self?.wanted != nil }
+        steady.refusedTexts = { [weak self] in if let name = self?.airPlayName { Self.flat.insert(name) } }
         // The server may have forgotten the source while the film stood. Only the page can look an addon's source up again.
         player.renewed = { [weak self] order, _, _ in
             guard film.saved == nil, let path = film.source?["localPath"].text else {
@@ -250,6 +259,8 @@ public final class AirPlayPlay: Identifiable {
         subtitle = index.flatMap { offered.indices.contains($0) ? $0 : nil }
         wanted = subtitle.map { offered[$0] }
         player.also = ["texts": asked.with("wanted", wanted.map { .string($0) } ?? .null)]
+        // Chosen by hand, they are tried even where a television stood with them before.
+        steady.textsChanged(refused: subtitle == nil ? nil : false)
         select()
         // The server plays the file as it is, and nothing can be added to that.
         guard subtitle != nil, player.descriptor["mode"].string == "direct" else { return }
@@ -448,6 +459,7 @@ public final class AirPlayPlay: Identifiable {
         // Nobody asked here for the output the phone already had, so it is tried without a sound.
         screen.isMuted = name == found
         connecting = name == found ? nil : name
+        steady.textsChanged(refused: Self.flat.contains(name))
         let from = player.position
         if probedAt == nil { probedAt = from }
         player.resume()

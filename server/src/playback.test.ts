@@ -5708,3 +5708,24 @@ test("a conversion of an HLS master maps the chosen rendition, not the first one
   const maps = args.flatMap((value, index) => value === "-map" ? [args[index + 1]] : []);
   assert.deepEqual(maps.slice(0, 2), ["0:12", "0:13"]);
 });
+
+test("a television that refused HDR gets ordinary colours, and nobody else's conversion changes", () => {
+  const manager = new PlaybackManager(tmp("ordinary")) as any;
+  Object.assign(manager, { mapsColors: true, softwareEncoder: true });
+  const args = (capabilities: object, transfer?: string) => {
+    const session = { id: "s", mode: "transcode", copyRejected: true, quality: null, audioTrack: 0, subtitleTrack: null, offset: 0, capabilities: { h264: true, aac: true, ...capabilities }, stream: { url: "https://cdn.example/film" },
+      info: { container: "matroska", duration: 100, video: { codec: "hevc", width: 3840, height: 2160, transfer }, audio: { codec: "ac3" }, audioTracks: [{ index: 0, codec: "ac3" }], subtitleTracks: [] }, limit: null };
+    manager.sessions.set("s", session);
+    return { line: manager.args(session, 0, "/out", false).join(" ") as string, pq: manager.pqPicture("s") as boolean };
+  };
+  const colours = /-vf scale=-2:min\(1080\\,ih\):out_primaries=bt709:out_transfer=bt709/;
+  const television = args({ wholeList: true }, "smpte2084");
+  assert.match(television.line, colours);
+  assert.equal(television.pq, false, "its list may name subtitles again");
+  assert.doesNotMatch(args({ wholeList: true }, "bt709").line, /-vf/);
+  const other = args({}, "smpte2084");
+  assert.doesNotMatch(other.line, /-vf/);
+  assert.equal(other.pq, true);
+  manager.mapsColors = false;
+  assert.doesNotMatch(args({ wholeList: true }, "smpte2084").line, /-vf/);
+});

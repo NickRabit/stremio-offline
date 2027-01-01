@@ -13,7 +13,7 @@ import { promisify } from "node:util";
 import { ffmpegPath, mediaChildSuspended } from "./media-tools.js";
 import { PlaybackManager } from "./playback.js";
 import { offeredFrom, streamTexts } from "./stream-texts.js";
-import { cutPlaces, headerShift, pieceAt, pieceBytes, pieceFiles, wholePlaylist } from "./whole-film.js";
+import { cutPlaces, firstPicture, headerShift, pieceAt, pieceBytes, pieceFiles, shiftPiece, wholePlaylist } from "./whole-film.js";
 
 const run = promisify(execFile);
 const encoders = await run(ffmpegPath(), ["-hide_banner", "-encoders"]).then(({ stdout }) => stdout, () => "");
@@ -213,11 +213,23 @@ test("asking only whether a piece is there changes nothing", needs("libx264"), a
 test("a header that differs only in what it skips is made up for in the pieces", () => {
   const box = (type: string, ...inside: Buffer[]): Buffer => { const body = Buffer.concat(inside), head = Buffer.alloc(8); head.writeUInt32BE(body.length + 8); head.write(type, 4, "latin1"); return Buffer.concat([head, body]); };
   const words = (...values: number[]) => { const made = Buffer.alloc(values.length * 4); values.forEach((value, n) => made.writeUInt32BE(value, n * 4)); return made; };
-  const header = (skips: number, scale = 90_000) => box("moov", box("trak", box("tkhd", words(0, 0, 0, 1)), box("edts", box("elst", words(0, 1, 0, skips, 0x10000))),
-    box("mdia", box("mdhd", words(0, 0, 0, scale)), box("hdlr", words(0, 0), Buffer.from("vide")))));
+  // FFmpeg writes the longer form of every box once a run starts late in the film.
+  const header = (skips: number, scale = 90_000, long = false) => box("moov", box("trak", box("tkhd", long ? words(0x1000000, 0, 0, 0, 0, 1) : words(0, 0, 0, 1)),
+    box("edts", box("elst", long ? words(0x1000000, 1, 0, 0, 0, skips, 0x10000) : words(0, 1, 0, skips, 0x10000))),
+    box("mdia", box("mdhd", long ? words(0x1000000, 0, 0, 0, 0, scale) : words(0, 0, 0, scale)), box("hdlr", words(0, 0), Buffer.from("vide")), box("minf", box("stbl", box("stsd", words(0, 1)))))));
   assert.deepEqual(headerShift(header(7470), header(7470)), new Map());
   assert.deepEqual(headerShift(header(11_340), header(7470)), new Map([[1, 3870]]));
   assert.equal(headerShift(header(7470), header(7470, 24_000)), undefined);
+  assert.deepEqual(headerShift(header(11_340), header(7470, 90_000, true)), new Map([[1, 3870]]), "only written wider");
+  const piece = (decoded: number[], ...shown: number[]) => box("moof", box("traf", box("tfhd", words(0, 1)), box("tfdt", words(0x1000000, ...decoded)), box("trun", words(0x800, shown.length, ...shown))));
+  for (const [name, decoded, shown, served, own] of [
+    ["far in the film", [0, 900_000], [7470, 15_000], 11_340, 7470], ["at its very start, sooner", [0, 0], [11_340, 15_000], 7470, 11_340],
+    ["decoded before the start", [0xffffffff, 0xffffffff], [11_341, 15_000], 11_340, 7470],
+  ] as Array<[string, number[], number[], number, number]>) {
+    const bytes = piece(decoded, ...shown), before = firstPicture(header(own), bytes);
+    shiftPiece(bytes, headerShift(header(served), header(own))!);
+    assert.equal(firstPicture(header(served), bytes), before, name);
+  }
 });
 
 test("another sound or picture gets a list of its own, and the old one goes on until it is there", needs("libx264"), async (t) => {

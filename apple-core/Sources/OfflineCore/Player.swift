@@ -668,7 +668,7 @@ public final class PlayerModel {
             // The conversion stopped before the film did.
             if refills == 3 { return fail(.stopped) }
             (refills, refilledAt) = (refills + 1, position)
-            return await refill()
+            return await refill(wished)
         }
         hasEnded = true
         playing = false
@@ -686,12 +686,12 @@ public final class PlayerModel {
         if next != nil { if !offersNext, !asksStillWatching { offerNext() } } else if seat?.waitsForHost != true { leave() }
     }
 
-    private func refill() async {
+    private func refill(_ wished: Int) async {
         let mine = turn, place = position
         do {
             let made = try await client.seek(id, place)
             guard mine == turn, !closed else { return }
-            made["seekRestored"].isTrue ? fail(.stopped) : apply(made, at: place)
+            made["seekRestored"].isTrue ? fail(.stopped) : apply(made, at: place, wished: wished)
         } catch let error as ApiError where error.status == 404 {
             if mine == turn { await recover() }
         } catch {

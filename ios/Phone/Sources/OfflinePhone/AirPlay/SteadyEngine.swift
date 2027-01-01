@@ -19,6 +19,16 @@ public final class SteadyEngine: Engine {
     var duration = 0.0
     /// What was asked of the player and where it got, for the server's log.
     var tells: (String) -> Void = { _ in }
+    /// Whether the film is in HDR. Apple's player shows such a picture with subtitles in its list only on a screen with HDR.
+    var isHDR: () -> Bool = { false }
+    /// Whether anybody wants to read them.
+    var wantsTexts: () -> Bool = { true }
+    /// The television would not show the film until its subtitles were left out.
+    var refusedTexts: () -> Void = {}
+    private var textsRefused = false
+    private var stood: (place: Double, since: Double, ready: Double?)?
+    /// What the player really got, where that is not the address itself.
+    private var opened: URL?
     private var asked = false
 
     private let inner: any Engine
@@ -52,6 +62,9 @@ public final class SteadyEngine: Engine {
         var ignoredSince: Double?
     }
     private static let ignoredFor = 3.0
+    /// A television may first have to switch itself to HDR.
+    private static let refusedFor = 8.0
+    private static let unreadyFor = 15.0
 
     public init(_ inner: any Engine, file: @escaping (URL) -> URL?, clock: @escaping () -> Double, wait: @escaping (Double) async -> Void) {
         (self.inner, self.file, self.clock, self.wait) = (inner, file, clock, wait)
@@ -75,11 +88,13 @@ public final class SteadyEngine: Engine {
         opening += 1
         stuck = StuckWatch()
         move = nil
+        stood = nil
         clearSoundReturn()
         let local = file(url)
         tells("open \(url.pathExtension == "m3u8" ? "list" : "file") \(Int(at))")
         asked = false
-        inner.open(local ?? url, cookies: local == nil ? cookies : [], at: at, sound: sound, playing: playing, picture: picture)
+        opened = local ?? list(url)
+        inner.open(opened ?? url, cookies: local == nil ? cookies : [], at: at, sound: sound, playing: playing, picture: picture)
         watch(opening)
     }
 
@@ -109,8 +124,9 @@ public final class SteadyEngine: Engine {
     public func seek(_ at: Double, exact: Bool) {
         guard !closed else { return }
         let plain = address.map { $0.pathExtension != "m3u8" && file($0) == nil } == true
-        move = isAway && plain && abs(at - currentPlace) > 5 ? Move(from: move?.from ?? currentPlace, to: at, at: move?.at ?? clock()) : nil
+        move = isAway && plain && abs(at - (move?.from ?? currentPlace)) > 5 ? Move(from: move?.from ?? currentPlace, to: at, at: move?.at ?? clock()) : nil
         currentPlace = at
+        if stood?.since != .infinity { stood = nil }
         tells("move \(Int(at))")
         asked = true
         if returnUntil != nil {
@@ -211,8 +227,52 @@ public final class SteadyEngine: Engine {
         tells("open again")
         let local = file(address)
         // Better without subtitles than not at all.
-        let list = reopenings == 3 ? SystemEngine.withoutTexts(address) ?? address : address
-        inner.open(local ?? list, cookies: local == nil ? cookies : [], at: currentPlace, sound: sound, playing: wanted, picture: picture)
+        let list = reopenings == 3 ? SystemEngine.withoutTexts(address) ?? address : list(address)
+        opened = local ?? list
+        inner.open(opened ?? address, cookies: local == nil ? cookies : [], at: currentPlace, sound: sound, playing: wanted, picture: picture)
+    }
+
+    /// The list to open, without the subtitles where they would only stop the film.
+    private func list(_ address: URL) -> URL {
+        isHDR() && (textsRefused || !wantsTexts()) ? SystemEngine.withoutTexts(address) ?? address : address
+    }
+
+    /// Other subtitles were chosen, or another television. Opens the film again where that changes the list.
+    func textsChanged(refused: Bool? = nil) {
+        if let refused { textsRefused = refused }
+        guard !closed, let address, file(address) == nil, list(address) != opened else { return }
+        (stood, stuck, openedAt) = (nil, StuckWatch(), clock())
+        reopenNow()
+    }
+
+    /// A television that refuses an HDR picture says nothing about it. The film only never starts to move.
+    private func looksRefused() -> Bool {
+        guard isAway, wanted, isHDR(), let address, file(address) == nil else {
+            stood = nil
+            return false
+        }
+        let place = inner.place ?? currentPlace, now = clock()
+        guard let known = stood else {
+            stood = (place, now, inner.isReady ? now : nil)
+            return false
+        }
+        // The film may begin a little beside the place asked for, which is no movement yet.
+        if abs(place - known.place) > 1 { stood?.since = .infinity }
+        if known.ready == nil, inner.isReady { stood?.ready = now }
+        return now - (stood?.since ?? now) >= Self.unreadyFor || stood?.since != .infinity && now - (stood?.ready ?? now) >= Self.refusedFor
+    }
+
+    /// First without the subtitles, whose list has to name HDR. Then the server makes an ordinary picture of it.
+    private func takeRefusal() {
+        stood = nil
+        if let address, let bare = SystemEngine.withoutTexts(address), opened != bare {
+            tells("refused with subtitles")
+            refusedTexts()
+            textsChanged(refused: true)
+        } else {
+            tells("refused in HDR")
+            happened(.unreadable)
+        }
     }
 
     private var nearEnd: Bool {
@@ -268,6 +328,10 @@ public final class SteadyEngine: Engine {
             while !Task.isCancelled {
                 await wait(1)
                 guard !Task.isCancelled, !closed, opening == mine else { return }
+                if looksRefused() {
+                    takeRefusal()
+                    continue
+                }
                 let active = wanted && actuallyPlaying && inner.isReady && !waiting
                 if !active {
                     stuck.opened()
