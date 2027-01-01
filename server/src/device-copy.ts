@@ -206,17 +206,20 @@ const STYLED_SUBTITLES = new Set(["ass", "ssa"]);
  */
 const fragmentLength = (info: MediaInfo, tracks: Track[], texts: DeviceCopyText[]): { least: number; most: number } => {
   // A picture takes up to 16 bytes, a sound frame 8. The header may name fewer pictures than come later.
-  // Sound encoded here has 47 frames a second, copied AAC up to 94.
-  const perSecond = Math.max(60, info.video?.frameRate ?? 0) * 16 + tracks.reduce((sum, track) => sum + (copiedAudio(track) ? 94 : 47) * 8, 0) + texts.length * 10;
+  // Sound encoded here has 47 frames a second, copied AAC up to 94. A track of subtitles counts with five lines.
+  const perSecond = Math.max(60, info.video?.frameRate ?? 0) * 16 + tracks.reduce((sum, track) => sum + (copiedAudio(track) ? 94 : 47) * 8, 0) + texts.length * 80;
   const most = Math.max(1, (FRAGMENT_LIST_BYTES - (1 + tracks.length + texts.length) * 150) / perSecond);
   // What is known of a playlist is the size of its text.
-  const sized = containerOf(info) !== "hls";
-  const bitrate = (sized && (info.bitrate ?? (info.size && info.duration ? info.size * 8 / info.duration : undefined))) || 16_000_000;
-  // Animated signs come as hundreds of lines a second, so next to them every key frame ends a fragment.
+  const bitrate = containerOf(info) === "hls" ? undefined : info.bitrate ?? (info.size && info.duration ? info.size * 8 / info.duration : undefined);
+  // Animated signs come as hundreds of lines a second.
   const styled = texts.some(({ index }) => STYLED_SUBTITLES.has(info.subtitleTracks.find((track) => track.index === index)?.codec ?? ""));
-  const least = styled ? 0 : Math.min(most * 2 / 3, FRAGMENT_BYTES * 8 / bitrate);
+  // Where too little is known for a longer one, every key frame ends a fragment.
+  const least = bitrate && info.video?.frameRate && !styled ? Math.min(most * 2 / 3, FRAGMENT_BYTES * 8 / bitrate) : 0;
   return { least: Math.round(least * 1_000_000), most: Math.round(most * 1_000_000) };
 };
+
+/** The same conversion with a fragment for every key frame, for a film whose longer ones came out broken. */
+export const cutAtKeyFrames = (args: string[]): string[] => args.map((arg, at) => args[at - 1] === "-min_frag_duration" ? "0" : arg);
 
 const conversionArgs = (
   info: MediaInfo,

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -15,7 +15,7 @@ import {
   deviceCopySize,
   type DeviceCopyPlan,
 } from "./device-copy.js";
-import { ffmpegPath } from "./media-tools.js";
+import { ffmpegPath, ffprobePath } from "./media-tools.js";
 import type { MediaInfo } from "./probe.js";
 
 const info = (overrides: Partial<MediaInfo> = {}): MediaInfo => ({
@@ -236,44 +236,63 @@ test("fragments are long, but their lists stay under what FFmpeg can go back to"
   const three = [sound("aac", 0, "cs"), sound("aac", 1, "sk"), sound("aac", 2, "en")];
   const film = length({ video, audioTracks: one });
   assert.ok(film.least > 10 && film.most * (60 * 16 + 47 * 8) < 28 * 1024, JSON.stringify(film));
-  assert.deepEqual(length({ audioTracks: one }), film, "a film that hides its rate, or changes it on the way, counts as 60");
+  assert.equal(length({ audioTracks: one }).least, 0, "a film without one of the usual rates may have hundreds of pictures a second");
   const fast = length({ video: { ...video, frameRate: 120 }, audioTracks: three });
   assert.ok(fast.most * (120 * 16 + 3 * 94 * 8) < 28 * 1024, JSON.stringify(fast));
   const heavy = length({ video, audioTracks: one, bitrate: 80_000_000 });
   assert.ok(heavy.least < 2, JSON.stringify(heavy));
   const playlist = length({ container: "hls", video, audioTracks: one, bitrate: 9, size: 116 }, { playlist: true });
-  assert.ok(playlist.least < 10, "the size of a playlist says nothing about the film");
+  assert.equal(playlist.least, 0, "the size of a playlist says nothing about the film");
   const texts = (count: number, codec: string) => Array.from({ length: count }, (_, index) => ({ index, codec }));
-  assert.ok(length({ video, audioTracks: one, subtitleTracks: texts(30, "subrip") }).least > 7);
+  assert.ok(length({ video, audioTracks: one, subtitleTracks: texts(2, "subrip") }).least > 9);
+  assert.ok(length({ video, audioTracks: one, subtitleTracks: texts(30, "subrip") }).most * 30 * 80 < 28 * 1024, "every track may have five lines a second");
   assert.equal(length({ video, audioTracks: one, subtitleTracks: [...texts(1, "subrip"), { index: 1, codec: "ass" }] }).least, 0);
 });
 
 const runFfmpeg = promisify(execFile);
 const hasEncoder = await runFfmpeg(ffmpegPath(), ["-hide_banner", "-encoders"]).then(({ stdout }) => stdout.includes("libx264"), () => false);
-test("a film with rare key frames and three sounds is copied whole", { skip: !hasEncoder }, async (t) => {
+const X264 = ["-c:v", "libx264", "-preset", "ultrafast", "-sc_threshold", "0", "-pix_fmt", "yuv420p"];
+const sixty = { ...info().video!, frameRate: 60 };
+const hard: { name: string; picture: string; every: number; sounds: string[]; subtitles: number; facts: Partial<MediaInfo> }[] = [
+  { name: "rare key frames and three sounds", picture: "testsrc=s=64x36:r=60:d=70", every: 3600, sounds: ["cs", "sk", "en"], subtitles: 0, facts: { video: sixty } },
+  { name: "thirty tracks of dense subtitles", picture: "testsrc=s=64x36:r=24:d=40", every: 48, sounds: ["cs"], subtitles: 30, facts: { video: { ...sixty, frameRate: 24 } } },
+  { name: "480 pictures a second", picture: "testsrc=s=64x36:r=480:d=30", every: 96, sounds: ["cs"], subtitles: 0, facts: {} },
+];
+for (const { name, picture, every, sounds, subtitles, facts: known } of hard) test(`a film with ${name} is copied whole`, { skip: !hasEncoder }, async (t) => {
   const folder = await mkdtemp(join(tmpdir(), "device-copy-"));
   t.after(() => rm(folder, { recursive: true, force: true }));
   const film = join(folder, "film.mkv");
+  const lines = join(folder, "lines.srt");
+  const at = (ms: number) => `00:00:${String(Math.floor(ms / 1000)).padStart(2, "0")},${String(ms % 1000).padStart(3, "0")}`;
+  await writeFile(lines, Array.from({ length: 200 }, (_, line) => `${line + 1}\n${at(line * 200)} --> ${at(line * 200 + 120)}\nx\n`).join("\n"));
+  const texts = Array.from({ length: subtitles }, (_, index) => index);
   const quiet = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y"];
-  await runFfmpeg(ffmpegPath(), [...quiet, "-f", "lavfi", "-i", "testsrc=s=64x36:r=60:d=70", "-f", "lavfi", "-i", "sine=440:r=48000:d=70",
-    "-map", "0:v", "-map", "1:a", "-map", "1:a", "-map", "1:a", "-c:v", "libx264", "-preset", "ultrafast", "-g", "3600", "-keyint_min", "3600", "-sc_threshold", "0",
-    "-pix_fmt", "yuv420p", "-c:a", "aac", "-metadata:s:a:0", "language=cze", "-metadata:s:a:1", "language=slo", "-metadata:s:a:2", "language=eng", film]);
+  await runFfmpeg(ffmpegPath(), [...quiet, "-f", "lavfi", "-i", picture, "-f", "lavfi", "-i", `sine=440:r=48000:d=${picture.split("d=")[1]}`,
+    ...texts.flatMap(() => ["-i", lines]), "-map", "0:v", ...sounds.flatMap(() => ["-map", "1:a"]), ...texts.flatMap((index) => ["-map", `${index + 2}:s`]),
+    ...X264, "-g", `${every}`, "-keyint_min", `${every}`, "-c:a", "aac", "-c:s", "srt", film]);
   const facts = info({
-    container: "matroska,webm", video: { ...info().video!, frameRate: 60 },
-    audioTracks: ["cs", "sk", "en"].map((language, index) => ({ index, codec: "aac", language, channels: 1 })),
+    container: "matroska,webm", bitrate: 300_000, ...known,
+    audioTracks: sounds.map((language, index) => ({ index, codec: "aac", language, channels: 1 })),
+    subtitleTracks: texts.map((index) => ({ index, codec: "subrip", language: "en" })),
   });
   const plan = convert(deviceCopyPlan(facts, { audioLanguage: "cs", secondAudioLanguage: "sk" }));
   const { stdout } = await runFfmpeg(ffmpegPath(), [...quiet, ...deviceCopyInput(facts, { kind: "local", path: film }), ...plan.args], { encoding: "buffer", maxBuffer: 64 * 1024 * 1024 });
   const copy = stdout as unknown as Buffer;
-  const boxes: string[] = [];
-  for (let at = 0; at + 8 <= copy.length;) {
-    const size = copy.readUInt32BE(at);
-    assert.ok(size >= 8, `box ${boxes.length} (${copy.toString("latin1", at + 4, at + 8)}) has the size ${size}`);
-    boxes.push(copy.toString("latin1", at + 4, at + 8));
-    at += size;
+  let end = 0;
+  while (end + 8 <= copy.length) {
+    const size = copy.readUInt32BE(end);
+    assert.ok(size >= 8, `${copy.toString("latin1", end + 4, end + 8)} at ${end} has the size ${size}`);
+    end += size;
   }
-  assert.equal(boxes.filter((name) => name === "moof").length, boxes.filter((name) => name === "mdat").length);
-  assert.ok(boxes.filter((name) => name === "moof").length > 5);
+  assert.equal(end, copy.length, "the last part is whole");
+  const saved = join(folder, "copy.mp4");
+  await writeFile(saved, copy);
+  const packets = async (file: string) => {
+    const read = await runFfmpeg(ffprobePath(), ["-v", "error", "-count_packets", "-show_entries", "stream=codec_type,nb_read_packets", "-of", "json", file]);
+    return (JSON.parse(read.stdout) as { streams: { codec_type: string; nb_read_packets: string }[] }).streams
+      .filter(({ codec_type: kind }) => kind !== "subtitle").map(({ codec_type: kind, nb_read_packets: count }) => `${kind} ${count}`);
+  };
+  assert.deepEqual(await packets(saved), await packets(film));
 });
 
 test("local conversion input is absolute, pinned by demuxer, and has no network protocol", () => {

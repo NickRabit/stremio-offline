@@ -7,6 +7,7 @@ import { pipeline } from "node:stream/promises";
 import type express from "express";
 import { DeviceConversions } from "../device-conversions.js";
 import {
+  cutAtKeyFrames,
   DeviceConversionLimiter,
   deviceCopyBound,
   deviceCopyFilename,
@@ -20,7 +21,7 @@ import {
 import type { DeviceTransfers, DeviceTransferMeta } from "../device-transfers.js";
 import { HLS_STALL_MS, isPlaylist, mayDownloadToDevice, proxiedPlaylistInput, type RulesProfileResolver } from "../downloads.js";
 import { AppError } from "../errors.js";
-import { headerRenaming } from "../init-segment.js";
+import { BROKEN_COPY, headerRenaming } from "../init-segment.js";
 import { internalUrl } from "../internal-url.js";
 import { posixBase, type Viewer } from "../libraries.js";
 import { log } from "../logger.js";
@@ -226,6 +227,8 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
     claim?: { path: string; release(): void };
     /** A conversion for the app waits for its turn; a playlist put together for a browser never did. */
     queued?: boolean;
+    /** FFmpeg wrote what no player reads on, and would do so again. */
+    broken?(): void;
     expired(): boolean;
     expiredAnswer(): void;
     record(): void;
@@ -285,6 +288,8 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
     let stderr = "";
     let lastOutputAt = Date.now();
     let settled = false;
+    /** FFmpeg is done, but the device has not taken everything yet. */
+    let made = false;
     let stall: NodeJS.Timeout | undefined;
     const output = headerRenaming();
     /** What a device no longer takes is thrown away: a process whose output nobody reads never closes, and would keep its turn. */
@@ -293,7 +298,12 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
       child.stdout?.unpipe(output);
       child.stdout?.resume();
     };
-    const killOnAbort = () => { if (!settled && !child.killed) stop(); };
+    const killOnAbort = () => {
+      if (settled) return;
+      if (!made) return void (child.killed || stop());
+      settled = true;
+      release();
+    };
     const release = () => {
       if (stall) clearInterval(stall);
       client.signal.removeEventListener("abort", killOnAbort);
@@ -323,21 +333,36 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
     // A device that stopped taking the file, asleep or out of reach, must not hold a conversion for good.
     stall = setInterval(() => {
       const quiet = Date.now() - lastOutputAt;
-      if (res.writableNeedDrain ? quiet >= CLIENT_STALL_MS : !local && quiet >= HLS_STALL_MS) stop();
+      if (res.writableNeedDrain ? quiet >= CLIENT_STALL_MS : !local && quiet >= HLS_STALL_MS) {
+        if (made) failed("The device stopped taking the file."); else stop();
+      }
     }, 1000);
     stall.unref();
-    output.once("error", (error) => { stop(); failed(error.message); });
+    output.once("error", (error) => {
+      if (!settled && error.message === BROKEN_COPY) input.broken?.();
+      stop();
+      failed(error.message);
+    });
     child.stdout!.pipe(output);
     child.stdout!.on("data", () => { lastOutputAt = Date.now(); });
     res.on("drain", () => { lastOutputAt = Date.now(); });
     child.once("error", () => failed(stderr || "FFmpeg could not be started."));
     child.once("close", (code) => {
       if (settled) return;
-      settled = true;
-      release();
-      if (code !== 0) return answerFailure(stderr || `FFmpeg exited with code ${code}.`);
-      if (res.writableFinished) record(); else res.once("finish", record);
-      const end = () => { if (!res.writableEnded) res.end(); };
+      if (code !== 0) {
+        settled = true;
+        release();
+        return answerFailure(stderr || `FFmpeg exited with code ${code}.`);
+      }
+      made = true;
+      // What is still on its way through may turn out broken, whatever FFmpeg says.
+      const end = () => {
+        if (settled) return;
+        settled = true;
+        release();
+        if (res.writableFinished) record(); else res.once("finish", record);
+        if (!res.writableEnded) res.end();
+      };
       if (output.readableEnded) end(); else output.once("end", end);
     });
     output.pipe(res, { end: false });
@@ -359,6 +384,9 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
     expiredAnswer(): void;
     record(): void;
     prepare(): Promise<{ args: string[]; claim?: { release(): void } }>;
+    /** The copy is cut at every key frame, which makes other bytes. */
+    cutShort: boolean;
+    broken(): void;
   }
 
   /** A converted copy with a length and ranges, so that a broken transfer goes on where it stopped. */
@@ -369,7 +397,7 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
     res.once("close", gone);
     if (res.destroyed) return;
     const asked = /^bytes=(\d+)-$/.exec(req.headers.range ?? "");
-    const tagOf = (stamp: string | null | undefined) => stamp == null ? undefined : sealed([ticketId, String(total), stamp]);
+    const tagOf = (stamp: string | null | undefined) => stamp == null ? undefined : sealed([ticketId, String(total), stamp, ...(input.cutShort ? ["cut short"] : [])]);
     const keyOf = (tag: string | undefined) => `${ticketId}\n${tag ?? ""}`;
     /** Says what goes out of this version of the file. Undefined when that was the whole answer. */
     const announce = (stamp: string | null | undefined): { tag?: string; key: string; at: number } | undefined => {
@@ -464,6 +492,7 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
         expired,
         released,
         outgrown: () => { ticket.outgrown = true; },
+        broken: input.broken,
       });
     } catch (error) {
       released();
@@ -629,12 +658,19 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
       const info = ticket.copyInfo;
       if (!info) throw new ResourceError(404, "RESOURCE_NOT_FOUND");
       if (expired()) return expiredAnswer();
+      if (ticket.unmakeable) return res.status(502).json({ error: "The stream could not be assembled.", messageKey: "err.deviceAssemblyFailed" });
+      const shorter = cutAtKeyFrames(copyPlan.args);
+      const cutShort = ticket.cutShort === true;
+      const broken = () => {
+        if (cutShort || shorter.every((arg, at) => arg === copyPlan.args[at])) ticket.unmakeable = true;
+        else ticket.cutShort = true;
+      };
       const total = deviceCopyBound(info, copyPlan, ticket.outgrown);
       if (req.method === "HEAD" && total === undefined) {
         res.status(200).attachment(ticket.filename).setHeader("content-type", "video/mp4");
         return void res.end();
       }
-      const ffmpegArgs = (input: string[]) => ["-hide_banner", "-loglevel", "error", "-nostdin", ...input, ...copyPlan.args];
+      const ffmpegArgs = (input: string[]) => ["-hide_banner", "-loglevel", "error", "-nostdin", ...input, ...(cutShort ? shorter : copyPlan.args)];
       let look: () => Promise<string | null | undefined>;
       let countMeta: TrafficMeta;
       let transfer: DeviceTransferMeta;
@@ -674,12 +710,12 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
       if (total !== undefined) {
         const stamp = await look();
         if (expired()) return expiredAnswer();
-        return sendCopy({ req, res, ticketId, ticket, stamp, look, total, transfer, countMeta, expired, expiredAnswer, record, prepare });
+        return sendCopy({ req, res, ticketId, ticket, stamp, look, total, transfer, countMeta, expired, expiredAnswer, record, prepare, cutShort, broken });
       }
       const { args, claim } = await prepare();
       return pipeFfmpeg({
         res, ticketId, args, filename: ticket.filename, local: ticket.source.kind === "local",
-        transfer, countMeta, ...(claim ? { claim } : {}), queued: true, expired, expiredAnswer, record,
+        transfer, countMeta, ...(claim ? { claim } : {}), queued: true, broken, expired, expiredAnswer, record,
       });
     }
 

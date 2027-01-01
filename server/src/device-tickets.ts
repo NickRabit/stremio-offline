@@ -11,7 +11,8 @@ interface TicketRow { id: string; ticket: DeviceDownloadTicket; remote?: RemoteC
 export async function saveDeviceTickets(dataDir: string, tickets: ReadonlyMap<string, DeviceDownloadTicket>, now: number): Promise<number> {
   const rows: TicketRow[] = [];
   for (const [id, ticket] of tickets) {
-    if (ticket.expiresAt <= now) continue;
+    // Another version of the server may make a film this one could not: the phone asks for a new link.
+    if (ticket.expiresAt <= now || ticket.unmakeable) continue;
     if (ticket.source.kind === "local" || !isRemoteMediaStream(ticket.source.stream)) {
       rows.push({ id, ticket });
       continue;
