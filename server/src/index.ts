@@ -46,6 +46,7 @@ import { deadArtwork } from "./dead-artwork.js";
 import { artworkAsked, artworkRequests, images } from "./images.js";
 import { configureSecureMode, pagePolicy, secureMode, securityHeaders, subtitleRendererPolicy } from "./secure.js";
 import { SCHEMA_VERSION, Store, type State, type UserPrefs, type WatchlistEntry, type StoredProgress, type WatchedMarker } from "./store.js";
+import { readServerId } from "./server-id.js";
 import { openAppDatabase, StorageError, type AppDatabase } from "./storage/app-database.js";
 import { MIGRATIONS } from "./storage/migrations.js";
 import { chooseStorageMode } from "./storage/storage-mode.js";
@@ -319,6 +320,7 @@ const mediaServerPersonal = new MediaServerPersonal(store, mediaServers, async (
 let markServerReady!: () => void;
 const serverReady = new Promise<void>((resolve) => { markServerReady = resolve; });
 let database: AppDatabase | undefined;
+let serverId: string | undefined;
 const signInHistory = new SignInHistory({ now: Date.now });
 const devices = new DeviceRegistry({
   now: Date.now,
@@ -362,6 +364,7 @@ try {
     understoodSounds.attachDatabase(database);
     await subtitleSyncStore.attachDatabase(database);
     await subtitleSyncStore.pruneOlderThan(SUBTITLE_SYNC_CACHE_MS);
+    serverId = await readServerId(database);
   }
 } catch (error) {
   log("ERROR", "The application database could not be opened", {
@@ -1701,6 +1704,7 @@ setInterval(() => {
 
 const routeContext: RouteContext = {
   store, signInHistory, signInPolicy, needsSetup, currentSession, currentUser, currentDevice, isSecure, stopOwnedPlayback, stopUserSessions,
+  ...(serverId === undefined ? {} : { serverId }),
   devices,
   addonUse,
   forgetMediaPlayback: (userId) => mediaServers.forgetPlaybackAdmissions(userId),

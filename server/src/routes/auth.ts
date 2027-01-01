@@ -301,6 +301,7 @@ export function registerAuthRoutes(
     );
     res.json({
       id: user.id,
+      ...(ctx.serverId === undefined ? {} : { serverId: ctx.serverId }),
       username: user.username,
       role: user.role,
       language,

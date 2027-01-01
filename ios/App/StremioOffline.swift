@@ -59,7 +59,7 @@ struct StremioOffline: App {
             language: Locale.preferredLanguages.first ?? "en",
             pockets: { client, account in
                 let keeper = PocketKeeper(
-                    client, PocketStore(URL.applicationSupportDirectory.appending(path: "Pocket"), server: client.address.base, account: account),
+                    client, PocketStore.shared(URL.applicationSupportDirectory.appending(path: "Pocket"), server: client.address.base, account: account),
                     carrier: BackgroundCarrier.shared, look: BackgroundCarrier.look, room: BackgroundCarrier.room)
                 keeper.working = { Awake.shared.working($0) }
                 keeper.opensUntil = opensUntil
