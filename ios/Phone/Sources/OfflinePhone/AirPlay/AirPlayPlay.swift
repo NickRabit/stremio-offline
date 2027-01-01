@@ -24,6 +24,8 @@ public final class AirPlayPlay: Identifiable {
     public private(set) var television: String?
     public private(set) var subtitles: [Choice] = []
     public private(set) var subtitle: Int?
+    /// The chosen output when it takes the sound and no picture, such as a HomePod.
+    public private(set) var speakers: String?
     public private(set) var failed = false
     /// The film is being closed, which may wait for the server.
     public private(set) var leaving = false
@@ -35,6 +37,17 @@ public final class AirPlayPlay: Identifiable {
     @ObservationIgnored private let steady: SteadyEngine
     @ObservationIgnored private let journal: Journal
     @ObservationIgnored private let report: @MainActor () async -> Void
+    @ObservationIgnored private let output: @MainActor () -> String?
+    @ObservationIgnored private let second: Double
+    /// Speakers met since the app started: a film need not sound from them again just to find out.
+    @ObservationIgnored private static var knownSpeakers: Set<String> = []
+    @ObservationIgnored private var televisions: Set<String> = []
+    /// The output the phone had before this screen; nobody chose it here.
+    @ObservationIgnored private var found: String?
+    @ObservationIgnored private var probing: String?
+    /// Where the film stood before it was tried on an output.
+    @ObservationIgnored private var probedAt: Double?
+    @ObservationIgnored private var pretended: String?
     @ObservationIgnored private var externalWatch: NSKeyValueObservation?
     @ObservationIgnored private var itemWatch: NSKeyValueObservation?
     @ObservationIgnored private var routeWatch: NSObjectProtocol?
@@ -73,7 +86,8 @@ public final class AirPlayPlay: Identifiable {
 
     init?(_ film: AirPlayFilm, client: Client, store: PocketStore?, pocketServer: PocketServer?,
           preferences: Preferences, texts: Texts, engine: @escaping @MainActor () -> any Engine,
-          report: @escaping @MainActor () async -> Void = {}) {
+          report: @escaping @MainActor () async -> Void = {},
+          output: @escaping @MainActor () -> String? = { AirPlayPlay.systemOutput }, second: Double = 1) {
         let saved: PocketTitle?
         let playingClient: Client
         let source: Source
@@ -130,6 +144,7 @@ public final class AirPlayPlay: Identifiable {
         self.steady = steady
         journal = client.journal
         self.report = report
+        (self.output, self.second) = (output, second)
         // The server may have forgotten the source while the film stood. Only the page can look an addon's source up again.
         player.renewed = { [weak self] order, _, _ in
             guard film.saved == nil, let path = film.source?["localPath"].text else {
@@ -168,6 +183,7 @@ public final class AirPlayPlay: Identifiable {
     public func start() async {
         guard !started, !finishing else { return }
         started = true
+        found = airPlayName
         journal.note("INFO", "AirPlay hand-over started")
         player.pause()
         await player.start()
@@ -175,6 +191,14 @@ public final class AirPlayPlay: Identifiable {
         itemChanged(screen.currentItem)
         refreshRoute()
         #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["ATV_TELEVISION"] == "speakers" {
+            simulator = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(3))
+                guard let self, !Task.isCancelled else { return }
+                pretended = "HomePod"
+                refreshRoute()
+            }
+        }
         if ProcessInfo.processInfo.environment["ATV_TELEVISION"] == "1" {
             simulator = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(3))
@@ -218,14 +242,16 @@ public final class AirPlayPlay: Identifiable {
             departure?.cancel()
             simulator?.cancel()
             let plays = stage == .choosing ? meant : player.isMeantToPlay
-            captured = (player.position, plays && player.trouble == nil, player.sounds.isEmpty ? film.sound : player.sound)
+            let place = stage == .choosing ? probedAt ?? player.position : player.position
+            let stays = keepsOutput
+            captured = (place, plays && player.trouble == nil, player.sounds.isEmpty ? film.sound : player.sound)
             await player.close()
             if film.saved != nil {
                 let report = report
                 Task { await report() }
             }
             journal.note("INFO", "AirPlay hand-over ended")
-            if hasAirPlayOutput {
+            if hasAirPlayOutput, !stays {
                 await releaseOutput()
                 if hasAirPlayOutput, !abandoned {
                     stage = .sound
@@ -251,6 +277,7 @@ public final class AirPlayPlay: Identifiable {
 
     public func retry() async {
         failed = false
+        probing = nil
         await player.retry()
         guard !screen.isExternalPlaybackActive, stage == .choosing else { return }
         player.pause()
@@ -280,7 +307,13 @@ public final class AirPlayPlay: Identifiable {
         guard started, !finishing else { return }
         if active {
             failed = false
+            (probing, probedAt, speakers) = (nil, nil, nil)
+            if let name = airPlayName {
+                televisions.insert(name)
+                Self.knownSpeakers.remove(name)
+            }
             activation?.cancel()
+            activation = nil
             departure?.cancel()
             departure = nil
             // A change of sound and a reopening come here too; they leave a paused film paused.
@@ -311,40 +344,72 @@ public final class AirPlayPlay: Identifiable {
                 steady.isAway = false
                 stage = .choosing
                 journal.note("INFO", "AirPlay television is no longer active")
+                // Swapped for a HomePod, not switched off.
+                if let name = airPlayName, !televisions.contains(name) { refreshRoute() }
             }
         }
     }
 
-    private func refreshRoute() {
+    func refreshRoute() {
         let name = airPlayName
         television = name
-        guard started, !finishing else { return }
-        if name == nil, stage == .choosing, activation != nil {
+        if name == nil, stage == .sound, answer == nil { return finalize() }
+        guard started, !finishing, stage == .choosing else { return }
+        if name != found { found = nil }
+        guard let name else {
+            (probing, speakers) = (nil, nil)
+            guard activation != nil else { return }
             activation?.cancel()
             activation = nil
             player.pause()
-        } else if name != nil {
-            if stage == .choosing {
-                activation?.cancel()
-                player.resume()
-                activation = Task { [weak self] in
-                    // The server may still be preparing the film; the television is not to blame for that.
-                    var left = 8
-                    while left > 0 {
-                        try? await Task.sleep(for: .seconds(1))
-                        guard let self, !Task.isCancelled else { return }
-                        if steady.isReady { left -= 1 }
-                    }
-                    guard let self, !Task.isCancelled, stage == .choosing, !screen.isExternalPlaybackActive, !finishing else { return }
-                    activation = nil
-                    player.pause()
-                    failed = true
-                    journal.note("WARN", "AirPlay output did not accept playback")
-                }
-            }
-        } else if stage == .sound, answer == nil {
-            finalize()
+            return
         }
+        guard name != probing else { return }
+        probing = name
+        speakers = nil
+        failed = false
+        if name == found, Self.knownSpeakers.contains(name) { return speakers = name }
+        probe(name)
+    }
+
+    /// Plays on the output to see what it takes. A television shows the picture at once; speakers never do.
+    private func probe(_ name: String) {
+        activation?.cancel()
+        let from = player.position
+        if probedAt == nil { probedAt = from }
+        player.resume()
+        activation = Task { [weak self, second] in
+            // The server may still be preparing the film; the television is not to blame for that.
+            var left = 8
+            while left > 0 {
+                try? await Task.sleep(for: .seconds(second))
+                guard let self, !Task.isCancelled, stage == .choosing, !screen.isExternalPlaybackActive, !finishing else { return }
+                if steady.isReady { left -= 1 }
+                if left <= 4, player.trouble == nil, player.position >= from + 3, !televisions.contains(name) { return soundOnly(name) }
+            }
+            guard let self else { return }
+            activation = nil
+            player.pause()
+            failed = true
+            journal.note("WARN", "AirPlay output did not accept playback")
+        }
+    }
+
+    /// The picture stays in the phone. Speakers chosen here send the film back at once; those the phone
+    /// had before leave the viewer on the screen, to choose a television.
+    private func soundOnly(_ name: String) {
+        activation = nil
+        player.pause()
+        speakers = name
+        Self.knownSpeakers.insert(name)
+        journal.note("INFO", "AirPlay output takes only the sound")
+        if name != found { Task { _ = await finish() } }
+    }
+
+    /// The sound goes on from the speakers after the way back. A television is let go.
+    private var keepsOutput: Bool {
+        guard stage == .choosing, player.trouble == nil, let name = airPlayName, !televisions.contains(name) else { return false }
+        return name == speakers || name == found
     }
 
     private func releaseOutput() async {
@@ -359,7 +424,9 @@ public final class AirPlayPlay: Identifiable {
 
     private var hasAirPlayOutput: Bool { airPlayName != nil }
 
-    private var airPlayName: String? {
+    private var airPlayName: String? { pretended ?? output() }
+
+    private static var systemOutput: String? {
         #if os(iOS)
         AVAudioSession.sharedInstance().currentRoute.outputs.first { $0.portType == .airPlay }?.portName
         #else

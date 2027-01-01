@@ -84,10 +84,11 @@ struct TelevisionPage: View {
             switch play.stage {
             case .choosing:
                 VStack(spacing: 12) {
-                    Text(texts("airplay_choose"))
+                    Text(play.speakers.map { texts("airplay_speakers", $0) } ?? texts("airplay_choose"))
                         .font(Look.font(21, .bold, relativeTo: .title3))
+                        .multilineTextAlignment(.center)
                         .foregroundStyle(Shade.text.color)
-                    Text(texts("airplay_choose_hint"))
+                    Text(texts(play.speakers == nil ? "airplay_choose_hint" : "airplay_speakers_hint"))
                         .font(Look.font(15, relativeTo: .subheadline))
                         .multilineTextAlignment(.center)
                         .foregroundStyle(Shade.muted.color)

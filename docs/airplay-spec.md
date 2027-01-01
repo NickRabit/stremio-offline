@@ -51,6 +51,18 @@ can look up the source of an addon, so the app says at once that it did not work
 
 Protected films, watching together and live television are not offered.
 
+## Speakers such as a HomePod
+
+Apple's list offers televisions and speakers together and does not say which is which. A television shows the
+picture at once when the film starts to play; speakers play the sound and never show any. So when the film has moved on by three seconds
+without a picture there, the output counts as speakers:
+
+- Chosen on this screen, they get the sound and the film goes back to the page from where it stood. The output is
+  kept, so the picture is in the phone and the sound in the speakers.
+- If the phone had them before, the screen says that only the sound goes there and waits for a television to be chosen.
+
+A film that stands still there is a failure, as before.
+
 ## What a television does
 
 Measured on an iPhone (iOS 27.3.1) with an Apple TV 4K (tvOS 27.2.1) in a trial app:

@@ -181,6 +181,8 @@ one Apple TV only, so it is off at first.
 The phone now works as the remote: pause, moving, sound and subtitles. You can lock it. **Continue here** brings the
 film back to the phone at the same place.
 
+- A HomePod or another speaker takes only the sound. Choose it in the same list and the film goes back to the phone by
+  itself, with the sound in the speaker.
 - A film saved in the device plays without the server. It brings along the subtitles that are inside it.
 - A film from the server plays without subtitles, and the television has to reach the server.
 - Protected films, live television and watching together stay in the phone.
