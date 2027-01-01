@@ -1263,6 +1263,45 @@ class GlobalSearchScreenTest {
   }
 
   @Test
+  fun `the chooser accepts the remote as soon as the catalogues arrive`() {
+    val api = FakeTvApi()
+    val gate = CompletableDeferred<Unit>()
+    val update = CompletableDeferred<Unit>()
+    val hit = cluster("c1", "m1", "m2", title = "One")
+    start(api, listOf(hit), state = "partial")
+    api.globalPollHandler = { _, revision ->
+      update.await()
+      if (revision < 2) GlobalSearchPollDto(changed = true, revision = 2, snapshot = snapshot(2, listOf(hit, cluster("c2", "m3"))))
+      else GlobalSearchPollDto(changed = false, revision = revision)
+    }
+    api.globalMembersHandler = { _, _, _ ->
+      gate.await()
+      GlobalSearchMemberPageDto(
+        clusterKey = "c1",
+        members = listOf("first", "second").mapIndexed { index, addon ->
+          member("m${index + 1}", GlobalSearchLocatorDto(kind = "catalog", type = "movie", id = "tt1", addonKey = addon))
+            .copy(sourceLabel = addon)
+        },
+      )
+    }
+    mount(api)
+    search()
+    focus(globalSearchCardTag("m1"))
+    press(Key.DirectionCenter)
+    gate.complete(Unit)
+    compose.waitForIdle()
+    compose.onNodeWithTag(globalSearchMemberTag("m1")).assertIsFocused()
+    press(Key.DirectionDown)
+    update.complete(Unit)
+    compose.waitForIdle()
+    compose.onNodeWithTag(globalSearchCardTag("m3")).assertIsDisplayed()
+    compose.onNodeWithTag(globalSearchMemberTag("m2")).assertIsFocused()
+    press(Key.DirectionCenter)
+    assertEquals("second", catalogOpened?.addonName)
+    assertEquals(1, api.globalMembersCalls.size)
+  }
+
+  @Test
   fun `Back closes the chooser and returns focus to the anchor card`() {
     val api = FakeTvApi()
     start(api, listOf(cluster("c1", "m1", title = "One")))
@@ -1283,6 +1322,39 @@ class GlobalSearchScreenTest {
     compose.onNodeWithTag(TagGlobalSearchChooser).assertExists()
 
     compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(TagGlobalSearchChooser).assertDoesNotExist()
+    compose.onNodeWithTag(globalSearchCardTag("m1")).assertIsFocused()
+  }
+
+  @Test
+  fun `the chooser takes focus after a delayed retry and the remote can go back`() {
+    val api = FakeTvApi()
+    val gate = CompletableDeferred<Unit>()
+    start(api, listOf(cluster("c1", "m1", title = "One")))
+    api.globalMembersHandler = { _, _, _ ->
+      if (api.globalMembersCalls.size == 1) throw java.io.IOException()
+      gate.await()
+      GlobalSearchMemberPageDto(
+        clusterKey = "c1",
+        members = listOf(
+          member("m1"),
+          member("m2", locator = GlobalSearchLocatorDto(kind = "local", key = "lib/one", libraryId = "lib", itemKind = "folder")),
+        ),
+      )
+    }
+    mount(api)
+    search()
+    focus(globalSearchCardTag("m1"))
+    press(Key.DirectionCenter)
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagGlobalSearchChooser).assertExists()
+
+    gate.complete(Unit)
+    compose.waitForIdle()
+    compose.onNodeWithTag(globalSearchMemberTag("m1")).assertIsFocused()
+    press(Key.Back)
     compose.waitForIdle()
 
     compose.onNodeWithTag(TagGlobalSearchChooser).assertDoesNotExist()

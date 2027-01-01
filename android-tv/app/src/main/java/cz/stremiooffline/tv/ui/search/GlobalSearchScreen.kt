@@ -416,27 +416,28 @@ fun GlobalSearchScreen(
         )
       }
     } else {
-      GlobalSearchResults(
-        search = viewModel,
-        remoteApi = api,
-        onOpenCatalog = onOpenCatalog,
-        onOpenRemote = onOpenRemote,
-        onOpenLibrary = onOpenLibrary,
-        onOpenDetail = onOpenDetail,
-        onOpenPerson = onOpenPerson,
-        imageUrl = imageUrl,
-        modifier = Modifier.weight(1f),
-        gridFocus = gridFocus,
-        peopleFocus = peopleFocus,
-        restoreToken = resultRestore,
-        clearFocusSignal = clearFocusSignal,
-        firstRowUp = when {
-          state.people.isNotEmpty() -> peopleFocus
-          stripShown -> sourceStripFocus
-          state.submitted -> lastToolbarFocus
-          else -> null
-        },
-      )
+      Box(Modifier.weight(1f).fillMaxWidth()) {
+        GlobalSearchResults(
+          search = viewModel,
+          remoteApi = api,
+          onOpenCatalog = onOpenCatalog,
+          onOpenRemote = onOpenRemote,
+          onOpenLibrary = onOpenLibrary,
+          onOpenDetail = onOpenDetail,
+          onOpenPerson = onOpenPerson,
+          imageUrl = imageUrl,
+          gridFocus = gridFocus,
+          peopleFocus = peopleFocus,
+          restoreToken = resultRestore,
+          clearFocusSignal = clearFocusSignal,
+          firstRowUp = when {
+            state.people.isNotEmpty() -> peopleFocus
+            stripShown -> sourceStripFocus
+            state.submitted -> lastToolbarFocus
+            else -> null
+          },
+        )
+      }
     }
   }
 

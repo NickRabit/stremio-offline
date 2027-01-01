@@ -101,7 +101,6 @@ internal fun GlobalSearchResults(
   onOpenDetail: (DetailData) -> Unit,
   onOpenPerson: (TitlePersonDto) -> Unit,
   imageUrl: (String?) -> String?,
-  modifier: Modifier = Modifier,
   gridFocus: FocusRequester = remember { FocusRequester() },
   peopleFocus: FocusRequester = remember { FocusRequester() },
   restoreToken: Int = 0,
@@ -136,6 +135,7 @@ internal fun GlobalSearchResults(
     if (anchor == null) return
     scope.launch {
       awaitFrame()
+      if (chooser != null) return@launch
       val requester = anchor.removePrefix("person:").takeIf { it != anchor }?.toLongOrNull()?.let(peopleFocuses::get)
         ?: cardFocus[anchor]
         ?: return@launch
@@ -143,28 +143,30 @@ internal fun GlobalSearchResults(
     }
   }
 
-  fun openChooser(cluster: GlobalSearchClusterDto, anchor: String) {
+  fun openChooser(cluster: GlobalSearchClusterDto, anchor: String, page: GlobalSearchMemberPageDto?) {
     search.setFocusAnchor(anchor)
-    memberPage = null
+    memberPage = page
+    memberLoading = false
     memberError = false
     chooser = ChooserState(anchor, cluster.title)
   }
 
   fun loadMembers(from: Int) {
-    val anchor = chooser?.anchor ?: return
+    val panel = chooser ?: return
     memberLoading = true
     memberError = false
     scope.launch {
       try {
-        val answer = search.members(anchor, from)
+        val answer = search.members(panel.anchor, from)
+        if (chooser !== panel) return@launch
         memberPage = if (from == 0) answer else {
           val previous = memberPage
           answer.copy(members = previous?.members.orEmpty() + answer.members)
         }
       } catch (_: Exception) {
-        memberError = true
+        if (chooser === panel) memberError = true
       } finally {
-        memberLoading = false
+        if (chooser === panel) memberLoading = false
       }
     }
   }
@@ -266,18 +268,18 @@ internal fun GlobalSearchResults(
       when {
         canonicalTitles && canonical != null && (canonical.type == "movie" || canonical.type == "series") -> openCanonical(canonical)
         page != null && distinct.size == 1 && (page.nextFrom == null || cluster.kind == "series") -> openMember(distinct.first())
-        else -> openChooser(cluster, anchor)
+        else -> openChooser(cluster, anchor, page)
       }
     }
   }
 
   LaunchedEffect(chooser?.anchor) {
-    if (chooser != null) loadMembers(0)
+    if (chooser != null && memberPage == null) loadMembers(0)
   }
   LaunchedEffect(chooser) {
     val anchor = chooserReturnAnchor ?: return@LaunchedEffect
     repeat(2) { awaitFrame() }
-    runCatching { cardFocus[anchor]?.requestFocus() }
+    if (chooser == null) runCatching { cardFocus[anchor]?.requestFocus() }
     if (chooserReturnAnchor == anchor) chooserReturnAnchor = null
   }
   LaunchedEffect(clearFocusSignal) {
@@ -294,7 +296,7 @@ internal fun GlobalSearchResults(
   val unidentifiedCards = state.unidentifiedOrder.mapNotNull(unidentifiedByKey::get)
   val people = state.people
 
-  Column(modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+  Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
     if (state.previousQuery) {
       Text(stringResource(R.string.tv_global_search_previous_query), color = Tokens.Muted, fontSize = 11.sp)
     }
@@ -737,15 +739,16 @@ private fun GlobalSearchMemberPanel(
   onOpenMember: (GlobalSearchMemberDto) -> Unit,
   onOpenCanonical: (GlobalSearchCanonicalDto) -> Unit,
 ) {
+  val members = openableMembers(page?.members.orEmpty())
   SidePanel(
     title = stringResource(R.string.tv_global_search_chooser_title, title),
     onClose = onClose,
     modifier = Modifier.testTag(TagGlobalSearchChooser),
-    initialFocus = entry,
+    initialFocus = entry.takeIf { members.isNotEmpty() },
   ) {
     if (loading && page == null) Text(stringResource(R.string.tv_global_search_state_loading), color = Tokens.Muted, fontSize = 12.sp)
     if (error) Text(stringResource(R.string.tv_global_search_open_failed), color = Tokens.Muted, fontSize = 12.sp)
-    openableMembers(page?.members.orEmpty()).forEachIndexed { index, member ->
+    members.forEachIndexed { index, member ->
       Column(
         verticalArrangement = Arrangement.spacedBy(2.dp),
         modifier = if (index == 0) Modifier.testTag(TagGlobalSearchPanelEntry) else Modifier,
