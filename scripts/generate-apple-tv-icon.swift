@@ -21,6 +21,11 @@ func picture(_ width: Int, _ height: Int, opaque: Bool, to file: URL, draw: (NSR
     try bitmap.representation(using: .png, properties: [:])!.write(to: file)
 }
 
+func title(in area: NSRect, size: CGFloat, y: CGFloat) {
+    let name = "Stremio Offline" as NSString, words: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: size, weight: .semibold), .foregroundColor: NSColor.white]
+    name.draw(at: NSPoint(x: area.midX - name.size(withAttributes: words).width / 2, y: y), withAttributes: words)
+}
+
 /// The ring and the triangle in the middle of `area`, as high as `size`.
 func mark(in area: NSRect, size: CGFloat) {
     NSColor.white.set()
@@ -55,7 +60,10 @@ for (name, sizes) in [("Store", [(1, 1280, 768)]), ("Home", [(1, 400, 240), (2, 
     let stack = icon.appendingPathComponent("\(name).imagestack")
     try write(["layers": [["filename": "Front.imagestacklayer"], ["filename": "Back.imagestacklayer"]], "info": info], to: stack)
     for layer in ["Front", "Back"] { try write(["info": info], to: stack.appendingPathComponent("\(layer).imagestacklayer")) }
-    try set("front", sizes, opaque: false, in: stack.appendingPathComponent("Front.imagestacklayer/Content.imageset")) { mark(in: $0, size: $0.height * 0.52) }
+    try set("front", sizes, opaque: false, in: stack.appendingPathComponent("Front.imagestacklayer/Content.imageset")) { area in
+        mark(in: area.offsetBy(dx: 0, dy: area.height * 0.12), size: area.height * 0.44)
+        title(in: area, size: area.height * 0.145, y: area.height * 0.11)
+    }
     try set("back", sizes, opaque: true, in: stack.appendingPathComponent("Back.imagestacklayer/Content.imageset")) { brand.draw(in: $0, angle: -45) }
 }
 for (name, width) in [("Shelf", 1920), ("Wide", 2320)] {
@@ -66,7 +74,6 @@ for (name, width) in [("Shelf", 1920), ("Wide", 2320)] {
         let square = NSRect(x: area.midX - 130 * unit, y: 320 * unit, width: 260 * unit, height: 260 * unit)
         brand.draw(in: NSBezierPath(roundedRect: square, xRadius: 74 * unit, yRadius: 74 * unit), angle: -45)
         mark(in: square, size: 171 * unit)
-        let name = "Stremio Offline" as NSString, words: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 66 * unit, weight: .semibold), .foregroundColor: NSColor.white]
-        name.draw(at: NSPoint(x: area.midX - name.size(withAttributes: words).width / 2, y: 180 * unit), withAttributes: words)
+        title(in: area, size: 66 * unit, y: 180 * unit)
     }
 }
