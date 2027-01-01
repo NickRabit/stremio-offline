@@ -188,6 +188,9 @@ const trackLanguage = (tag?: string) => {
 
 /** Files routinely tag several tracks with the same language, so a track has to be
  *  recognisable by something else as well. */
+/** A track by the number the server gives it. Picture subtitles are left out of the list, so that is not its place in it. */
+const numbered = <T extends { index: number }>(tracks: readonly T[], index: number) => tracks.find((track) => track.index === index);
+
 const trackLabel = (track: Track) => {
   const parts = [trackLanguage(track.language)];
   if (track.title && !(track.forced && /^forced$/i.test(track.title.trim()))) parts.push(track.title);
@@ -1607,7 +1610,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     const start = next.streamStart ?? next.offset;
     offsetRef.current = start; startInsideRef.current = next.mode === "direct" ? 0 : Math.max(0, next.offset - start);
     audioPreferenceRef.current = next.audioTracks[next.audioTrack]?.language ?? audioPreferenceRef.current;
-    const chosenSubtitleLanguage = next.subtitleTrack !== null ? next.subtitleTracks[next.subtitleTrack]?.language : undefined;
+    const chosenSubtitleLanguage = next.subtitleTrack !== null ? numbered(next.subtitleTracks, next.subtitleTrack)?.language : undefined;
     const chosenIsSecond = Boolean(secondSubtitleCode) && languageCode(chosenSubtitleLanguage) === secondSubtitleCode;
     if (chosenSubtitleLanguage !== undefined
       && (!chosenIsSecond || languageCode(subtitlePreferenceRef.current ?? undefined) === secondSubtitleCode)) {
@@ -2195,11 +2198,11 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const changeSubtitle = async (subtitle: number | null, picked: "viewer" | "itself" = "viewer") => {
     const id = sessionRef.current; if (!id) return;
     if (currentSessionRef.current?.online) {
-      const language = subtitle === null ? undefined : currentSessionRef.current.subtitleTracks[subtitle]?.language;
+      const language = subtitle === null ? undefined : numbered(currentSessionRef.current.subtitleTracks, subtitle)?.language;
       if (subtitle !== null) subtitlePreferenceRef.current = language ?? subtitlePreferenceRef.current;
       onPreferences?.({ audioLanguage: audioPreferenceRef.current, subtitleLanguage: subtitlePreferenceRef.current });
       protectedRef.current?.selectSubtitle(subtitle);
-      onlineChoiceRef.current = { ...onlineChoiceRef.current, subtitle: subtitle === null ? null : currentSessionRef.current.subtitleTracks[subtitle] };
+      onlineChoiceRef.current = { ...onlineChoiceRef.current, subtitle: subtitle === null ? null : numbered(currentSessionRef.current.subtitleTracks, subtitle) };
       setSession((current) => current?.id === id ? { ...current, subtitleTrack: subtitle } : current);
       return;
     }
@@ -2210,7 +2213,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       const next = await api.setTrack(id, { subtitle, time: timeRef.current });
       if (sessionRef.current !== next.id) return;
       if (picked === "viewer") {
-        if (next.subtitleTrack !== null) subtitlePreferenceRef.current = next.subtitleTracks[next.subtitleTrack]?.language ?? subtitlePreferenceRef.current;
+        if (next.subtitleTrack !== null) subtitlePreferenceRef.current = numbered(next.subtitleTracks, next.subtitleTrack)?.language ?? subtitlePreferenceRef.current;
         onPreferences?.({ audioLanguage: audioPreferenceRef.current, subtitleLanguage: subtitlePreferenceRef.current });
       }
       // An answer that names another stream than the one attached since it left is older: that
@@ -2253,7 +2256,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       : null;
     const preferredAddon = addonIn(preferred);
     const secondAddon = addonIn(second);
-    const embedded = session.subtitleTrack !== null ? session.subtitleTracks[session.subtitleTrack] : undefined;
+    const embedded = session.subtitleTrack !== null ? numbered(session.subtitleTracks, session.subtitleTrack) : undefined;
     const shownLanguage = embedded ? languageCode(embedded.language) : languageCode(addonSubtitle?.lang);
     const nothingShown = session.subtitleTrack === null && addonSubtitle === null;
     let target: Subtitle | null = null;
@@ -3268,7 +3271,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       if (!current()) return;
       const shownLanguage = shownAddonSubtitle
         ? shownAddonSubtitle.lang
-        : sourceSession.subtitleTrack !== null ? sourceSession.subtitleTracks[sourceSession.subtitleTrack]?.language : undefined;
+        : sourceSession.subtitleTrack !== null ? numbered(sourceSession.subtitleTracks, sourceSession.subtitleTrack)?.language : undefined;
       const subtitle = saved && !subtitlesHiddenRef.current ? shownLanguage ?? null : null;
       const wantedText = subtitlesHiddenRef.current || subtitleValue === "off" ? null : subtitleValue;
       const texts = saved ? undefined : {
@@ -3337,12 +3340,13 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
           const track = chosen?.startsWith("embedded:") ? Number(chosen.slice(9)) : null;
           const beside = chosen?.startsWith("addon:") ? addonSubtitles[Number(chosen.slice(6))] ?? null : null;
           autoSubtitleRef.current = false;
-          heard.subtitleTrack = track !== null && heard.subtitleTracks[track] ? track : null;
+          heard.subtitleTrack = track !== null && numbered(heard.subtitleTracks, track) ? track : null;
           heard.sidecarUrl = undefined;
           setAddonSubtitle(beside);
           setQuiet(false);
           setSubtitlesHidden(false);
-          subtitlePreferenceRef.current = (heard.subtitleTrack !== null ? heard.subtitleTracks[heard.subtitleTrack]?.language : beside?.lang) ?? null;
+          const language = heard.subtitleTrack !== null ? numbered(heard.subtitleTracks, heard.subtitleTrack)?.language : beside?.lang;
+          subtitlePreferenceRef.current = language ?? (chosen === null ? null : subtitlePreferenceRef.current);
         }
         if (currentSessionRef.current?.id === heard.id) {
           audioPreferenceRef.current = spoken?.language ?? audioPreferenceRef.current;

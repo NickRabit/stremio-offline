@@ -7,7 +7,7 @@ import { mediaResources, safeSourceText } from "./media-resources.js";
 import { createHash } from "node:crypto";
 import { PlayerPreviews } from "./player-previews.js";
 import { PlayerSidecars } from "./player-sidecars.js";
-import { offeredFrom, pictureMade, shownTexts, textFile, textMasterUrl, textOutputs, type Hdr, type StreamTexts } from "./stream-texts.js";
+import { offeredFrom, pictureMeter, shownTexts, textFile, textMasterUrl, textOutputs, type Hdr, type StreamTexts } from "./stream-texts.js";
 import { internalUrl } from "./internal-url.js";
 import { log } from "./logger.js";
 import { ConversionMonitor, sourcePace } from "./conversion-pace.js";
@@ -376,6 +376,12 @@ interface GenerationLedger {
   producedSeconds?: number;
   fetchedSeconds?: number;
   bytes?: number;
+  /** When FFmpeg started, when its list last grew and how far it was when FFmpeg was last let go on. */
+  startedAt?: number;
+  grown?: { made: number; at: number };
+  letGoAt?: number;
+  /** The longest piece its list promises. */
+  target?: number;
 }
 
 interface ConversionLedger {
@@ -397,6 +403,8 @@ interface Session {
   process?: ChildProcess; directory?: string; error?: string; startedAt: number; lastAccess: number; pendingKill?: Promise<void>;
   operations: SerialOperations; stopped: boolean;
   restarting?: number;
+  /** The run a restart is replacing. */
+  leaving?: ChildProcess;
   suspendedSince?: number;
   suspendedMs: number;
   /** Until the client first loads it, a session is only a promise; an unclaimed one is closed after a while. */
@@ -475,6 +483,14 @@ const REFUSED_AT_START_S = 3;
 
 /** How far a stream with subtitles is made ahead of what the player has fetched. */
 const TEXTS_LEAD_S = 120;
+/** How much of it may be there at once; the rest is added at the read rate. */
+const TEXTS_BURST_S = 30;
+/** Apple's player gives a stream up when its list stands still for 1.5 of its target duration. */
+const LIST_STANDS = 0.75;
+/** How often it is looked at; a fast disk makes a minute of a small film in a blink. */
+const PACE_MS = 25;
+
+const readRate = (copyVideo: boolean) => process.env[copyVideo ? "FFMPEG_READRATE_REMUX" : "FFMPEG_READRATE"] ?? (copyVideo ? "3" : "1.5");
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -1469,6 +1485,7 @@ export class PlaybackManager {
 
   private async restart(session: Session, time: number, message: string, restoreSeek = false, restoreOnFailure?: () => void) {
     const previous = session.process;
+    session.leaving = previous;
     session.restarting = (session.restarting ?? 0) + 1;
     this.resume(session);
     try { return await this.restartConversion(session, time, message, restoreSeek, restoreOnFailure); }
@@ -1820,7 +1837,30 @@ export class PlaybackManager {
 
   private leadCap(session: Session): { high: number; low: number } {
     if (this.leadCapHigh || !this.runsAway(session)) return { high: this.leadCapHigh, low: this.leadCapLow };
-    return { high: TEXTS_LEAD_S, low: TEXTS_LEAD_S * 0.6 };
+    return { high: TEXTS_LEAD_S, low: TEXTS_LEAD_S };
+  }
+
+  /** A stream with subtitles must never stand still: Apple's player then stops asking for more, also while paused.
+   *  Past the cap it is let go on a piece at a time, as fast as the film plays. */
+  private paceTexts(session: Session, child: ChildProcess, entry: GenerationLedger, cap: number) {
+    const made = this.monitors.get(session.id)?.progress.latest?.outTime;
+    if (made === undefined) return;
+    const now = Date.now();
+    if (!entry.grown || made > entry.grown.made) entry.grown = { made, at: now };
+    const rate = Number(readRate(this.plan(session).copyVideo));
+    const high = entry.startedAt !== undefined && this.runsAway(session) && rate > 0
+      ? Math.min(cap, TEXTS_BURST_S + Math.max(0, rate - 1) * (now - entry.startedAt) / 1000) : cap;
+    const fetched = Math.max(entry.fetchedSeconds ?? 0, entry.waitingFloor?.seconds ?? 0);
+    const held = mediaChildSuspended(child) && session.suspendedSince !== undefined;
+    const ahead = made - fetched > high;
+    if (held) {
+      if (ahead && now - entry.grown.at < (entry.target ?? 2) * 1000 * LIST_STANDS) return;
+      entry.letGoAt = made;
+      this.resume(session);
+    } else if (ahead && (entry.letGoAt === undefined || made > entry.letGoAt) && suspendMediaChild(child)) {
+      session.suspendedSince = now;
+      this.monitors.get(session.id)?.suspend();
+    }
   }
 
   private evaluateLead(session: Session) {
@@ -1830,9 +1870,10 @@ export class PlaybackManager {
     const produced = this.monitors.get(session.id)?.progress.latest?.outTime;
     if (entry?.waitingFloor && (entry.waitingFloor.until <= Date.now()
       || (entry.fetchedSeconds ?? 0) >= entry.waitingFloor.seconds)) entry.waitingFloor = undefined;
+    if (cap.high && session.texts?.offers.length && child && entry && !session.stopped && child.exitCode === null && child.signalCode === null
+      && !(session.restarting && child === session.leaving)) return this.paceTexts(session, child, entry, cap.high);
     const floor = entry?.waitingFloor?.seconds;
-    const runsAway = this.runsAway(session);
-    const fetched = entry?.fetchedSeconds === undefined ? floor ?? (runsAway ? 0 : undefined)
+    const fetched = entry?.fetchedSeconds === undefined ? floor
       : floor === undefined ? entry.fetchedSeconds
         : Math.max(entry.fetchedSeconds, floor);
     const lead = produced !== undefined && fetched !== undefined ? produced - fetched : undefined;
@@ -1846,7 +1887,7 @@ export class PlaybackManager {
     }
     if (!cap.high || session.stopped || !child
       || child.exitCode !== null || child.signalCode !== null
-      || (session.restarting ?? 0) > 0 || !entry || (entry.furthestSegment < 0 && !runsAway) || lead === undefined) return;
+      || (session.restarting ?? 0) > 0 || !entry || entry.furthestSegment < 0 || lead === undefined) return;
     if (lead <= cap.high || !suspendMediaChild(child)) return;
 
     session.suspendedSince = Date.now();
@@ -2541,6 +2582,8 @@ export class PlaybackManager {
     let firstAttempt = true;
     /** The attempt repeated without the subtitles of the file; when that fails too, they were not to blame. */
     let withoutTexts: boolean | undefined;
+    const texts = session.texts;
+    if (texts && (texts.broke ?? 0) < 2) texts.withoutEmbedded = false;
     for (const hardware of attempts) {
       this.assertActive(session);
       if (!firstAttempt) {
@@ -2552,6 +2595,7 @@ export class PlaybackManager {
       firstAttempt = false;
       const url = await this.run(session, offset, directory, hardware);
       if (url) {
+        if (texts) texts.broke = texts.withoutEmbedded ? (texts.broke ?? 0) + 1 : 0;
         // The pass opened the film on that accelerator, which proves it works after all.
         if (hardware && accelerator) this.clearFailures(accelerator);
         return url;
@@ -2559,13 +2603,16 @@ export class PlaybackManager {
       // Closed while this attempt was opening: nothing failed, and the path it ran on is not to blame.
       if (session.stopped) break;
       // Switching encoders cannot repair an input FFmpeg could not open, and the encoder is not to blame.
-      if (sourceNotOpened(session.error)) break;
+      if (sourceNotOpened(session.error)) {
+        if (texts && withoutTexts !== undefined) texts.withoutEmbedded = false;
+        break;
+      }
       const gaveUp = typeof session.process?.exitCode === "number";
-      if (session.texts && withoutTexts === hardware) session.texts.withoutEmbedded = false;
-      else if (gaveUp && session.texts && textOutputs(session.texts, directory).length) {
+      if (texts && withoutTexts === hardware) texts.withoutEmbedded = false;
+      else if (gaveUp && texts && textOutputs(texts, directory).length) {
         withoutTexts = hardware;
         log("WARN", "The conversion failed with the subtitles of the file, trying without them", { id: session.id, reason: session.error });
-        session.texts.withoutEmbedded = true;
+        texts.withoutEmbedded = true;
         attempts.splice(attempts.indexOf(hardware), 0, hardware);
         continue;
       }
@@ -2636,7 +2683,8 @@ export class PlaybackManager {
     session.process = child; session.hardware = hardware; session.error = undefined; session.streamStart = undefined;
     const firstFrame = new FirstFrameReader();
     const generation = session.generation;
-    const picture = textOutputs(session.texts, directory).length ? () => pictureMade(directory) : undefined;
+    const meter = session.texts?.offers.length ? pictureMeter(directory) : undefined;
+    const picture = meter && (() => meter()?.end);
     const monitor = new ConversionMonitor({
       id: session.id, generation, offset, mode: session.mode, hardware, pid: child.pid,
       source: () => sourcePace.read(session.id),
@@ -2647,13 +2695,23 @@ export class PlaybackManager {
     });
     this.monitors.set(session.id, monitor);
     monitor.start();
+    const run = session.ledger?.generations.get(generation);
+    if (run) Object.assign(run, { startedAt, grown: undefined, letGoAt: undefined });
+    const pacing = meter && this.leadCap(session).high ? setInterval(() => {
+      if (session.process !== child || session.generation !== generation) return;
+      monitor.progress.look();
+      if (run) run.target = meter()?.target;
+      this.evaluateLead(session);
+    }, PACE_MS) : undefined;
+    pacing?.unref();
     child.stdout?.setEncoding("utf8");
     child.stdout?.on("data", (chunk: string) => { monitor.push(chunk); firstFrame.push(chunk); });
     let stderr = ""; let finished = false; let exitCode: number | null = null; let handedToClient = false;
     child.stderr?.on("data", (chunk) => { stderr = `${stderr}${String(chunk)}`.slice(-16_000); });
-    child.once("error", (error) => { finished = true; session.error = error.message; });
+    child.once("error", (error) => { clearInterval(pacing); finished = true; session.error = error.message; });
     // Only 'close' guarantees stderr has been read; 'exit' routinely misses the last message.
     child.once("close", (code, signal) => {
+      clearInterval(pacing);
       finished = true; exitCode = code;
       // Our own SIGTERM comes back as a plain exit, and taking it for a failure would leave the
       // session carrying an error that never happened -- and the log claiming one.
@@ -2803,10 +2861,12 @@ export class PlaybackManager {
     // A lead is paid for in disk writes: repackaging at 8x real time pours ~340 MB out of
     // FFmpeg in 20 s and a weaker NAS chokes pushing dirty pages through.
     // Three keeps seeking just as brisk (the initial burst is what counts) at a third of the writes.
-    args.push("-readrate", copyVideo ? process.env.FFMPEG_READRATE_REMUX ?? "3" : process.env.FFMPEG_READRATE ?? "1.5");
+    // With subtitles FFmpeg's own brake waits out every silence and barely keeps up with the film; `paceTexts` brakes instead.
+    const braked = !this.runsAway(session);
+    if (braked) args.push("-readrate", readRate(copyVideo));
     // The first few dozen seconds are read at full speed so the first segment is ready as soon as
     // possible; only then does the brake against downloading the whole file step in.
-    if (this.initialBurst) args.push("-readrate_initial_burst", process.env.FFMPEG_BURST ?? "30");
+    if (braked && this.initialBurst) args.push("-readrate_initial_burst", process.env.FFMPEG_BURST ?? "30");
     // Every playlist entry comes back from our own proxy as /api/media/<id>, which has no file
     // ending at all, and the HLS demuxer refuses a segment whose ending is not on its list. An
     // HLS source therefore probed fine and then failed to convert, which reaches the viewer as

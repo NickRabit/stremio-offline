@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -44,6 +44,8 @@ export interface StreamTexts {
   delay: number;
   /** FFmpeg could not write those of the file. */
   withoutEmbedded?: boolean;
+  /** How many runs in a row they broke; one failure may have been the source's. */
+  broke?: number;
   /** Those beside the film, once read. */
   loaded: Map<string, Promise<Cue[]>>;
 }
@@ -147,9 +149,21 @@ const itself: Address = (file) => file;
 
 /** How much of the picture is made. FFmpeg reports the least advanced output, here the subtitles, which can have
  *  nothing to say for half the film. Read at once, for the end of a run cannot wait for it. */
-export const pictureMade = (directory: string): number | undefined => {
-  try { return pieces(readFileSync(path.join(directory, "index-0.m3u8"), "utf8")).list.at(-1)?.end; } catch { return undefined; }
-};
+export function pictureMeter(directory: string): () => { end: number; target: number } | undefined {
+  const file = path.join(directory, "index-0.m3u8");
+  let seen = "", made: { end: number; target: number } | undefined;
+  return () => {
+    try {
+      const { mtimeMs, size } = statSync(file);
+      if (seen !== `${mtimeMs}:${size}`) {
+        const playlist = readFileSync(file, "utf8");
+        made = { end: pieces(playlist).list.at(-1)?.end ?? 0, target: Number(/^#EXT-X-TARGETDURATION:(\d+)/m.exec(playlist)?.[1] ?? 2) };
+        seen = `${mtimeMs}:${size}`;
+      }
+    } catch { /* Not written yet, or already deleted. */ }
+    return made;
+  };
+}
 
 /** The picture's list with the pieces of one subtitle in place of its own. */
 export function textPlaylist(playlist: string, track: number, address: Address = itself): string {

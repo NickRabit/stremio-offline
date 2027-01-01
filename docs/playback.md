@@ -112,6 +112,10 @@ mark. For example, `300` suspends above 300 seconds ahead and resumes below 180.
 
 A stream that carries subtitles for AirPlay has a cap of 120 seconds even when this is off, and from the
 first second. FFmpeg would otherwise run through a film with few lines of subtitles at full speed.
+It starts without `-readrate`, which with subtitles either does not brake at all or holds the film back to
+its own speed: the server lets 30 seconds through and then adds to them at the read rate. Past the cap it
+still lets a piece through before 0.75 of the target duration is over, also while the film is paused, because
+Apple's player gives up a list that stands still.
 
 The produced position is checked on every FFmpeg progress update, not by a
 timer, so the burst `-readrate` makes after a resume is stopped again promptly.

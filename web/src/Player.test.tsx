@@ -5792,6 +5792,34 @@ describe("Player handing a film to AirPlay", () => {
     expect(playbackPosts.at(-1)).toMatchObject({ time: 200, subtitleTrack: 1, subtitleLanguage: "en" });
   });
 
+  it("takes back a subtitle by its number, past the picture ones that are not in the list", async () => {
+    airPlayApp();
+    sessionShape = {
+      subtitleTracks: [{ index: 1, codec: "subrip", language: "cs" }, { index: 2, codec: "subrip", language: "en" }, { index: 4, codec: "subrip" }],
+      subtitleTrack: 1,
+    };
+    await mount({ stream: addonRow({ stableKey: "cinema" }), subtitleMenuPreferredOnly: false });
+    await at(42);
+    await click(host.querySelector(".player-tv-toggle")!);
+    seekGone = true;
+    await answer({ position: 200, playing: true, sound: 0, ended: false, subtitle: "embedded:2" });
+    await settle();
+    expect(playbackPosts.at(-1)).toMatchObject({ time: 200, subtitleTrack: 2, subtitleLanguage: "en" });
+  });
+
+  it("does not take a subtitle without a language for none", async () => {
+    airPlayApp();
+    sessionShape = { subtitleTracks: [{ index: 1, codec: "subrip", language: "cs" }, { index: 4, codec: "subrip" }], subtitleTrack: 1 };
+    await mount({ stream: addonRow({ stableKey: "cinema" }), subtitleMenuPreferredOnly: false });
+    await at(42);
+    await click(host.querySelector(".player-tv-toggle")!);
+    seekGone = true;
+    await answer({ position: 200, playing: true, sound: 0, ended: false, subtitle: "embedded:4" });
+    await settle();
+    expect(playbackPosts.at(-1)).toMatchObject({ time: 200, subtitleTrack: 4 });
+    expect(playbackPosts.at(-1)!.subtitleLanguage).not.toBeNull();
+  });
+
   it("keeps the subtitles as they were when the app says nothing about them", async () => {
     airPlayApp();
     sessionShape = { subtitleTracks: [{ index: 0, codec: "subrip", language: "cs" }], subtitleTrack: 0 };

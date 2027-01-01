@@ -106,8 +106,10 @@ server puts them there.
 - HDR has to be announced in such a list, and Apple's player then refuses it on a screen without HDR. The app opens the
   picture alone and says that the subtitles cannot get there.
 - FFmpeg reports the progress of the slowest output, here a subtitle with few lines, and its own brake follows it too.
-  The server therefore counts the picture itself and keeps such a run at most 120 seconds ahead. Windows cannot pause
-  FFmpeg, so a film with sparse subtitles is copied there at full speed.
+  The server therefore counts the picture itself, brakes such a run instead of FFmpeg and keeps it about 120 seconds
+  ahead. It never stops it for good: Apple's player takes a list that has not grown for a while as broken and the film
+  ends, so one more piece comes every few seconds even during a pause. Windows cannot pause a process, so there FFmpeg's
+  own brake stays and a film with few lines of subtitles is converted at once.
 
 Coming back to the phone keeps the subtitle chosen on the television.
 

@@ -2813,21 +2813,82 @@ const streamText = (more: object = {}) => ({
   offers: [{ id: "embedded:0", label: "In", embedded: 0, sync: 0, stretch: 1 }], wanted: "embedded:0", delay: 0, loaded: new Map(), ...more,
 });
 
-test("a run that writes subtitles is capped from its first second, even without the setting", { timeout: 20_000, skip: FAKE_FFMPEG_SKIP }, async (t) => {
-  for (const cap of ["0", "300"]) {
-    const { manager, session, signals, nextSignal, produce } = await leadCapFixture(t, cap, `lead-texts-${cap}`);
-    const high = cap === "0" ? 120 : 300;
-    session.texts = streamText();
-    await produce(high - 5);
-    assert.deepEqual(signals, []);
-    const stopped = nextSignal();
-    await produce(high + 5);
-    assert.equal(await stopped, "SIGSTOP");
-    const resumed = nextSignal();
-    manager.fetched(session.id, String(session.generation), "seg-0-000120.m4s");
-    assert.equal(await resumed, "SIGCONT");
+/** FFmpeg that makes a two-second piece every `everyMs`, as long as nobody stops it. */
+const steadyFfmpeg = async (t: TestContext, everyMs: number, lead = "0") => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "playback-steady-"));
+  const fake = path.join(root, "ffmpeg"), before = process.env.FFMPEG_PATH, cap = process.env.PLAYBACK_LEAD_CAP_SECONDS;
+  await writeFile(fake, `#!/usr/bin/env node
+const fs = require("fs");
+if (process.argv.includes("-encoders") || process.argv.includes("-version")) process.exit(0);
+fs.writeFileSync("args", process.argv.join(" "));
+for (const name of ["init.mp4", "master.m3u8"]) fs.writeFileSync(name, "x");
+let list = "#EXTM3U\\n#EXT-X-VERSION:7\\n#EXT-X-TARGETDURATION:2\\n#EXT-X-MAP:URI=\\"init.mp4\\"\\n", n = 0;
+const more = () => {
+  const name = "seg-0-" + String(n++).padStart(6, "0") + ".m4s";
+  fs.writeFileSync(name, "x"); list += "#EXTINF:2.0,\\n" + name + "\\n";
+  fs.writeFileSync("index.tmp", list); fs.renameSync("index.tmp", "index-0.m3u8");
+};
+setInterval(more, ${everyMs});
+`);
+  await chmod(fake, 0o755);
+  process.env.FFMPEG_PATH = fake;
+  process.env.PLAYBACK_LEAD_CAP_SECONDS = lead;
+  const manager = new PlaybackManager(path.join(root, "playback")) as any;
+  manager.softwareEncoder = true;
+  manager.initialBurst = true;
+  const session = remuxSession(manager, { id: `steady-${everyMs}-${lead}`, generation: 0 });
+  session.info.duration = 7200;
+  session.texts = streamText();
+  t.after(async () => {
     await manager.stop(session.id);
+    if (before === undefined) delete process.env.FFMPEG_PATH; else process.env.FFMPEG_PATH = before;
+    if (cap === undefined) delete process.env.PLAYBACK_LEAD_CAP_SECONDS; else process.env.PLAYBACK_LEAD_CAP_SECONDS = cap;
+    await rm(root, { recursive: true, force: true });
+  });
+  await manager.spawnAt(session, 0);
+  const made = async () => (await readFile(path.join(session.directory, "index-0.m3u8"), "utf8")).match(/#EXTINF/g)!.length * 2;
+  return { manager, session, made };
+};
+
+test("a run with subtitles is held back by the server, and FFmpeg's own brake stays off", { timeout: 20_000, skip: FAKE_FFMPEG_SKIP }, async (t) => {
+  const { session, made } = await steadyFfmpeg(t, 20);
+  await new Promise((done) => setTimeout(done, 1500));
+  // Thirty seconds at once and then the read rate; unheld it would be at 150.
+  const so = await made();
+  assert.ok(so >= 30 && so <= 60, String(so));
+  assert.doesNotMatch(await readFile(path.join(session.directory, "args"), "utf8"), /-readrate/);
+});
+
+test("the list of a stream with subtitles never stands still, though nobody fetches", { timeout: 30_000, skip: FAKE_FFMPEG_SKIP }, async (t) => {
+  // A cap below the burst is reached at once and is never let go by the player.
+  const { manager, session, made } = await steadyFfmpeg(t, 20, "10");
+  let grownAt = Date.now(), longest = 0, last = await made();
+  const from = Date.now(), first = last;
+  while (Date.now() - from < 9000) {
+    await new Promise((done) => setTimeout(done, 50));
+    const now = await made();
+    longest = Math.max(longest, Date.now() - grownAt);
+    if (now > last) { last = now; grownAt = Date.now(); }
   }
+  assert.ok(longest < 2700, `stood still for ${longest} ms`);
+  assert.ok(last - first <= 30, `grew by ${last - first} s in nine`);
+  // What the player fetched lets it go on at once.
+  const entry = session.ledger.generations.get(session.generation);
+  entry.furthestSegment = last / 2 - 1; entry.fetchedSeconds = last;
+  manager.evaluateLead(session);
+  assert.equal(session.suspendedSince, undefined);
+});
+
+test("subtitles one failed run went without are tried again by the next", { timeout: 20_000, skip: FAKE_FFMPEG_SKIP }, async (t) => {
+  const { manager, session } = await steadyFfmpeg(t, 20);
+  session.texts.withoutEmbedded = true;
+  session.texts.broke = 1;
+  await manager.spawnAt(session, 10);
+  assert.equal(session.texts.withoutEmbedded, false);
+  assert.equal(session.texts.broke, 0);
+  Object.assign(session.texts, { withoutEmbedded: true, broke: 2 });
+  await manager.spawnAt(session, 20);
+  assert.equal(session.texts.withoutEmbedded, true);
 });
 
 test("a conversion the subtitles of the file break goes on without them", { timeout: 20_000, skip: FAKE_FFMPEG_SKIP }, async (t) => {

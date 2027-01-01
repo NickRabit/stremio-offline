@@ -61,6 +61,14 @@ export class ProgressReader {
   /** `picture` says how far the picture is, for a run whose own report means something else. */
   constructor(private readonly picture?: () => number | undefined) {}
 
+  /** Looks at the picture now, without waiting for a report. */
+  look() {
+    const made = this.picture?.();
+    if (made === undefined) return;
+    this.outTime = made;
+    this.latest = { outTime: made, ended: this.latest?.ended ?? false };
+  }
+
   push(chunk: string) {
     const lines = `${this.rest}${chunk}`.split("\n");
     this.rest = lines.pop() ?? "";

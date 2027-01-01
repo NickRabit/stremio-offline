@@ -121,7 +121,7 @@ public final class SystemEngine: Engine {
                 if item.status == .failed, let bare = Self.withoutTexts(url), [-12927, -17223, -11868].contains(Self.code(item.error) ?? 0) {
                     // The screen has no HDR, and a list that says the picture has it is refused there.
                     self.tells("The list with subtitles was refused", ["code": String(Self.code(item.error) ?? 0)])
-                    self.open(bare, cookies, at, sound, self.wanted, picture, tries: tries)
+                    self.open(bare, cookies, self.place ?? self.aim ?? at, sound, self.wanted, picture, tries: tries)
                 } else if item.status == .failed {
                     if Self.code(item.error) == -12938, plain.pathExtension == "m3u8", tries > 0 {
                         try? await Task.sleep(for: .milliseconds(400))
