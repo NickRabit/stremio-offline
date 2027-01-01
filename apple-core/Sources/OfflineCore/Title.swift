@@ -24,6 +24,12 @@ public struct PlayOrder {
         (self.source, self.start, self.name, self.line, self.poster, self.key, self.kind, self.videoId, self.keeper, self.episode) = (source, start, name, line, poster, key, kind, videoId, keeper, episode)
     }
 
+    /// A play somebody else has chosen everything for. No catalogue subtitles are asked for it.
+    public init(source: Source, start: Double, name: String, line: String, poster: String?, keeper: PlayKeeper, tracks: [String: JSON]) {
+        (self.source, self.start, self.name, self.line, self.poster, self.keeper) = (source, start, name, line, poster, keeper)
+        (key, kind, videoId, episode, self.tracks) = ("", "", nil, nil, tracks)
+    }
+
     /// The same play from another place and with other languages; nothing leaves the place as it is.
     func with(start: Double?, tracks: [String: JSON]) -> PlayOrder {
         var other = self

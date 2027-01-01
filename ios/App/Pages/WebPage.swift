@@ -56,7 +56,7 @@ final class WebBrowser: NSObject, ObservableObject {
 
     /// The address the pages come from: the server's, or this device's own.
     private let base: String
-    private let session: Session
+    fileprivate let session: Session
     private let start: Page
     private let entrance: Entrance
     private weak var coordinator: FrameCoordinator?
@@ -65,6 +65,7 @@ final class WebBrowser: NSObject, ObservableObject {
     private var cookieBridge: CookieBridge!
     private var shelfBridge: ShelfBridge?
     private var filesBridge: FilesBridge?
+    private var airPlayBridge: AirPlayBridge?
     private var scheme: PocketScheme?
     private var prepared = false
     private var reported = false
@@ -85,6 +86,7 @@ final class WebBrowser: NSObject, ObservableObject {
     private var recoveringCover = false
     private var pageSentCover = false
     @Published private(set) var isShown: Bool
+    @Published private(set) var television: AirPlayPlay?
     /// A menu or a sheet of the app is open over the page, so the page cannot be changed under it.
     var menuOpen = false
     private var pocketWaits = false
@@ -134,10 +136,12 @@ final class WebBrowser: NSObject, ObservableObject {
             filesBridge = FilesBridge(owner: self)
             configuration.userContentController.addScriptMessageHandler(filesBridge!, contentWorld: .page, name: "stremioFiles")
         }
+        airPlayBridge = AirPlayBridge(owner: self, pocketServer: device)
+        configuration.userContentController.addScriptMessageHandler(airPlayBridge!, contentWorld: .page, name: "stremioAirPlay")
         // The page offers only what the app says it can do.
         let skills = String(decoding: RoutedEngine.skills.data, as: UTF8.self)
         configuration.userContentController.addUserScript(
-            WKUserScript(source: "window.stremioOfflineApp = { changesServer: true, files: \(skills) };", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            WKUserScript(source: "window.stremioOfflineApp = { changesServer: true, airPlay: true, files: \(skills) };", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         if let left = session.recoveryLeft, left <= 3,
            let words = try? JSONEncoder().encode(session.texts.count("auth_recovery_low", left)) {
             // The web shows this once after its own sign-in; here the app has signed in.
@@ -188,6 +192,8 @@ final class WebBrowser: NSObject, ObservableObject {
         if value {
             reportPlace()
             if let stand = entrance.takeStand(for: session) { handOver(stand) }
+        } else {
+            closeTelevision()
         }
     }
 
@@ -260,7 +266,24 @@ final class WebBrowser: NSObject, ObservableObject {
     }
 
     func clear() async {
+        closeTelevision()
         await clearStore()
+    }
+
+    fileprivate func showTelevision(_ play: AirPlayPlay) -> Bool {
+        guard television == nil else { return false }
+        television = play
+        return true
+    }
+
+    fileprivate func hideTelevision(_ play: AirPlayPlay) {
+        if television?.id == play.id { television = nil }
+    }
+
+    func closeTelevision() {
+        guard let play = television else { return }
+        television = nil
+        Task { _ = await play.finish() }
     }
 
     private func prepare(initialQuery: String? = nil) async {
@@ -418,7 +441,10 @@ final class WebBrowser: NSObject, ObservableObject {
                 }
             } else { keeper.drop(ids, unfinished: body["unfinished"] as? Bool == true) }
         case "changeServer":
-            if isShown, !foreign, !session.pocket { entrance.changeServer() }
+            if isShown, !foreign, !session.pocket {
+                closeTelevision()
+                entrance.changeServer()
+            }
         case "unreachable":
             Task { await session.pageFoundNoServer() }
         case "mobile":
@@ -580,7 +606,7 @@ final class WebBrowser: NSObject, ObservableObject {
     }
 
     func asksToLeave() async -> PageLeave {
-        if menuOpen { return PageLeave(busy: true, stand: nil) }
+        if menuOpen || television != nil { return PageLeave(busy: true, stand: nil) }
         guard isShown, belongs, webView.url != nil else { return .free }
         return await withCheckedContinuation { continuation in
             let answer = LeaveAnswer(continuation)
@@ -932,6 +958,40 @@ private final class FilesBridge: NSObject, WKScriptMessageHandlerWithReply {
             // The kind only: the words of a failure may carry the address.
             return (nil, String(describing: type(of: error)))
         }
+    }
+}
+
+/// Answers the web's AirPlay questions and keeps one hand-over until the viewer comes back.
+private final class AirPlayBridge: NSObject, WKScriptMessageHandlerWithReply {
+    weak var owner: WebBrowser?
+    let pocketServer: PocketServer?
+
+    init(owner: WebBrowser, pocketServer: PocketServer?) {
+        (self.owner, self.pocketServer) = (owner, pocketServer)
+    }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) async -> (Any?, String?) {
+        guard let owner, owner.trusts(message) else { return (nil, "refused") }
+        let said = JSON(message.body)
+        let defaults = UserDefaults.standard
+        if said["ask"].isTrue { return (["on": defaults.bool(forKey: "airplay")], nil) }
+        if let allow = said["allow"].bool {
+            defaults.set(allow, forKey: "airplay")
+            return (["on": allow], nil)
+        }
+        guard defaults.bool(forKey: "airplay") else { return (nil, "off") }
+        guard let film = AirPlayFilm(said["film"]) else { return (nil, "not a film of this app") }
+        guard owner.television == nil else { return (nil, "busy") }
+        let keeper = owner.session.keeper
+        let report: @MainActor () async -> Void = { await keeper?.report() }
+        guard let play = AirPlayPlay(film, client: owner.session.client, store: keeper?.store,
+                                     pocketServer: pocketServer, preferences: owner.session.preferences,
+                                     texts: owner.session.texts, report: report),
+              owner.showTelevision(play) else { return (nil, "not a film of this app") }
+        await play.start()
+        let answer = await play.done()
+        owner.hideTelevision(play)
+        return (answer.raw, nil)
     }
 }
 

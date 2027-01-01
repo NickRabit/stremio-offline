@@ -1,0 +1,290 @@
+import Foundation
+import OfflineCore
+
+@MainActor
+public final class SteadyEngine: Engine {
+    public var happened: (EngineEvent) -> Void = { _ in }
+    public var isAway = false {
+        didSet {
+            if isAway, !oldValue {
+                connectedAt = clock()
+                reopenings = 0
+            } else if !isAway {
+                clearSoundReturn()
+            }
+        }
+    }
+
+    var duration = 0.0
+
+    private let inner: any Engine
+    private let file: (URL) -> URL?
+    private let clock: () -> Double
+    private let wait: (Double) async -> Void
+    private var openedAt = 0.0
+    private var connectedAt: Double?
+    private var reopenings = 0
+    private var opening = 0
+    private var closed = false
+    private var address: URL?
+    private var cookies: [HTTPCookie] = []
+    private var sound: Int?
+    private var wanted = false
+    private var picture = true
+    private var currentPlace = 0.0
+    private var waiting = false
+    private var actuallyPlaying = false
+    private var recovery: Task<Void, Never>?
+    private var watching: Task<Void, Never>?
+    private var stuck = StuckWatch()
+    private var returnUntil: Double?
+    private var returnPlace = 0.0
+    private var returning = false
+
+    public init(_ inner: any Engine, file: @escaping (URL) -> URL?, clock: @escaping () -> Double, wait: @escaping (Double) async -> Void) {
+        (self.inner, self.file, self.clock, self.wait) = (inner, file, clock, wait)
+        inner.happened = { [weak self] event in self?.heard(event) }
+    }
+
+    public func open(_ url: URL, cookies: [HTTPCookie], at: Double, sound: Int?, playing: Bool, picture: Bool) {
+        guard !closed else { return }
+        self.address = url
+        self.cookies = cookies
+        self.sound = sound
+        wanted = playing
+        self.picture = picture
+        currentPlace = at
+        waiting = false
+        actuallyPlaying = playing
+        recovery?.cancel()
+        recovery = nil
+        reopenings = 0
+        openedAt = clock()
+        opening += 1
+        stuck = StuckWatch()
+        clearSoundReturn()
+        let local = file(url)
+        inner.open(local ?? url, cookies: local == nil ? cookies : [], at: at, sound: sound, playing: playing, picture: picture)
+        watch(opening)
+    }
+
+    public func open(whole url: URL, cookies: [HTTPCookie], at: Double, sound: Int?, playing: Bool) {
+        open(url, cookies: cookies, at: at, sound: sound, playing: playing, picture: true)
+    }
+
+    public func open(online url: URL, cookies: [HTTPCookie], _ licence: OnlineLicence, at: Double, playing: Bool) {
+        guard !closed else { return }
+        happened(.unreadable)
+    }
+
+    public func play() {
+        guard !closed else { return }
+        wanted = true
+        actuallyPlaying = true
+        inner.play()
+    }
+
+    public func pause() {
+        guard !closed else { return }
+        wanted = false
+        actuallyPlaying = false
+        inner.pause()
+    }
+
+    public func seek(_ at: Double, exact: Bool) {
+        guard !closed else { return }
+        currentPlace = at
+        if returnUntil != nil {
+            returnPlace = at
+            returning = false
+        }
+        inner.seek(at, exact: exact)
+    }
+
+    public func setSpeed(_ speed: Double) {
+        guard !closed else { return }
+        inner.setSpeed(speed)
+    }
+
+    public func takeSound(_ index: Int) -> Bool {
+        guard !closed, inner.takeSound(index) else { return false }
+        sound = index
+        if isAway {
+            returnPlace = currentPlace
+            returnUntil = clock() + 6
+            returning = false
+        }
+        return true
+    }
+
+    public func takeSubtitle(_ index: Int?) {
+        guard !closed else { return }
+        inner.takeSubtitle(index)
+    }
+
+    public func close() {
+        guard !closed else { return }
+        closed = true
+        opening += 1
+        recovery?.cancel()
+        recovery = nil
+        watching?.cancel()
+        watching = nil
+        inner.close()
+    }
+
+    public var place: Double? { inner.place }
+    public var isReady: Bool { inner.isReady }
+    public var realSpeed: Double { inner.realSpeed }
+
+    private func heard(_ event: EngineEvent) {
+        guard !closed else { return }
+        if recovery != nil, (event == .unreadable || event == .lost) { return }
+        if recover(event) { return }
+        switch event {
+        case .time(let time):
+            guard !duringSoundReturn(time) else { return }
+            currentPlace = time
+            happened(event)
+        case .waiting(let value):
+            waiting = value
+            happened(event)
+        case .playing(let value):
+            actuallyPlaying = value
+            happened(event)
+        case .ended:
+            if let until = returnUntil, clock() <= until, isAway, !nearEnd {
+                reopenNow()
+            } else {
+                happened(event)
+            }
+        case .unreadable, .lost:
+            happened(event)
+        default:
+            happened(event)
+        }
+    }
+
+    /// True when this failure was taken over by a reopening.
+    private func recover(_ event: EngineEvent) -> Bool {
+        guard event == .unreadable || event == .lost, recovery == nil, reopenings < 3 else { return false }
+        let now = clock()
+        let recent = now - openedAt < 20 || connectedAt.map { now - $0 < 20 } == true
+        guard recent else { return false }
+        let after: Double = [0.5, 1.5, 3][reopenings]
+        reopenings += 1
+        let mine = opening
+        recovery = Task { [weak self] in
+            guard let self else { return }
+            await wait(after)
+            guard !Task.isCancelled, !closed, opening == mine else { return }
+            recovery = nil
+            reopenNow()
+        }
+        return true
+    }
+
+    private func reopenNow() {
+        guard !closed, let address else { return }
+        actuallyPlaying = wanted
+        let local = file(address)
+        inner.open(local ?? address, cookies: local == nil ? cookies : [], at: currentPlace, sound: sound, playing: wanted, picture: picture)
+    }
+
+    private var nearEnd: Bool {
+        duration > 0 && currentPlace >= max(0, duration - 2)
+    }
+
+    private func duringSoundReturn(_ time: Double) -> Bool {
+        guard isAway, let until = returnUntil, clock() <= until else {
+            clearSoundReturn()
+            return false
+        }
+        if time < returnPlace - 1.5 {
+            if !returning {
+                returning = true
+                inner.seek(returnPlace, exact: true)
+            }
+            return true
+        }
+        if time >= returnPlace - 1.5 {
+            returning = false
+            returnPlace = max(returnPlace, time)
+        }
+        return false
+    }
+
+    private func clearSoundReturn() {
+        returnUntil = nil
+        returning = false
+    }
+
+    private func watch(_ mine: Int) {
+        watching?.cancel()
+        watching = Task { [weak self] in
+            guard let self else { return }
+            while !Task.isCancelled {
+                await wait(1)
+                guard !Task.isCancelled, !closed, opening == mine else { return }
+                let active = wanted && actuallyPlaying && inner.isReady && !waiting
+                if !active {
+                    stuck.opened()
+                    continue
+                }
+                guard let step = stuck.look(now: clock(), position: inner.place ?? currentPlace, playing: true, failed: false) else { continue }
+                switch step {
+                case .nudge:
+                    inner.seek(currentPlace, exact: true)
+                    inner.play()
+                case .reopen:
+                    reopenNow()
+                case .giveUp:
+                    happened(.lost)
+                }
+            }
+        }
+    }
+}
+
+private struct StuckWatch {
+    enum Step {
+        case nudge, reopen, giveUp
+    }
+
+    private var last: Double?
+    private var since = 0.0
+    private var movingSince: Double?
+    private var tries = 0
+
+    mutating func opened() {
+        last = nil
+        movingSince = nil
+    }
+
+    mutating func look(now: Double, position: Double, playing: Bool, failed: Bool) -> Step? {
+        guard playing else {
+            opened()
+            return nil
+        }
+        guard let last, abs(position - last) < 0.05 else {
+            if last != nil {
+                let start = movingSince ?? now
+                movingSince = start
+                if now - start >= 5 { tries = 0 }
+            }
+            last = position
+            since = now
+            return nil
+        }
+        movingSince = nil
+        guard now - since >= (failed ? 2 : 4) else { return nil }
+        since = now
+        tries += 1
+        switch tries {
+        case 1: return failed ? .reopen : .nudge
+        case 2: return .reopen
+        case 3: return .giveUp
+        default: return nil
+        }
+    }
+}

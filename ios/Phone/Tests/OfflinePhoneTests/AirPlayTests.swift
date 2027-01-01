@@ -1,0 +1,435 @@
+import Foundation
+import OfflineCore
+@testable import OfflinePhone
+import XCTest
+
+@MainActor
+final class AirPlayTests: XCTestCase {
+    private var root: URL!
+    private var store: PocketStore!
+    private var pocket: PocketServer!
+
+    override func setUp() async throws {
+        root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        store = PocketStore(root, server: "http://home:8080", account: "ada")
+        store.write("settings", ["trackProgress": true])
+        pocket = PocketServer(store, version: "1")
+    }
+
+    override func tearDown() async throws {
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    func testFilmReadsSavedAndServerHandOversAndRefusesBrokenOnes() {
+        let saved: JSON = ["saved": "pocket-one", "position": 25, "duration": 100, "playing": true, "sound": 1,
+                           "title": "Film", "line": "A film", "progress": ["key": "movie:tt1234567", "poster": .string(PocketShelf.mark + "/p")]]
+        XCTAssertEqual(AirPlayFilm(saved)?.savedId, "one")
+        let marked = saved.with("saved", .string(PocketShelf.mark + "pocket-two"))
+        XCTAssertEqual(AirPlayFilm(marked)?.savedId, "two")
+        XCTAssertEqual(AirPlayFilm(saved)?.progress?["poster"], .string("p"))
+        let server: JSON = ["source": ["sourceId": "s", "kind": "remote"], "position": 100, "duration": 90,
+                            "playing": false, "sound": 0, "title": "Server film", "line": ""]
+        XCTAssertEqual(AirPlayFilm(server)?.position, 90)
+        for broken in [
+            saved.with("source", ["sourceId": "s", "kind": "remote"]),
+            ["position": 0, "duration": 1],
+            ["source": ["sourceId": "s", "kind": "torrent"], "position": 0, "duration": 1],
+            saved.with("position", .number(.nan)),
+            saved.with("position", -1),
+            saved.with("duration", -1),
+            saved.with("saved", "Films/one.mp4"),
+            saved.with("saved", "pocket-"),
+        ] {
+            XCTAssertNil(AirPlayFilm(broken), "\(broken)")
+        }
+    }
+
+    func testPocketsPlayAndProgressWithoutReadingTheFilm() async throws {
+        let title = try readyFilm(playing: true)
+        let transport = PocketTransport(server: pocket)
+        let client = Client(Address("http://pocket.invalid")!, transport: transport)
+        let made = try await client.play(title.id, ["h264": true], at: 40)
+        XCTAssertEqual(made["url"].string, "/api/media/\(title.id)")
+        try await client.savePosition(["key": .string(title.progressKey), "position": 44, "duration": 120])
+        XCTAssertEqual(store.read("progress")[title.progressKey]["position"], 44)
+        let media = try await transport.send(URLRequest(url: URL(string: "http://pocket.invalid/api/media/\(title.id)")!))
+        XCTAssertEqual(media.status, 404)
+        XCTAssertTrue(media.body.isEmpty)
+    }
+
+    func testAFailureSoonAfterOpeningReopensThreeTimesWithItsPlaceSoundAndIntent() async {
+        let time = TestClock(), waiter = TestWaiter(time)
+        let inner = TestEngine()
+        inner.announces = false
+        inner.isReady = false
+        let steady = SteadyEngine(inner, file: { _ in nil }, clock: { time.now }, wait: { await waiter.wait($0) })
+        var heard: [EngineEvent] = []
+        steady.happened = { heard.append($0) }
+        steady.open(URL(string: "http://home/film")!, cookies: [], at: 75, sound: 1, playing: true, picture: true)
+
+        let delays = [0.5, 1.5, 3.0]
+        for delay in delays {
+            inner.emit(.lost)
+            await settle()
+            await waiter.advance(delay)
+            await settle()
+        }
+        XCTAssertEqual(inner.opens.count, 4)
+        XCTAssertTrue(inner.opens.dropFirst().allSatisfy { $0.at == 75 && $0.sound == 1 && $0.playing })
+        XCTAssertTrue(heard.isEmpty)
+
+        inner.emit(.lost)
+        XCTAssertEqual(heard, [.lost])
+        XCTAssertEqual(inner.opens.count, 4)
+
+        steady.close()
+        inner.emit(.lost)
+        await waiter.advance(5)
+        await settle()
+        XCTAssertEqual(heard, [.lost])
+    }
+
+    func testASoundChangeReturnsOnceAndALaterSeekWins() async {
+        let time = TestClock(), waiter = TestWaiter(time)
+        let inner = TestEngine()
+        inner.announces = false
+        inner.isReady = false
+        let steady = SteadyEngine(inner, file: { _ in nil }, clock: { time.now }, wait: { await waiter.wait($0) })
+        steady.isAway = true
+        var heard: [EngineEvent] = []
+        steady.happened = { heard.append($0) }
+        steady.open(URL(string: "http://home/film")!, cookies: [], at: 40, sound: 0, playing: true, picture: true)
+        inner.emit(.time(40))
+        XCTAssertTrue(steady.takeSound(1))
+        inner.emit(.time(0))
+        inner.emit(.time(0))
+        XCTAssertEqual(inner.seeks, [40])
+        XCTAssertFalse(heard.contains(.time(0)))
+        inner.emit(.time(40))
+        XCTAssertEqual(heard.filter { $0 == .time(40) }.count, 2)
+
+        let before = inner.seeks.count
+        XCTAssertTrue(steady.takeSound(0))
+        steady.seek(80, exact: true)
+        inner.emit(.time(0))
+        XCTAssertEqual(Array(inner.seeks.dropFirst(before)), [80, 80])
+        XCTAssertFalse(heard.contains(.time(0)))
+        steady.close()
+    }
+
+    func testAStuckClockNudgesReopensAndThenReportsTheLoss() async {
+        let time = TestClock(), waiter = TestWaiter(time)
+        let inner = TestEngine()
+        inner.announces = false
+        inner.isReady = true
+        let steady = SteadyEngine(inner, file: { _ in nil }, clock: { time.now }, wait: { await waiter.wait($0) })
+        var heard: [EngineEvent] = []
+        steady.happened = { heard.append($0) }
+        steady.open(URL(string: "http://home/film")!, cookies: [], at: 12, sound: 0, playing: true, picture: true)
+        await settle()
+        inner.emit(.time(12))
+        inner.emit(.waiting(false))
+        inner.emit(.playing(true))
+
+        for _ in 0..<13 {
+            await waiter.advance(1)
+            await settle()
+        }
+        XCTAssertEqual(inner.seeks, [12])
+        XCTAssertEqual(inner.opens.count, 2)
+        XCTAssertEqual(heard.last, .lost)
+        steady.close()
+    }
+
+    func testAPausedOrWaitingFilmIsNotStuck() async {
+        for kind in ["paused", "reported pause", "waiting"] {
+            let time = TestClock(), waiter = TestWaiter(time)
+            let inner = TestEngine()
+            inner.announces = false
+            inner.isReady = true
+            let steady = SteadyEngine(inner, file: { _ in nil }, clock: { time.now }, wait: { await waiter.wait($0) })
+            steady.open(URL(string: "http://home/film")!, cookies: [], at: 12, sound: 0, playing: true, picture: true)
+            inner.emit(.time(12))
+            inner.emit(.waiting(false))
+            inner.emit(.playing(true))
+            if kind == "paused" {
+                steady.pause()
+            } else if kind == "reported pause" {
+                inner.emit(.playing(false))
+            } else {
+                inner.emit(.waiting(true))
+            }
+            for _ in 0..<12 {
+                await waiter.advance(1)
+                await settle()
+            }
+            XCTAssertTrue(inner.seeks.isEmpty, kind)
+            XCTAssertEqual(inner.opens.count, 1)
+            steady.close()
+        }
+    }
+
+    func testASavedHandOverSavesItsPlaceAndCanBeFinishedTwice() async throws {
+        let title = try readyFilm(playing: true)
+        let fake = TestEngine()
+        let film = AirPlayFilm(savedHandOver(title.id, position: 40))!
+        let play = AirPlayPlay(film, client: makeClient(FakeServer()), store: store, pocketServer: pocket,
+                               preferences: Preferences(["trackProgress": true]), texts: phoneTexts(), engine: { fake })!
+        await play.start()
+        await settle()
+        fake.emit(.time(47))
+        let answer = await play.finish()
+        let again = await play.finish()
+        XCTAssertEqual(answer, again)
+        XCTAssertEqual(answer["position"], 47)
+        XCTAssertEqual(answer["sound"], 0)
+        XCTAssertFalse(answer["ended"].isTrue)
+        let saved = store.read("progress")["file:Films/One.mp4"]
+        XCTAssertEqual(saved["position"], 47)
+        XCTAssertTrue((store.read("events").items.last?["body"]["final"] ?? .null).isTrue)
+        XCTAssertEqual(play.stage, .choosing)
+    }
+
+    func testAnEndedSavedFilmAnswersEnded() async throws {
+        let title = try readyFilm(playing: true)
+        let fake = TestEngine()
+        let film = AirPlayFilm(savedHandOver(title.id, position: 40))!
+        let play = AirPlayPlay(film, client: makeClient(FakeServer()), store: store, pocketServer: pocket,
+                               preferences: Preferences(), texts: phoneTexts(), engine: { fake })!
+        await play.start()
+        await settle()
+        fake.emit(.ended)
+        let answer = await play.done()
+        XCTAssertTrue(answer["ended"].isTrue)
+        XCTAssertEqual(answer["position"], 40)
+    }
+
+    func testAPlaceIsFiledUnderItsPathAndAddon() async throws {
+        let title = try readyFilm(playing: true)
+        let fake = TestEngine()
+        let raw = savedHandOver(title.id, position: 40).with("progress", [
+            "key": "file:Films/One.mp4", "path": "Films/One.mp4", "addonKey": "local",
+        ])
+        let play = AirPlayPlay(AirPlayFilm(raw)!, client: makeClient(FakeServer()), store: store, pocketServer: pocket,
+                               preferences: Preferences(), texts: phoneTexts(), engine: { fake })!
+        await play.start()
+        await settle()
+        fake.emit(.time(47))
+        _ = await play.finish()
+        let body = store.read("events").items.last?["body"] ?? .null
+        XCTAssertEqual(body["path"], "Films/One.mp4")
+        XCTAssertEqual(body["addonKey"], "local")
+    }
+
+    func testAFlickerOfTheTelevisionLeavesAPausedFilmPaused() async throws {
+        let (play, _) = try await started(playing: true)
+        play.externalChanged(true)
+        XCTAssertTrue(play.player.isMeantToPlay)
+        play.player.pause()
+        play.externalChanged(false)
+        play.externalChanged(true)
+        XCTAssertFalse(play.player.isMeantToPlay)
+    }
+
+    func testATelevisionThatComesBackGoesOnAsItWas() async throws {
+        let (play, _) = try await started(playing: false)
+        play.externalChanged(true)
+        XCTAssertFalse(play.player.isMeantToPlay, "it stood on the phone")
+        play.player.resume()
+        play.externalChanged(false)
+        try await Task.sleep(for: .seconds(2.3))
+        XCTAssertEqual(play.stage, .choosing)
+        XCTAssertFalse(play.player.isMeantToPlay, "nothing sounds from the phone by itself")
+        play.externalChanged(true)
+        XCTAssertTrue(play.player.isMeantToPlay)
+    }
+
+    func testGoingBackWithoutATelevisionPlaysOnAsBefore() async throws {
+        let (play, _) = try await started(playing: true)
+        XCTAssertFalse(play.player.isMeantToPlay)
+        let answer = await play.finish()
+        XCTAssertTrue(answer["playing"].isTrue)
+    }
+
+    private func started(playing: Bool) async throws -> (AirPlayPlay, TestEngine) {
+        let title = try readyFilm(playing: true)
+        let fake = TestEngine()
+        let raw = savedHandOver(title.id, position: 40).with("playing", .bool(playing))
+        let play = AirPlayPlay(AirPlayFilm(raw)!, client: makeClient(FakeServer()), store: store, pocketServer: pocket,
+                               preferences: Preferences(), texts: phoneTexts(), engine: { fake })!
+        await play.start()
+        await settle()
+        return (play, fake)
+    }
+
+    func testASavedFilmMustBeReady() {
+        let film = AirPlayFilm(savedHandOver("missing", position: 40))!
+        XCTAssertNil(AirPlayPlay(film, client: makeClient(FakeServer()), store: store, pocketServer: pocket,
+                                 preferences: Preferences(), texts: phoneTexts(), engine: { TestEngine() }))
+    }
+
+    func testAServerHandOverStartsWithAirPlayCapabilitiesAndEndsItsPlayback() async {
+        let server = FakeServer()
+        server.on("POST /api/playback", [
+            "id": "p1", "mode": "direct", "url": "/api/media/p1", "duration": 120,
+            "audioTracks": [["language": "en", "codec": "aac", "channels": 2]], "audioTrack": 0,
+            "subtitleTracks": [], "subtitleIds": [:],
+        ], status: 201)
+        server.on("DELETE /api/playback/p1", .null, status: 204)
+        server.on("POST /api/progress", .null, status: 204)
+        let client = makeClient(server)
+        let raw: JSON = [
+            "source": ["sourceId": "source-1", "kind": "remote", "stableKey": "stable",
+                       "remoteItem": ["libraryId": "lib", "itemId": "item", "mediaSourceId": "version"]],
+            "position": 35, "duration": 120, "playing": true, "sound": 0,
+            "title": "Server film", "line": "Episode", "poster": .null,
+            "progress": ["key": "movie:tt1234567", "stableKey": "stable", "mediaSourceId": "version"],
+        ]
+        let fake = TestEngine()
+        let play = AirPlayPlay(AirPlayFilm(raw)!, client: client, store: nil, pocketServer: nil,
+                               preferences: Preferences(), texts: phoneTexts(), engine: { fake })!
+        await play.start()
+        await settle()
+        let start = server.bodies("POST /api/playback").last ?? .null
+        XCTAssertEqual(start["capabilities"]["airplay"], true)
+        XCTAssertFalse(start["capabilities"]["av1"].isTrue)
+        XCTAssertTrue(start["capabilities"]["flac"].isNull)
+        XCTAssertEqual(start["capabilities"]["containers"], ["mp4"])
+        XCTAssertFalse(start["capabilities"]["audioDecode"].items.contains("flac"))
+        XCTAssertEqual(start["audioTrack"], 0)
+        XCTAssertTrue(start["subtitleTrack"].isNull)
+        XCTAssertTrue(start["subtitleLanguage"].isNull)
+
+        fake.emit(.time(52))
+        let answer = await play.finish()
+        XCTAssertEqual(answer["position"], 52)
+        XCTAssertTrue(server.lines.contains("DELETE /api/playback/p1"))
+        let final = server.bodies("POST /api/progress").last ?? .null
+        XCTAssertEqual(final["position"], 52)
+        XCTAssertTrue(final["final"].isTrue)
+    }
+
+    private func readyFilm(playing: Bool) throws -> PocketTitle {
+        var title = PocketTitle(id: "one", path: "Films/One.mp4", addedAt: "2027-01-01T00:00:00.000Z")
+        title.state = .ready
+        title["playback"] = [
+            "duration": 120, "audioTrack": 0,
+            "audioTracks": [["index": 0, "codec": "aac", "channels": 2]],
+            "subtitleTracks": [], "subtitleIds": [:], "sidecarUrl": .null,
+        ]
+        title["subtitles"] = []
+        _ = try store.prepare(title.id)
+        try Data([0]).write(to: store.file(title))
+        store.put(title)
+        return title
+    }
+
+    private func savedHandOver(_ id: String, position: Double) -> JSON {
+        [
+            "saved": .string("pocket-" + id), "source": .null,
+            "position": .number(position), "duration": 120, "playing": true, "sound": 0,
+            "subtitle": .null, "title": "Film", "line": "A film", "poster": .null,
+            "progress": ["key": "file:Films/One.mp4", "stableKey": .null, "path": .null, "poster": .null,
+                         "addonKey": .null, "mediaSourceId": .null],
+        ]
+    }
+
+    private func settle() async {
+        for _ in 0..<8 { await Task.yield() }
+    }
+}
+
+@MainActor
+private final class TestEngine: Engine {
+    struct Open {
+        let url: URL
+        let cookies: [HTTPCookie]
+        let at: Double
+        let sound: Int?
+        let playing: Bool
+        let picture: Bool
+    }
+
+    var happened: (EngineEvent) -> Void = { _ in }
+    var opens: [Open] = []
+    var seeks: [Double] = []
+    var calls: [String] = []
+    var announces = true
+    var place: Double?
+    var isReady = true
+    var realSpeed = 1.0
+
+    func open(_ url: URL, cookies: [HTTPCookie], at: Double, sound: Int?, playing: Bool, picture: Bool) {
+        opens.append(Open(url: url, cookies: cookies, at: at, sound: sound, playing: playing, picture: picture))
+        place = at
+        if announces {
+            let happened = happened
+            Task { @MainActor in
+                await Task.yield()
+                happened(.time(at))
+                happened(.playing(playing))
+            }
+        }
+    }
+
+    func open(whole url: URL, cookies: [HTTPCookie], at: Double, sound: Int?, playing: Bool) {
+        open(url, cookies: cookies, at: at, sound: sound, playing: playing, picture: true)
+    }
+
+    func open(online url: URL, cookies: [HTTPCookie], _ licence: OnlineLicence, at: Double, playing: Bool) {}
+    func play() {
+        calls.append("play")
+        happened(.playing(true))
+    }
+    func pause() {
+        calls.append("pause")
+        happened(.playing(false))
+    }
+    func seek(_ at: Double, exact: Bool) {
+        seeks.append(at)
+        place = at
+    }
+    func setSpeed(_ speed: Double) { realSpeed = speed }
+    func takeSound(_ index: Int) -> Bool { true }
+    func takeSubtitle(_ index: Int?) {}
+    func close() { calls.append("close") }
+
+    func emit(_ event: EngineEvent) { happened(event) }
+}
+
+private final class TestClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0.0
+    var now: Double { lock.withLock { value } }
+    func advance(_ seconds: Double) { lock.withLock { value += seconds } }
+}
+
+private final class TestWaiter: @unchecked Sendable {
+    private struct Waiting {
+        let until: Double
+        let continuation: CheckedContinuation<Void, Never>
+    }
+
+    private let lock = NSLock()
+    private let time: TestClock
+    private var all: [Waiting] = []
+
+    init(_ time: TestClock) { self.time = time }
+
+    func wait(_ seconds: Double) async {
+        await withCheckedContinuation { continuation in
+            lock.withLock { all.append(Waiting(until: time.now + seconds, continuation: continuation)) }
+        }
+    }
+
+    func advance(_ seconds: Double) async {
+        time.advance(seconds)
+        let ready = lock.withLock {
+            let due = all.filter { $0.until <= time.now }
+            all.removeAll { $0.until <= time.now }
+            return due
+        }
+        ready.forEach { $0.continuation.resume() }
+        for _ in 0..<8 { await Task.yield() }
+    }
+}
