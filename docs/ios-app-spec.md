@@ -13,6 +13,9 @@ code as possible, and pages that need the server anyway may stay the web's. How 
 See the [technical analysis](ios-app-analysis.md) for what the current clients and server
 can do, the proposed contracts and the tests that decide the open questions.
 
+See the [native playback trial](ios-native-player-spec.md) for the proposed iPhone and iPad player,
+its first offline test and the checks before expanding it.
+
 ## Outcome
 
 1. **First version:** the app replaces the Home Screen web app. Same pages, words, colours
