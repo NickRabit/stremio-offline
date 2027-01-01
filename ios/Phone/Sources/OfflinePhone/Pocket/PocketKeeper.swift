@@ -76,6 +76,8 @@ public enum PocketNews: Sendable {
     @ObservationIgnored private var waking = 0
     /// How many seconds a film that arrived waits for the place the server knows.
     @ObservationIgnored var placePatience = 5.0
+    @ObservationIgnored var strandedStep = Duration.seconds(5)
+    @ObservationIgnored private var stranded: Task<Void, Never>?
 
     /// How long the display stays on when nothing comes. A conversion takes a while to start.
     static let litFor: TimeInterval = 2 * 60
@@ -98,6 +100,8 @@ public enum PocketNews: Sendable {
     private static let faces = 14
     /// How long to wait before a server that did not answer is asked again.
     static let pause = Duration.seconds(30)
+    /// How many steps a transfer from another address may stand still.
+    private static let strandedSteps = 24
     /// Posters of catalogues come from their own addresses and must not stay in a cache of the system.
     private static let pictures: URLSession = {
         let settings = URLSessionConfiguration.ephemeral
@@ -220,6 +224,34 @@ public enum PocketNews: Sendable {
             guard title.state == .loading, active.contains(title.id) else { return false }
             return title["mobile"].isTrue ? !mobileAllowed : mobileAllowed && onMobile
         }
+        startAnew(wrong)
+    }
+
+    /// A transfer that began at another address of the server waits for that one, and it may not be reachable from here.
+    /// When nothing comes, the film is asked for again at this one. Only the time the app runs counts: what came while it
+    /// slept is told after it wakes.
+    private func watchStranded() {
+        let strange = titles.filter { title in
+            title.state == .loading && active.contains(title.id) && title["from"].text.map { $0 != client.address.base } ?? false
+        }.map(\.id)
+        guard !strange.isEmpty, stranded == nil else { return }
+        let came = received
+        stranded = Task { [weak self] in
+            for _ in 0..<Self.strandedSteps {
+                guard let step = self?.strandedStep else { return }
+                try? await Task.sleep(for: step)
+                if Task.isCancelled { return }
+            }
+            guard let self, !self.retired else { return }
+            self.stranded = nil
+            if self.onMobile, !self.mobileAllowed { return }
+            self.startAnew(self.titles.filter { title in
+                strange.contains(title.id) && title.state == .loading && self.active.contains(title.id) && self.received[title.id] == came[title.id]
+            })
+        }
+    }
+
+    private func startAnew(_ wrong: [PocketTitle]) {
         guard !wrong.isEmpty else { return }
         for title in wrong {
             carrier.stop(title.id)
@@ -935,6 +967,7 @@ public enum PocketNews: Sendable {
                     await readMarks(of: titles.filter(\.isReady))
                 }
             } catch { return (error as? ApiError)?.isAway != true }
+            guard !retired else { return true }
             await resume()
             await mend()
             startTending()
@@ -973,9 +1006,12 @@ public enum PocketNews: Sendable {
 
     /// Goes on with what the last run of the app left unfinished.
     public func resume() async {
+        // The films may belong to a newer session by now, and it alone knows which transfers are wanted.
+        guard !retired else { return }
         _ = store.sweep()
         titles = store.titles
         let running = await carrier.carried()
+        guard !retired else { return }
         // What was handed over while the system was asked is not in its answer.
         for (id, mobile) in running {
             guard var title = store.title(id), title.state == .loading else {
@@ -1011,6 +1047,7 @@ public enum PocketNews: Sendable {
         fillTrip()
         // The choice or the network may have changed before it was known what is on its way.
         settle()
+        watchStranded()
         await pump()
     }
 
@@ -1197,6 +1234,7 @@ public enum PocketNews: Sendable {
         cameAt = now()
         if !resume, var title = store.title(id) {
             title["mobile"] = .bool(request.allowsCellularAccess)
+            title["from"] = .string(client.address.base)
             put(title)
         }
         carrier.carry(id, request, resume: resume)
@@ -2320,6 +2358,7 @@ public enum PocketNews: Sendable {
     /// The account and what surrounds the films. Read whenever the server is there.
     public func readServer() async throws {
         let account = try await ask("/api/auth/me")
+        guard !retired else { throw Stranger() }
         guard mine(account) else {
             turn = .min
             throw Stranger()
@@ -2355,6 +2394,8 @@ public enum PocketNews: Sendable {
         retired = true
         later?.cancel()
         later = nil
+        stranded?.cancel()
+        stranded = nil
     }
 
     private func mine(_ account: JSON) -> Bool {

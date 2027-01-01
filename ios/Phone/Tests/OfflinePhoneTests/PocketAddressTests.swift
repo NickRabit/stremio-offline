@@ -175,4 +175,111 @@ final class PocketAddressTests: XCTestCase {
         await meet(Self.home, store(Self.home, "usr_9"), server("srv-9", account: "usr_9")).retire()
         XCTAssertEqual(paths(store(Self.away)), ["Film.mp4"])
     }
+
+    func testNothingIsDeletedWhenTheUnsentPlacesCannotBeWrittenDown() async throws {
+        let home = store(Self.home), away = store(Self.away)
+        try save("Film.mp4", in: home)
+        await meet(Self.home, home, server()).retire()
+        home.write("events", [["id": "e1", "kind": "progress", "key": "file:Film.mp4", "at": "2026-01-03T00:00:00.000Z", "body": [:]]])
+        let blocked = away.folder.appending(path: "events.json")
+        try FileManager.default.createDirectory(at: blocked, withIntermediateDirectories: true)
+        await meet(Self.away, away, server()).retire()
+        XCTAssertEqual(store(Self.home).read("events").items.count, 1, "the only copy stays")
+
+        try FileManager.default.removeItem(at: blocked)
+        let outside = server()
+        outside.fail("POST /api/progress/offline")
+        await meet(Self.away, store(Self.away), outside).retire()
+        XCTAssertEqual(store(Self.away).read("events").items.count, 1, "the next meeting finishes it")
+        XCTAssertEqual(paths(store(Self.home)), ["Film.mp4"])
+    }
+
+    func testASessionLeftBehindDoesNotStopTheTransfersOfTheNewOne() async throws {
+        let home = store(Self.home), carrier = Carrier(), slow = server()
+        let coming = try save("Film.mp4", in: home, state: .loading)
+        carrier.running = [coming.id: false]
+        await meet(Self.home, home, server(), carrier).retire()
+        home.write("events", [["id": "e1", "kind": "progress", "key": "file:Film.mp4", "at": "2026-01-03T00:00:00.000Z", "body": [:]]])
+        slow.on("POST /api/progress/offline", ["results": []])
+        slow.hold("POST /api/progress/offline")
+        let old = PocketKeeper(makeClient(slow, address: Address(Self.home)!), home, carrier: carrier, look: { _ in nil }, room: { 0 })
+        let meeting = Task { await old.meet() }
+        await until("the old session waits") { slow.lines.contains("POST /api/progress/offline") }
+        old.retire()
+        let keeper = await meet(Self.away, store(Self.away), server(), carrier)
+        slow.release("POST /api/progress/offline")
+        _ = await meeting.value
+        XCTAssertEqual(carrier.stopped, [])
+        XCTAssertEqual(carrier.running, [coming.id: false])
+        keeper.retire()
+    }
+
+    func testFilmsOfAReplacedAccountGoOnceNoAddressLeadsToIt() async throws {
+        let home = store(Self.home)
+        try save("Film.mp4", in: home)
+        await meet(Self.home, home, server()).retire()
+        let old = store(Self.away)
+        await meet(Self.away, old, server()).retire()
+        for base in [Self.home, Self.away] {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: old.folder.path), base)
+            await meet(base, store(base, "usr_9"), server("srv-9", account: "usr_9")).retire()
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: old.folder.path), "nobody can sign in to it any more")
+    }
+
+    func testAFilmSavedByHandStaysSoWhicheverCopyIsKept() async throws {
+        let rule: [String: JSON] = ["rule": ["id": "list:1", "film": "tt1"], "seenAt": "2026-01-01T00:00:00.000Z"]
+        for handAtHome in [true, false] {
+            let home = PocketStore(root.appending(path: "\(handAtHome)"), server: Self.home, account: "usr_1")
+            let away = PocketStore(home.root, server: Self.away, account: "usr_1")
+            try save("Film.mp4", in: home, handAtHome ? [:] : rule)
+            // The copy that plays is kept, here once from either side.
+            try save("Film.mp4", in: away, state: handAtHome ? .ready : .waiting, handAtHome ? rule : [:])
+            home.forgetReplaced(by: ["id": "usr_1", "username": "ada", "serverId": "srv-1"])
+            XCTAssertTrue(away.join(["id": "usr_1", "username": "ada", "serverId": "srv-1"]))
+            let kept = try XCTUnwrap(away.ready.first)
+            XCTAssertEqual(away.titles.count, 1)
+            XCTAssertTrue(kept["rule"].isNull && kept["seenAt"].isNull, "\(handAtHome)")
+        }
+    }
+
+    func testUnsentStarsOfBothAddressesAreKept() async throws {
+        let edit = { (id: String, wanted: Bool, at: String) -> JSON in
+            ["type": "movie", "id": .string(id), "name": .string(id), "wanted": .bool(wanted), "at": .string(at)]
+        }
+        let home = store(Self.home), away = store(Self.away), account: JSON = ["id": "usr_1", "username": "ada", "serverId": "srv-1"]
+        home.write("membership-edits", ["favorites": ["revision": "r1", "edits": [edit("tt1", true, "1"), edit("tt3", true, "3")]],
+                                        "list": ["revision": "old", "edits": [edit("tt1", true, "1")]]])
+        away.write("membership-edits", ["favorites": ["revision": "r1", "edits": [edit("tt2", true, "2"), edit("tt3", false, "2")]],
+                                        "list": ["revision": "new", "edits": [edit("tt2", true, "1")]]])
+        home.forgetReplaced(by: account)
+        XCTAssertTrue(away.join(account))
+        let stars = away.read("membership-edits")["favorites"]["edits"].items
+        XCTAssertEqual(Set(stars.map { $0["id"].words + ($0["wanted"].isTrue ? "+" : "-") }), ["tt1+", "tt2+", "tt3+"], "the newer word about a film wins")
+        XCTAssertEqual(away.read("membership-edits")["list"]["edits"].items.map { $0["id"].words }, ["tt2"])
+        XCTAssertTrue(away.read("membership-conflict").isTrue, "the person hears that something did not get through")
+    }
+
+    /// The transfer was started from the home address, which cannot be reached from outside.
+    func testATransferFromTheOtherAddressThatDoesNotMoveStartsAnew() async throws {
+        for moves in [false, true] {
+            let place = root.appending(path: "\(moves)"), carrier = Carrier()
+            let home = PocketStore(place, server: Self.home, account: "usr_1"), away = PocketStore(place, server: Self.away, account: "usr_1")
+            let coming = try save("Film.mp4", in: home, state: .loading)
+            carrier.running = [coming.id: false]
+            await meet(Self.home, home, server(), carrier).retire()
+            let keeper = PocketKeeper(makeClient(server(), address: Address(Self.away)!), away, carrier: carrier, look: { _ in nil }, room: { 0 })
+            keeper.strandedStep = .milliseconds(5)
+            await keeper.meet()
+            XCTAssertEqual(carrier.stopped, [])
+            if moves {
+                carrier.told?(coming.id, .received(10, of: 100))
+                try await Task.sleep(for: .milliseconds(400))
+                XCTAssertEqual(carrier.stopped, [], "it goes on by itself")
+            } else {
+                await until("called off") { carrier.stopped.contains(coming.id) }
+            }
+            keeper.retire()
+        }
+    }
 }

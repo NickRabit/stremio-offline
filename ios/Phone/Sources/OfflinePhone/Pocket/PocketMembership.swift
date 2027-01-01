@@ -18,6 +18,23 @@ struct PocketMembership {
             row["type"] == title["type"] && row["id"] == title["id"]
     }
 
+    /// Changes of one collection that waited in two places, the newer one of each title; nothing when they were made over
+    /// two different states of it.
+    static func joined(_ mine: JSON, _ its: JSON) -> JSON? {
+        if mine == its { return mine }
+        // JSON has a null of its own, so "nothing" has to be said in full.
+        guard mine["revision"] == its["revision"] else { return Optional<JSON>.none }
+        var edits = mine["edits"].items
+        for edit in its["edits"].items {
+            if let at = edits.firstIndex(where: { $0["type"] == edit["type"] && $0["id"] == edit["id"] }) {
+                if edits[at]["at"].words < edit["at"].words { edits[at] = edit }
+            } else {
+                edits.append(edit)
+            }
+        }
+        return mine.with("edits", .array(edits))
+    }
+
     func rows(_ key: String) -> JSON {
         let saved = copy(key)
         let edits = pending[key]?["edits"].items ?? []

@@ -313,7 +313,7 @@ public final class PocketStore: @unchecked Sendable {
     }
 
     @discardableResult
-    private func write(_ value: JSON, to file: URL) -> Bool {
+    func write(_ value: JSON, to file: URL) -> Bool {
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try value.data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])

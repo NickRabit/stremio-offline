@@ -22,8 +22,6 @@ enum PocketAddresses {
         return (try? JSON.object(known).data.write(to: file(root), options: [.atomic, .noFileProtection])) != nil
     }
 
-    fileprivate static func isShared(_ folder: String, in root: URL) -> Bool { read(root).values.contains { $0.text == folder } }
-
     private final class Held { weak var store: PocketStore? }
     private static let lock = NSLock()
     nonisolated(unsafe) private static var held: [String: Held] = [:]
@@ -56,16 +54,26 @@ extension PocketStore {
         }
     }
 
-    /// Writes down whose the folder is. Deletes what an account of the same name had here before the server replaced it:
-    /// nobody can sign in to it any more.
+    private static func servers(_ place: JSON) -> Set<String> {
+        Set((place["servers"].items + [place["server"]]).compactMap(\.text))
+    }
+
+    /// Writes down whose the folder is and where it was met. An account of the same name that the server has replaced
+    /// cannot be signed in to at this address any more, and what it had here goes with its last address: somebody else's
+    /// server can answer at a private address, and that one must not delete what another address still leads to.
     func forgetReplaced(by account: JSON) {
-        write("place", ["server": .string(server), "serverId": account["serverId"], "account": account["id"], "name": account["username"]])
+        let servers = Self.servers(read("place")).union([server]).sorted().map(JSON.string)
+        write("place", ["server": .string(server), "servers": .array(servers), "serverId": account["serverId"],
+                        "account": account["id"], "name": account["username"]])
         for (other, place) in others
-        where place["server"].string == server && place["name"] == account["username"] && !account["id"].isNull && place["account"] != account["id"] {
-            // Somebody else's server can answer at a private address. Films that another address leads to are not its to delete.
-            let stranger = place["serverId"].text != nil && place["serverId"] != account["serverId"]
-            if stranger, PocketAddresses.isShared(other.lastPathComponent, in: root) { continue }
-            try? FileManager.default.removeItem(at: other)
+        where place["name"] == account["username"] && !account["id"].isNull && place["account"] != account["id"] {
+            let met = Self.servers(place), left = met.subtracting([server])
+            if left.isEmpty {
+                try? FileManager.default.removeItem(at: other)
+            } else if left != met {
+                let first = place["server"].text.flatMap { left.contains($0) ? $0 : nil } ?? left.sorted()[0]
+                write(place.with("server", .string(first)).with("servers", .array(left.sorted().map(JSON.string))), to: other.appending(path: "place.json"))
+            }
         }
     }
 
@@ -78,8 +86,10 @@ extension PocketStore {
             var changed = false
             for (other, place) in others where place["serverId"].text == server && place["account"].text == owner {
                 changed = true
-                guard takeTitles(of: other) else { continue }
-                takeLists(of: other)
+                guard takeTitles(of: other, from: place["server"]), takeLists(of: other) else { continue }
+                change("place") { mine in
+                    mine.with("servers", .array(Self.servers(mine).union(Self.servers(place)).sorted().map(JSON.string)))
+                }
                 guard PocketAddresses.lead(other.lastPathComponent, to: folder.lastPathComponent, in: root) else { continue }
                 try? FileManager.default.removeItem(at: other)
             }
@@ -87,7 +97,7 @@ extension PocketStore {
         }
     }
 
-    private func takeTitles(of other: URL) -> Bool {
+    private func takeTitles(of other: URL, from address: JSON) -> Bool {
         let manager = FileManager.default, from = other.appending(path: "titles", directoryHint: .isDirectory)
         guard manager.fileExists(atPath: from.path(percentEncoded: false)) else { return true }
         guard let places = try? manager.contentsOfDirectory(at: from, includingPropertiesForKeys: nil) else { return false }
@@ -98,51 +108,78 @@ extension PocketStore {
             guard let title = (try? JSON(data: bytes)).flatMap(PocketTitle.init) else { continue }
             let plays = title.isReady && manager.fileExists(atPath: place.appending(path: title.fileName).path(percentEncoded: false))
             let same = titles.filter { $0.path == title.path || $0.id == title.id }
-            if same.contains(where: { self.plays($0) || !plays }) { continue }
-            do {
-                remove(same.map(\.id))
-                let here = try prepare(title.id)
-                try? manager.removeItem(at: here)
-                try manager.moveItem(at: place, to: here)
-                reread()
-            } catch {
-                reread()
-                return false
+            // What the person asked for in either place stays theirs, and no rule takes it out.
+            let byHand = (same + [title]).contains { $0["rule"].isNull }
+            var kept = same.first { self.plays($0) || !plays }
+            if kept == nil {
+                do {
+                    remove(same.map(\.id))
+                    let here = try prepare(title.id)
+                    try? manager.removeItem(at: here)
+                    try manager.moveItem(at: place, to: here)
+                    reread()
+                } catch {
+                    reread()
+                    return false
+                }
+                kept = title
+                if title.state == .loading, title["from"].isNull { kept?["from"] = address }
             }
+            guard var kept else { continue }
+            if byHand { (kept["rule"], kept["seenAt"]) = (.null, .null) }
+            if kept != self.title(kept.id), !put(kept) { return false }
         }
         return true
     }
 
-    private func takeLists(of other: URL) {
+    /// Whether everything is written down here, so that the other copy can go.
+    private func takeLists(of other: URL) -> Bool {
+        var whole = true
         let its = { (name: String) -> JSON in
-            (try? Data(contentsOf: other.appending(path: name + ".json"))).flatMap { try? JSON(data: $0) } ?? .null
+            let file = other.appending(path: name + ".json")
+            guard FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) else { return .null }
+            guard let value = (try? Data(contentsOf: file)).flatMap({ try? JSON(data: $0) }) else {
+                whole = false
+                return .null
+            }
+            return value
         }
         /// Rows told apart by their id; the ones here stay as they are.
         let rows = { (name: String) in
             let more = its(name).items
             guard !more.isEmpty else { return }
-            self.change(name) { mine in
+            whole = self.change(name) { mine in
                 let known = Set(mine.items.map { $0["id"].words })
                 return .array(mine.items + more.filter { !known.contains($0["id"].words) })
-            }
+            } && whole
         }
-        let fields = { (name: String, newer: @escaping (_ mine: JSON, _ its: JSON) -> JSON) in
+        let fields = { (name: String, both: @escaping (_ mine: JSON, _ its: JSON) -> JSON) in
             guard let more = its(name).fields, !more.isEmpty else { return }
-            self.change(name) { .object(($0.fields ?? [:]).merging(more, uniquingKeysWith: newer)) }
+            whole = self.change(name) { .object(($0.fields ?? [:]).merging(more, uniquingKeysWith: both)) } && whole
         }
         for name in ["events", "rules", "lists"] { rows(name) }
         fields("progress") { $0["updatedAt"].words >= $1["updatedAt"].words ? $0 : $1 }
-        for name in ["marks", "keep-progress", PocketMembership.queue] { fields(name) { mine, _ in mine } }
+        for name in ["marks", "keep-progress"] { fields(name) { mine, _ in mine } }
+        var conflict = its("membership-conflict").isTrue
+        fields(PocketMembership.queue) { mine, its in
+            guard let edits = PocketMembership.joined(mine, its) else {
+                conflict = true
+                return mine
+            }
+            return edits
+        }
+        if conflict { whole = write("membership-conflict", true) && whole }
         for name in ["mobile", "lit", "episode-index"] where read(name).isNull {
             let value = its(name)
-            if !value.isNull { write(name, value) }
+            if !value.isNull { whole = write(name, value) && whole }
         }
         if let trip = PocketTrip(its("trip")) {
             if let mine = PocketTrip(read("trip")) {
-                if mine.ending == nil, trip.ending == nil { write("trip", trip.adding(mine).record) }
+                if mine.ending == nil, trip.ending == nil { whole = write("trip", trip.adding(mine).record) && whole }
             } else {
-                write("trip", trip.record)
+                whole = write("trip", trip.record) && whole
             }
         }
+        return whole
     }
 }
