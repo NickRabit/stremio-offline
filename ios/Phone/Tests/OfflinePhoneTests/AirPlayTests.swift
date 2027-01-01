@@ -280,6 +280,68 @@ final class AirPlayTests: XCTestCase {
         XCTAssertNotEqual(play.stage, .sound)
     }
 
+    private func onTelevision(_ route: Route) async throws -> AirPlayPlay {
+        let (play, _) = try await routed(route)
+        route.name = "TV"
+        play.refreshRoute()
+        play.externalChanged(true)
+        XCTAssertEqual(play.stage, .playing)
+        return play
+    }
+
+    func testSoundThatReturnsToTheTelevisionIsNotTakenForReleased() async throws {
+        let route = Route()
+        let play = try await onTelevision(route)
+        route.name = nil
+        let finishing = Task { await play.finish() }
+        try await Task.sleep(for: .seconds(0.01))
+        route.name = "TV"
+        try await Task.sleep(for: .seconds(0.4))
+        XCTAssertEqual(play.stage, .sound, "the page would play its picture here and its sound on the television")
+        XCTAssertFalse(play.leaving)
+        route.name = nil
+        play.refreshRoute()
+        let answer = await finishing.value
+        XCTAssertTrue(answer["playing"].isTrue)
+    }
+
+    func testSoundThatComesBackSlowlyAsksNobody() async throws {
+        let route = Route()
+        let play = try await onTelevision(route)
+        let finishing = Task { await play.finish() }
+        try await Task.sleep(for: .seconds(0.01))
+        route.name = nil
+        try await Task.sleep(for: .seconds(0.4))
+        XCTAssertNotEqual(play.stage, .sound)
+        _ = await play.finish()
+        _ = await finishing.value
+    }
+
+    func testTheLogSaysWhereTheFilmWasMoved() async throws {
+        let time = TestClock(), waiter = TestWaiter(time), inner = TestEngine()
+        let steady = SteadyEngine(inner, file: { _ in nil }, clock: { time.now }, wait: { await waiter.wait($0) })
+        var told: [String] = []
+        steady.tells = { told.append($0) }
+        steady.open(URL(string: "http://home/film.mp4")!, cookies: [], at: 800, sound: nil, playing: true, picture: true)
+        inner.emit(.time(801))
+        steady.seek(1300, exact: false)
+        inner.emit(.time(801.2))
+        inner.emit(.time(801.4))
+        XCTAssertEqual(told, ["open file 800", "move 1300", "at 801"], "the film stayed where it was")
+        steady.close()
+    }
+
+    func testAskedAgainTheFilmGoesBackEvenWithTheSoundOnTheTelevision() async throws {
+        let route = Route()
+        let play = try await onTelevision(route)
+        let first = Task { await play.finish() }
+        try await Task.sleep(for: .seconds(0.4))
+        XCTAssertEqual(play.stage, .sound)
+        let answer = await play.finish()
+        let same = await first.value
+        XCTAssertEqual(answer, same)
+    }
+
     func testAPausedFilmComesBackFromSpeakersPaused() async throws {
         let route = Route()
         let (play, fake) = try await routed(route, playing: false)

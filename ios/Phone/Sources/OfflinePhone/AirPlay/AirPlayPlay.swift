@@ -159,6 +159,7 @@ public final class AirPlayPlay: Identifiable {
         journal = client.journal
         self.report = report
         (self.output, self.second) = (output, second)
+        steady.tells = { [weak self] what in self?.step(what) }
         // The server may have forgotten the source while the film stood. Only the page can look an addon's source up again.
         player.renewed = { [weak self] order, _, _ in
             guard film.saved == nil, let path = film.source?["localPath"].text else {
@@ -293,6 +294,7 @@ public final class AirPlayPlay: Identifiable {
             let plays = stage == .choosing || held ? meant : player.isMeantToPlay
             let place = stage == .choosing ? probedAt ?? player.position : player.position
             let kept = keepsOutput ? airPlayName : nil
+            let away = stage == .playing
             captured = (place, plays && player.trouble == nil, player.sounds.isEmpty ? film.sound : player.sound)
             await player.close(at: place)
             var stays = kept != nil
@@ -302,17 +304,18 @@ public final class AirPlayPlay: Identifiable {
                 if airPlayName != kept { (stays, captured.playing) = (false, false) }
             }
             step("end")
-            tellSteps()
             if film.saved != nil {
                 let report = report
                 Task { await report() }
             }
             journal.note("INFO", "AirPlay hand-over ended")
-            if hasAirPlayOutput, !stays {
-                await releaseOutput()
-                if hasAirPlayOutput, !abandoned {
+            if away || hasAirPlayOutput, !stays {
+                let free = await releaseOutput()
+                if !free, !abandoned {
                     stage = .sound
                     leaving = false
+                    step("sound stays")
+                    tellSteps()
                     journal.note("WARN", "AirPlay output remained after release")
                 } else if answer == nil {
                     finalize()
@@ -322,7 +325,7 @@ public final class AirPlayPlay: Identifiable {
             }
         } else if stage == .sound {
             // Asked a second time: the viewer goes back even if the sound stays on the television.
-            await releaseOutput()
+            _ = await releaseOutput()
             if answer == nil { finalize() }
         }
         return await waitForAnswer()
@@ -351,6 +354,8 @@ public final class AirPlayPlay: Identifiable {
 
     private func finalize() {
         guard answer == nil else { return }
+        step("back")
+        tellSteps()
         var value: JSON = [
             "position": .number(max(0, captured.position)),
             "playing": .bool(captured.playing),
@@ -483,14 +488,25 @@ public final class AirPlayPlay: Identifiable {
         return name == speakers || name == found
     }
 
-    private func releaseOutput() async {
-        guard hasAirPlayOutput else { return }
+    /// Whether the sound is back in the phone. The system says so for a moment even when it returns to the
+    /// television, so only an answer that lasts counts.
+    private func releaseOutput() async -> Bool {
         #if os(iOS)
-        let session = AVAudioSession.sharedInstance()
-        try? session.setActive(false, options: .notifyOthersOnDeactivation)
-        try? session.setActive(true)
+        if hasAirPlayOutput {
+            let session = AVAudioSession.sharedInstance()
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+            try? session.setActive(true)
+        }
         #endif
+        var quiet = 0
+        for _ in 0..<8 where !abandoned && answer == nil {
+            try? await Task.sleep(for: .seconds(second / 4))
+            quiet = hasAirPlayOutput ? 0 : quiet + 1
+            if quiet == 4 { break }
+        }
+        if airPlayName != television { step("output " + letter(airPlayName)) }
         television = airPlayName
+        return quiet == 4
     }
 
     private func step(_ what: String) {

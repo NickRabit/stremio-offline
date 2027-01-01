@@ -17,6 +17,9 @@ public final class SteadyEngine: Engine {
     }
 
     var duration = 0.0
+    /// What was asked of the player and where it got, for the server's log.
+    var tells: (String) -> Void = { _ in }
+    private var asked = false
 
     private let inner: any Engine
     private let file: (URL) -> URL?
@@ -65,6 +68,8 @@ public final class SteadyEngine: Engine {
         stuck = StuckWatch()
         clearSoundReturn()
         let local = file(url)
+        tells("open \(url.pathExtension == "m3u8" ? "list" : "file") \(Int(at))")
+        asked = false
         inner.open(local ?? url, cookies: local == nil ? cookies : [], at: at, sound: sound, playing: playing, picture: picture)
         watch(opening)
     }
@@ -95,6 +100,8 @@ public final class SteadyEngine: Engine {
     public func seek(_ at: Double, exact: Bool) {
         guard !closed else { return }
         currentPlace = at
+        tells("move \(Int(at))")
+        asked = true
         if returnUntil != nil {
             returnPlace = at
             returning = false
@@ -146,6 +153,8 @@ public final class SteadyEngine: Engine {
         case .time(let time):
             guard !duringSoundReturn(time) else { return }
             currentPlace = time
+            if asked { tells("at \(Int(time))") }
+            asked = false
             happened(event)
         case .waiting(let value):
             waiting = value
@@ -188,6 +197,7 @@ public final class SteadyEngine: Engine {
     private func reopenNow() {
         guard !closed, let address else { return }
         actuallyPlaying = wanted
+        tells("open again")
         let local = file(address)
         // Better without subtitles than not at all.
         let list = reopenings == 3 ? SystemEngine.withoutTexts(address) ?? address : address
@@ -237,6 +247,7 @@ public final class SteadyEngine: Engine {
                 guard let step = stuck.look(now: clock(), position: inner.place ?? currentPlace, playing: true, failed: false) else { continue }
                 switch step {
                 case .nudge:
+                    tells("stands")
                     inner.seek(currentPlace, exact: true)
                     inner.play()
                 case .reopen:

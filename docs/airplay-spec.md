@@ -71,6 +71,17 @@ speakers. If it stays away for two seconds and is still the chosen output, the f
 screen says that it is connecting. Every hand-over leaves one line in the server's log with the times of these steps and
 letters in place of device names.
 
+## The sound on the way back
+
+Back in the phone the web player plays again, and it plays to whatever output the phone has. iOS has no way for an app to
+leave an AirPlay output by itself. The app closes its player and lets its audio session go, which is often enough, but a
+Samsung television kept the sound: the phone named its own speaker for a moment and the television came back.
+
+- The app uses the same route sharing policy as the web player (`longFormAudio`), so both see the same output.
+- The way back waits until the phone has been the output for a whole second. If it is not within two, the film stays
+  paused and the screen asks to choose this phone in Apple's list. It goes back by itself once that is done.
+- The line in the server's log goes on until then: `sound stays` and `back`.
+
 `ATV_TELEVISION=speakers` in the simulator stands for a HomePod, `ATV_TELEVISION=1` for a television.
 
 ## What a television does
