@@ -15,9 +15,12 @@ import Observation
     /// Where the viewer is moving to; the server has not said so yet.
     private var moving: Double?
 
+    /// Set by the app, which alone knows where the sound goes.
+    @ObservationIgnored public var soundIsOverTheAir: () -> Bool = { false }
+
     @ObservationIgnored private weak var player: PlayerModel?
     @ObservationIgnored private let titles: () -> [LiveTitle]
-    @ObservationIgnored private lazy var driver = PartyDriver(self, now: { [room] in room.now }, pace: room.pace) { [weak self] in self?.report($0) }
+    @ObservationIgnored private lazy var driver = PartyDriver(self, now: { [room] in room.now }, pace: room.pace) { [weak self] in self?.report($0) } anchor: { [weak self] in self?.anchor($0) }
     @ObservationIgnored private var driving: Task<Void, Never>?
     @ObservationIgnored private var steps: Task<Void, Never>?
     @ObservationIgnored private var dozing: Task<Void, Never>?
@@ -158,6 +161,7 @@ import Observation
         guard let now = party else { return over() }
         let isNew = driving == nil
         if isNew { begin() }
+        driver.alone = now.members.count == 1
         guard isNew || seen?.id != now.id || seen?.line != now.line else { player?.partyChanged(); return }
         if let seen, seen.id == now.id, moved(seen, now) { steps?.cancel() }
         (seen, moving) = (now, nil)
@@ -224,6 +228,11 @@ import Observation
         Task { if await room.report(status, what.revision, duration: duration), reporting == what { reported = what } }
     }
 
+    private func anchor(_ place: Double) {
+        guard let party else { return }
+        Task { [room] in _ = await room.report(.ready, party.line.revision, duration: nil, position: place) }
+    }
+
     // What the time line asks of the player
 
     var place: Double { player?.place ?? 0 }
@@ -238,6 +247,7 @@ import Observation
         if asked.rate != 1, !refusesRate, room.pace.now() - asked.at > 1, player?.isReady == true { refusesRate = player?.playsAtOne ?? false }
         return refusesRate
     }
+    var isOverTheAir: Bool { soundIsOverTheAir() }
     func run() { player?.drive(true) }
     func stand() { player?.drive(false) }
     func move(to place: Double) { player?.drive(to: place) }

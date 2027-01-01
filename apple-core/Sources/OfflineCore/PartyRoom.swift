@@ -243,6 +243,7 @@ public enum PartyNotice: Equatable, Sendable {
                 break
             }
             actedAt = pace.now()
+            client.journal.note("INFO", "Started a party")
             // Set first, so the first view finds the player that shows it already there.
             forget()
             (opened, seated) = (title, true)
@@ -299,9 +300,9 @@ public enum PartyNotice: Equatable, Sendable {
     }
 
     /// True when the server has it.
-    func report(_ status: PartyStatus, _ revision: Int, duration: Double?) async -> Bool {
+    func report(_ status: PartyStatus, _ revision: Int, duration: Double?, position: Double? = nil) async -> Bool {
         guard let id = current else { return false }
-        return (try? await client.reportToParty(id, revision, status, duration: duration)) != nil
+        return (try? await client.reportToParty(id, revision, status, duration: duration, position: position)) != nil
     }
 
     public func leave() {

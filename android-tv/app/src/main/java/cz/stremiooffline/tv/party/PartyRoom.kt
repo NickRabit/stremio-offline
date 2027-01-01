@@ -354,10 +354,10 @@ class PartyRoom(
   }
 
   /** True when the server has it. */
-  suspend fun report(status: PartyStatus, revision: Int, duration: Double?): Boolean {
+  suspend fun report(status: PartyStatus, revision: Int, duration: Double?, position: Double? = null): Boolean {
     val id = current.value ?: return false
     return try {
-      api.reportToParty(id, revision, status, duration)
+      api.reportToParty(id, revision, status, duration, position)
       true
     } catch (_: ApiError) {
       false

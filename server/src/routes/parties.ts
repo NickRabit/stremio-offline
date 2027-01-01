@@ -128,7 +128,11 @@ export function registerPartyRoutes(app: express.Application, deps: PartyRouteDe
     const id = String(req.params.id);
     const command = readPartyCommand(req.body);
     answered(res);
-    if (command.action !== "next") return void res.json({ timeline: parties.command(id, device, command) });
+    if (command.action !== "next") {
+      const timeline = parties.command(id, device, command);
+      log("INFO", "Party command", { party: id, action: command.action, state: timeline.state });
+      return void res.json({ timeline });
+    }
     const title = parties.mayChangeTitle(id, device, command.revision, true);
     const next = parties.nextOf(id) ?? await nextTitle(titles, viewerFor(user), title);
     if (!next) throw new AppError("There is no next episode.", "err.partyNoNext", 404);

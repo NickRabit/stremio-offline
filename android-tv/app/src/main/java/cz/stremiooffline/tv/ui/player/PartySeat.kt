@@ -103,7 +103,7 @@ class PartySeat internal constructor(
   private var running = false
   internal var awake by mutableStateOf(false)
 
-  private val driver = PartyDriver(this, scope, { room?.now() ?: 0L }, ::report)
+  private val driver = PartyDriver(this, scope, { room?.now() ?: 0L }, ::report, ::anchor)
   private var reported: Triple<Int, PartyStatus, Long>? = null
   private var reporting: Triple<Int, PartyStatus, Long>? = null
   private var reportedAt = 0L
@@ -225,6 +225,7 @@ class PartySeat internal constructor(
     }
     running = !line.paused && !apart
     moving = null
+    driver.alone = now.members.size == 1
     driver.follow(line)
   }
 
@@ -306,6 +307,12 @@ class PartySeat internal constructor(
     scope.launch {
       if (room.report(status, line.revision, duration.takeIf { it > 0 }) && reporting == what) reported = what
     }
+  }
+
+  private fun anchor(position: Double) {
+    val room = room ?: return
+    val line = party?.timeline ?: return
+    scope.launch { room.report(PartyStatus.Ready, line.revision, null, position) }
   }
 
   override fun position(): Double {

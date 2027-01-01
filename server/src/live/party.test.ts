@@ -263,6 +263,23 @@ test("the film stops at its end instead of running past it", (t) => {
   ready(ann);
 });
 
+test("the time line follows the picture of somebody who is alone, and nobody's once there are two", (t) => {
+  const { parties, id, ann, enter, view, ready, pass, position } = setup(t);
+  ready(ann);
+  parties.command(id, ann, { action: "resume" });
+  const revision = view().timeline.revision;
+  parties.report(id, ann, { revision, status: "ready", position: 90 });
+  assert.equal(view().timeline.position, 100, "the start is still ahead");
+  pass(START_LEAD_MS + 10_000);
+  parties.report(id, ann, { revision, status: "ready", duration: 120, position: 107.5 });
+  assert.deepEqual([view().timeline.revision, position()], [revision, 107.5]);
+  pass(11_000);
+  assert.equal(view().timeline.state, "playing", "the film is not stopped before its real end");
+  enter(device("Bob"));
+  parties.report(id, ann, { revision, status: "ready", position: 50 });
+  assert.equal(position(), 118.5);
+});
+
 test("a party nobody is connected to ends, and its place is free again", (t) => {
   const { parties, id, host, pass } = setup(t);
   parties.lost(id, host);

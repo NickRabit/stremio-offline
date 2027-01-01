@@ -26,7 +26,7 @@ interface PartyApi {
 
   suspend fun controlParty(id: String, hostOnly: Boolean): Unit = throw ApiError(ApiFailure.Generic)
 
-  suspend fun reportToParty(id: String, revision: Int, status: PartyStatus, duration: Double?): Unit = throw ApiError(ApiFailure.Generic)
+  suspend fun reportToParty(id: String, revision: Int, status: PartyStatus, duration: Double?, position: Double? = null): Unit = throw ApiError(ApiFailure.Generic)
 
   suspend fun leaveParty(id: String): Unit = throw ApiError(ApiFailure.Generic)
 
@@ -156,7 +156,7 @@ internal data class PartyCommandBody(val action: String, val revision: Int? = nu
 internal data class PartyControlBody(val control: String)
 
 @Serializable
-internal data class PartyReportBody(val revision: Int, val status: String, val duration: Double? = null)
+internal data class PartyReportBody(val revision: Int, val status: String, val duration: Double? = null, val position: Double? = null)
 
 internal fun partyEvent(event: String, data: String): PartyEvent? = when (event) {
   "party" -> PartyEvent.View(ApiJson.decodeFromString(PartyDto.serializer(), data))

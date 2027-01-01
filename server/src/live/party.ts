@@ -47,7 +47,8 @@ export interface PartyNext { title: LiveTitle; names: ReadonlyMap<string, string
 
 export const MEMBER_STATUSES = ["loading", "ready", "stalled", "apart"] as const;
 export type MemberStatus = (typeof MEMBER_STATUSES)[number];
-export interface MemberReport { revision: number; status: MemberStatus; duration?: number }
+/** `position` is where the picture of somebody watching alone really is. */
+export interface MemberReport { revision: number; status: MemberStatus; duration?: number; position?: number }
 
 export type PartyCommand =
   | { action: "pause" | "resume" }
@@ -373,6 +374,9 @@ export class PartyRegistry {
       member.alone = false;
     } else if (before === "apart") member.alone = true;
     if (report.status === "stalled" && before !== "stalled") this.stall(party, member, now);
+    // With nobody to be in step with, the time line follows the picture and not the other way round.
+    const line = party.timeline;
+    if (report.position !== undefined && party.members.size === 1 && line.state === "playing" && now >= line.at) party.timeline = { ...line, position: report.position, at: now };
     this.settle(party);
     this.publish(party);
     return party.timeline;

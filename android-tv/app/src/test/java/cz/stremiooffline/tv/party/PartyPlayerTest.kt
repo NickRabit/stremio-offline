@@ -167,7 +167,7 @@ class PartyPlayerTest {
       }
     }
     override suspend fun controlParty(id: String, hostOnly: Boolean) { control = hostOnly; change(party.copy(control = if (hostOnly) "host" else "all")) }
-    override suspend fun reportToParty(id: String, revision: Int, status: PartyStatus, duration: Double?) {
+    override suspend fun reportToParty(id: String, revision: Int, status: PartyStatus, duration: Double?, position: Double?) {
       statuses += status
       if (!goesOn || status != PartyStatus.Ready || revision != party.timeline.revision) return
       goesOn = false

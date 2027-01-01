@@ -1700,8 +1700,8 @@ class ApiClient(
     requestCancellable(Request.Builder().url(address.resolve(partyPath(id))).patch(payload.toRequestBody(mediaType)).build())
   }
 
-  override suspend fun reportToParty(id: String, revision: Int, status: PartyStatus, duration: Double?) {
-    val payload = progressJson.encodeToString(PartyReportBody.serializer(), PartyReportBody(revision, status.wire, duration))
+  override suspend fun reportToParty(id: String, revision: Int, status: PartyStatus, duration: Double?, position: Double?) {
+    val payload = progressJson.encodeToString(PartyReportBody.serializer(), PartyReportBody(revision, status.wire, duration, position))
     requestCancellable(Request.Builder().url(address.resolve(partyPath(id) + "/member")).put(payload.toRequestBody(mediaType)).build())
   }
 

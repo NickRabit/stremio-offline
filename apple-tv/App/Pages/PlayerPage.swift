@@ -86,6 +86,15 @@ struct PlayerPage: View {
             engine.prepares = { [weak player] format, rate in await Display.match(format, rate ?? player?.descriptor["playing"]["frameRate"].double, journal) }
             engine.tells = { journal.note("WARN", $0, $1) }
             door.tells = engine.tells
+            door.notes = { note in
+                journal.note("INFO", "Player", note)
+                if ["play", "pause"].contains(note["what"]) { SoundRoute.note(note["what"] ?? "", journal) }
+            }
+            door.sees = { [weak door, weak engine] in
+                let files = door?.isSecond == true ? door?.second as? FileEngine : nil
+                let buffer = (files?.facts ?? engine?.facts ?? []).first { $0.id == "buffer" }?.value
+                return (files?.standing ?? [:]).merging(["engine": files == nil ? "system" : "direct", "buffer": buffer ?? ""]) { $1 }
+            }
             door.changed = { [weak door] in
                 files = $0 ? door?.second as? FileEngine : nil
                 files?.tells = { journal.note($0 == FileEngine.started ? "INFO" : "WARN", $0, $1) }
@@ -108,6 +117,8 @@ struct PlayerPage: View {
                 port = LivePort(session.live, player, title: { [player] in titleOf(player) }, texts, seen: { show() }, take: { change(to: $0) })
                 port?.attach()
                 seat = PartySeat(session.room, player) { [player] in titleOf(player)?.titles(of: player.order) ?? [] }
+                seat?.soundIsOverTheAir = { SoundRoute.isOverTheAir }
+                SoundRoute.note("open", session.client.journal)
                 seat?.attach()
                 system = NowPlaying(player, session.client, session.pictures)
             }
@@ -119,6 +130,7 @@ struct PlayerPage: View {
         .onChange(of: [player.heading, String(player.playing), String(player.speed), String(player.duration), String(player.wishes)], initial: true) { _, _ in system?.tell() }
         .task { while (try? await Task.sleep(for: .seconds(5))) != nil { system?.tell() } }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in park() }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification).receive(on: DispatchQueue.main)) { SoundRoute.note(SoundRoute.reason($0), session.client.journal) }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             Task { await player.wake() }
             show()

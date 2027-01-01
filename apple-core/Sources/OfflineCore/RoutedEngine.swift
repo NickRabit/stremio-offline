@@ -23,6 +23,13 @@ public final class RoutedEngine: Engine {
     public var happened: (EngineEvent) -> Void = { _ in }
     /// For the log. Never a cookie or an address.
     public var tells: (String, [String: String]) -> Void = { _, _ in }
+    /// What was asked of the player and what it then did, for the log.
+    public var notes: ([String: String]) -> Void = { _ in }
+    /// What the engine alone knows about itself, added to each note.
+    public var sees: () -> [String: String] = { [:] }
+    private var samples: Task<Void, Never>?
+    /// Seconds after a start at which the player is looked at. A fault of the sound comes in the first moments.
+    private static let looks = [1.0, 2, 2, 2, 3, 5, 10]
 
     private let wait: @Sendable (Double) async throws -> Void
     /// How long either engine may go without advancing the clock.
@@ -51,6 +58,7 @@ public final class RoutedEngine: Engine {
         monitored = false
         waiting = false
         lastTime = nil
+        samples?.cancel()
         if isSecond { second?.close() } else if wants { usual.close() }
         isSecond = wants
     }
@@ -60,11 +68,13 @@ public final class RoutedEngine: Engine {
         (wanted, gone, monitored) = (playing, false, true)
         guardStart()
         usual.open(url, cookies: cookies, at: at, sound: sound, playing: playing, picture: picture)
+        if playing { look() }
     }
     /// A protected film never comes near the second engine.
     public func open(online url: URL, cookies: [HTTPCookie], _ licence: OnlineLicence, at: Double, playing: Bool) {
         take(second: false)
         usual.open(online: url, cookies: cookies, licence, at: at, playing: playing)
+        if playing { look() }
     }
     public func open(whole url: URL, cookies: [HTTPCookie], at: Double, sound: Int?, playing: Bool) {
         if second == nil {
@@ -77,19 +87,24 @@ public final class RoutedEngine: Engine {
         (wanted, gone, monitored) = (playing, false, true)
         guardStart()
         second.open(whole: url, cookies: cookies, at: at, sound: sound, playing: playing)
+        if playing { look() }
     }
 
     public func play() {
         wanted = true
+        note("play")
+        look()
         if watch == nil { guardStart() }
         now.play()
     }
-    public func pause() { wanted = false; calm(); now.pause() }
+    public func pause() { wanted = false; samples?.cancel(); note("pause"); calm(); now.pause() }
     public func seek(_ at: Double, exact: Bool) {
+        note("seek", ["to": Self.short(at)])
         now.seek(at, exact: exact)
         guardStart()
     }
     public func setSpeed(_ speed: Double) {
+        if speed != self.speed { note("speed", ["to": Self.short(speed)]) }
         self.speed = speed
         usual.setSpeed(speed)
         second?.setSpeed(speed)
@@ -97,6 +112,7 @@ public final class RoutedEngine: Engine {
     public func takeSound(_ index: Int) -> Bool { now.takeSound(index) }
     public func takeSubtitle(_ index: Int?) { now.takeSubtitle(index) }
     public func close() {
+        samples?.cancel()
         calm()
         gone = true
         now.close()
@@ -117,7 +133,24 @@ public final class RoutedEngine: Engine {
         happened(event)
     }
 
+    private static func short(_ number: Double) -> String { String(format: "%.2f", number) }
+
+    private func note(_ what: String, _ more: [String: String] = [:]) {
+        notes(["what": what, "at": now.place.map(Self.short) ?? "", "speed": Self.short(now.realSpeed)].merging(sees()) { $1 }.merging(more) { $1 })
+    }
+
+    private func look() {
+        samples?.cancel()
+        samples = Task { [weak self, wait] in
+            for seconds in Self.looks {
+                guard (try? await wait(seconds)) != nil, !Task.isCancelled, let self else { return }
+                note("look")
+            }
+        }
+    }
+
     private func observe(_ event: EngineEvent) {
+        if case .waiting(let buffering) = event, buffering != waiting { note(buffering ? "waits" : "goes on") }
         switch event {
         case .time(let at): if at.isFinite { lastTime = at }
         case .waiting(let buffering):

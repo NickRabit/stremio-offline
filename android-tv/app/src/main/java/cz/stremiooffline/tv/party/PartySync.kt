@@ -113,7 +113,14 @@ class PartyDriver(
   private val scope: CoroutineScope,
   private val now: () -> Long,
   private val report: (PartyStatus) -> Unit,
+  /** Tells the server where the picture of somebody watching alone really is. */
+  private val anchor: (Double) -> Unit = {},
 ) {
+  /** Nobody else is there to be in step with, so neither the speed nor the place is corrected. */
+  var alone = false
+  private var anchoredAt = 0L
+  /** The move after which the picture has played alone. Its own pause leaves it where it stands. */
+  private var ownRevision: Int? = null
   private var timeline: PartyTimelineDto? = null
   private var apart = false
   private var played = false
@@ -198,7 +205,7 @@ class PartyDriver(
     if (!player.paused()) player.stop()
     val place = line.revision to line.position
     // A paused picture is set exactly; one that only waits for somebody is not moved for a trifle.
-    if (abs(player.position() - line.position) > (if (line.paused) 0.2 else 0.5) && placedFor != place) {
+    if (!(alone && ownRevision == line.revision) && abs(player.position() - line.position) > (if (line.paused) 0.2 else 0.5) && placedFor != place) {
       placedFor = place
       player.seek(line.position)
       return report(PartyStatus.Loading)
@@ -209,6 +216,10 @@ class PartyDriver(
 
   private fun run(line: PartyTimelineDto, now: Long) {
     val ahead = player.position() - partyPosition(line, now)
+    if (alone) {
+      ownRevision = line.revision
+      return runAlone(ahead, now)
+    }
     if (!player.ready()) {
       val since = starvedSince ?: now.also { starvedSince = it }
       if (seekingSince != null || !played) report(PartyStatus.Loading)
@@ -240,6 +251,20 @@ class PartyDriver(
         seekAhead(line, now)
       }
     }
+  }
+
+  private fun runAlone(ahead: Double, now: Long) {
+    rate(1.0)
+    starvedSince = null
+    aligning = false
+    attempts = 0
+    if (player.paused()) start()
+    if (!player.ready()) return report(PartyStatus.Loading)
+    report(PartyStatus.Ready)
+    // The same rest after a start as the correction takes.
+    if (abs(ahead) <= 0.3 || now - movedAt < SETTLE_MS || now - anchoredAt < SETTLE_MS) return
+    anchoredAt = now
+    anchor(player.position())
   }
 
   private fun stand() {

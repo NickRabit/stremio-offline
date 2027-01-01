@@ -102,9 +102,11 @@ class PartySyncTest {
     var over = false
     var short = 0.0
     val seeks = mutableListOf<Double>()
+    val rates = mutableListOf<Double>()
+    var lag = 0
 
     fun pass(ms: Int) {
-      if (loading > 0) loading -= ms else if (playing) at += ms / 1000.0 * speed
+      if (loading > 0) loading -= ms else if (playing && lag > 0) lag -= ms else if (playing) at += ms / 1000.0 * speed
     }
 
     override fun position() = at
@@ -118,14 +120,15 @@ class PartySyncTest {
     override fun run() { playing = true }
     override fun stop() { playing = false }
     override fun seek(position: Double) { seeks += position; at = position - short; loading = loadMs }
-    override fun setRate(rate: Double) { speed = rate }
+    override fun setRate(rate: Double) { speed = rate; rates += rate }
   }
 
   private class Rig(val test: TestScope) {
     val film = Film()
     val reports = mutableListOf<PartyStatus>()
     var said = 0
-    val driver = PartyDriver(film, test.backgroundScope, { test.currentTime + START }) { said++; if (reports.lastOrNull() != it) reports += it }
+    val anchors = mutableListOf<Double>()
+    val driver = PartyDriver(film, test.backgroundScope, { test.currentTime + START }, anchor = { anchors += it }, report = { said++; if (reports.lastOrNull() != it) reports += it })
     var line = PartyTimelineDto(1, "paused", 100.0, START)
     val now get() = test.currentTime + START
     val ahead get() = film.at - partyPosition(line, now)
@@ -148,6 +151,33 @@ class PartySyncTest {
   }
 
   private fun rig(block: Rig.() -> Unit) = runTest { Rig(this).block() }
+
+  @Test
+  fun `somebody alone keeps the speed and the place, and is corrected once there are two`() = rig {
+    film.at = 100.0
+    film.lag = 2_000
+    driver.alone = true
+    go("playing")
+    pass(4_500)
+    assertEquals(emptyList<Double>(), anchors)
+    pass(1_000)
+    assertEquals(1, anchors.size)
+    pass(10_000)
+    assertEquals(emptyList<Double>(), film.rates + film.seeks)
+    assertTrue(film.playing)
+    line = PartyTimelineDto(1, "paused", 117.0, now)
+    driver.follow(line)
+    pass(500)
+    assertEquals(emptyList<Double>(), film.seeks)
+    assertEquals(false, film.playing)
+    line = PartyTimelineDto(1, "playing", film.at + 2, now)
+    driver.follow(line)
+    pass(6_000)
+    assertEquals(emptyList<Double>(), film.rates + film.seeks)
+    driver.alone = false
+    pass(500)
+    assertEquals(listOf(1.05), film.rates)
+  }
 
   @Test
   fun `goes to the place, says it is ready and starts at the agreed instant`() = rig {

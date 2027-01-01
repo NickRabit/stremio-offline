@@ -85,6 +85,7 @@ export function usePartySeat(player: RefObject<PartyPlayer>, { open, source, tit
         play: ask("play"), pause: ask("pause"), seek: ask("seek"), setRate: ask("setRate"), mustPlayFirst: ask("mustPlayFirst"),
       },
       now: () => latest.current.value.now(), report: send, onTouchNeeded: setTouchNeeded,
+      anchor: (position) => { void latest.current.value.report("ready", undefined, position).catch(() => undefined); },
     });
     driverRef.current = driver;
     sent.current = { key: "", at: 0 };
@@ -108,6 +109,8 @@ export function usePartySeat(player: RefObject<PartyPlayer>, { open, source, tit
   /** Whether the film was meant to run here, as long as the party was. */
   const running = useRef(false);
   if (line) running.current = line.state !== "paused" && !apart;
+  const alone = party?.members.length === 1;
+  useEffect(() => { if (driverRef.current) driverRef.current.alone = alone; }, [mine, alone]);
   useEffect(() => { if (line) driverRef.current?.follow(line); }, [mine, line?.revision, line?.state, line?.position, line?.at]);
 
   // Not in the cleanup: the last report of the film leaves in one, and still belongs to the party.

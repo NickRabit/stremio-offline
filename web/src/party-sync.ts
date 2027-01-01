@@ -92,6 +92,8 @@ interface DriverDeps {
   player: PartyPlayer;
   now(): number;
   report(status: PartyStatus): void;
+  /** Tells the server where the picture of somebody watching alone really is. */
+  anchor?(position: number): void;
   /** The browser wants a touch before it plays. */
   onTouchNeeded(needed: boolean): void;
 }
@@ -99,6 +101,11 @@ interface DriverDeps {
 /** Keeps one player on the party's time line. It is given the time line and `tick` four times a
  *  second, and decides nothing for the others. */
 export class PartyDriver {
+  /** Nobody else is there to be in step with, so neither the speed nor the place is corrected. */
+  alone = false;
+  private anchoredAt = -Infinity;
+  /** The move after which the picture has played alone. Its own pause leaves it where it stands. */
+  private ownRevision?: number;
   private timeline?: PartyTimeline;
   private apart = false;
   private touch = false;
@@ -194,7 +201,7 @@ export class PartyDriver {
     }
     if (!player.paused()) player.pause();
     const place = `${timeline.revision} ${timeline.position}`;
-    if (Math.abs(player.position() - timeline.position) > PLACED_S[timeline.state] && this.placedFor !== place) {
+    if (!(this.alone && this.ownRevision === timeline.revision) && Math.abs(player.position() - timeline.position) > PLACED_S[timeline.state] && this.placedFor !== place) {
       this.placedFor = place;
       player.seek(timeline.position);
       this.report("loading");
@@ -209,6 +216,7 @@ export class PartyDriver {
   private run(timeline: PartyTimeline, now: number) {
     const { player } = this.deps;
     const ahead = player.position() - partyPosition(timeline, now);
+    if (this.alone) { this.ownRevision = timeline.revision; this.runAlone(ahead, now); return; }
     if (!player.ready()) {
       this.starvedSince ??= now;
       // Safari loads nothing before it is asked to play.
@@ -242,6 +250,21 @@ export class PartyDriver {
     this.soughtAt = now;
     this.setRate(1);
     this.seekAhead(timeline, now);
+  }
+
+  private runAlone(ahead: number, now: number) {
+    const { player } = this.deps;
+    this.setRate(1);
+    this.starvedSince = undefined;
+    this.aligning = false;
+    this.attempts = 0;
+    if (player.paused()) this.start();
+    if (!player.ready()) { this.report("loading"); return; }
+    this.report(this.touch ? "loading" : "ready");
+    // The same rest after a start as the correction takes.
+    if (player.paused() || Math.abs(ahead) <= 0.3 || now - this.movedAt < SETTLE_MS || now - this.anchoredAt < SETTLE_MS) return;
+    this.anchoredAt = now;
+    this.deps.anchor?.(player.position());
   }
 
   private seekAhead(timeline: PartyTimeline, now: number) {

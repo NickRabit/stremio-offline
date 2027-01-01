@@ -41,7 +41,7 @@ interface PartyValue {
   /** The viewer closed the party's player or opened something else. */
   closed(over: boolean): void;
   send(command: PartyCommand): Promise<void>;
-  report(status: PartyStatus, duration?: number): Promise<void>;
+  report(status: PartyStatus, duration?: number, position?: number): Promise<void>;
   setControl(control: "all" | "host"): void;
   renewCode(): void;
   leave(): Promise<void>;
@@ -351,9 +351,9 @@ export function PartyProvider({ account, child, enabled, onOpen, onNotify, child
         throw failure;
       }
     },
-    report: async (status, duration) => {
+    report: async (status, duration, position) => {
       const now = partyRef.current;
-      if (now) await api.reportToParty(now.id, { revision: now.timeline.revision, status, ...(duration ? { duration } : {}) });
+      if (now) await api.reportToParty(now.id, { revision: now.timeline.revision, status, ...(duration ? { duration } : {}), ...(position === undefined ? {} : { position }) });
     },
     setControl: (control) => {
       actedAt.current = performance.now();
