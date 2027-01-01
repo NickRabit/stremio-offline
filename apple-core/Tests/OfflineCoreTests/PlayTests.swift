@@ -218,6 +218,22 @@ private actor Waits {
         XCTAssertEqual(server.bodies("POST /api/playback/p1/seek").map { $0["time"] }, [1200])
     }
 
+    func testAStreamWhoseListNamesTheWholeFilmMovesLikeAFile() async {
+        let model = await player(Self.stream(0).with("whole", true).with("streamStart", .null), start: 1200)
+        XCTAssertTrue(engine.log.contains { $0.hasPrefix("open") && $0.contains("1200") }, "\(engine.log)")
+        engine.happened(.playing(true))
+        engine.happened(.time(1201))
+        XCTAssertEqual(model.position, 1201)
+        model.seek(5000)
+        XCTAssertEqual(engine.log.last, "seek 5000")
+        // Moved on the television itself.
+        engine.happened(.time(300))
+        engine.happened(.time(301))
+        XCTAssertEqual(model.position, 301)
+        await settle()
+        XCTAssertTrue(server.bodies("POST /api/playback/p1/seek").isEmpty)
+    }
+
     func testAPausedFilmStaysPausedAfterAMove() async {
         let player = await player(Self.stream(0))
         server.on("POST /api/playback/p1/seek", Self.stream(1200, "/api/playback/p1/2/index.m3u8"))
@@ -712,6 +728,19 @@ private actor Waits {
         engine.happened(.time(5700))
         engine.happened(.ended)
         await until("closed") { left }
+    }
+
+    func testAMoveBackRightAfterTheEndGoesOnWithTheFilm() async {
+        let player = await player(Self.stream(0).with("whole", true))
+        var left = false
+        player.leave = { left = true }
+        server.on("GET /api/playback/p1/status", ["conversion": "complete"])
+        engine.happened(.time(5990))
+        engine.happened(.ended)
+        player.seek(300)
+        await settle()
+        XCTAssertFalse(left)
+        XCTAssertEqual(engine.log.last, "seek 300")
     }
 
     func testOffersTheNextEpisodeBeforeTheEnd() async {

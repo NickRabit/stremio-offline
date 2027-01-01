@@ -5,6 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { normalizeLanguage } from "./language.js";
 import { log } from "./logger.js";
 import { transformVtt } from "./vtt.js";
+import { pieceEnd, wholePlaylist, type WholeFilm } from "./whole-film.js";
 
 /** Subtitles written into the stream itself, for a player that takes them from nowhere else. Apple's
  *  player on a television is one: the page that would draw them is not there. Every subtitle gets a
@@ -241,7 +242,27 @@ async function cuesOf(texts: StreamTexts, track: number, place: TextPlace, wait:
   return (await Promise.race([beside(texts, offer), wait(PATIENCE_MS).then(() => [])])).map((cue) => ({ ...cue, start: cue.start - place.streamStart, end: cue.end - place.streamStart }));
 }
 
+const TEXT_NAME = /^text-(\d{1,3})(?:-(\d{1,6})\.vtt|\.m3u8)$/;
+
 export type TextFile = { type: "playlist" | "text"; body: string };
+
+/** The same for a film told as a whole, whose list and lines are in its own time. `written` waits for the run that
+ *  reads a piece and says where, or nothing when it does not come to it. */
+export async function wholeTextFile(name: string, texts: StreamTexts, film: WholeFilm, address: Address, written: (piece: number) => Promise<string | undefined>, wait: (ms: number) => Promise<unknown> = sleep): Promise<TextFile | { type: "missing" } | undefined> {
+  const match = TEXT_NAME.exec(name);
+  if (!match) return undefined;
+  const track = Number(match[1]), offer = texts.offers[track];
+  if (!offer) return { type: "missing" };
+  if (match[2] === undefined) {
+    if (offer.load) void beside(texts, offer);
+    return { type: "playlist", body: textPlaylist(wholePlaylist(film), track, address) };
+  }
+  const piece = Number(match[2]), start = film.cuts[piece];
+  if (start === undefined) return { type: "missing" };
+  const directory = offer.embedded === undefined ? "" : await written(piece);
+  if (directory === undefined) return { type: "missing" };
+  return { type: "text", body: textPiece(await cuesOf(texts, track, { directory, offset: 0, streamStart: 0 }, wait), { start, end: pieceEnd(film, piece) }) };
+}
 
 /** One file of the subtitles, by its name; nothing when the name means none of them. */
 export async function textFile(name: string, texts: StreamTexts, place: TextPlace, hdr: Hdr | undefined, address: Address = itself, wait: (ms: number) => Promise<unknown> = sleep): Promise<TextFile | undefined> {
@@ -249,7 +270,7 @@ export async function textFile(name: string, texts: StreamTexts, place: TextPlac
     const init = hdr && await readFile(path.join(place.directory, "init.mp4")).catch(() => undefined);
     return { type: "playlist", body: textMaster(texts, hdr, address, init && codecsOf(init)) };
   }
-  const match = /^text-(\d{1,3})(?:-(\d{1,6})\.vtt|\.m3u8)$/.exec(name);
+  const match = TEXT_NAME.exec(name);
   const track = match ? Number(match[1]) : -1;
   if (!match || !texts.offers[track]) return undefined;
   const listed = () => readFile(path.join(place.directory, "index-0.m3u8"), "utf8").catch(() => undefined);

@@ -117,6 +117,9 @@ its own speed: the server lets 30 seconds through and then adds to them at the r
 still lets a piece through before 0.75 of the target duration is over, also while the film is paused, because
 Apple's player gives up a list that stands still.
 
+A film sent over AirPlay as [one list of its whole length](airplay-spec.md#the-length-of-the-film-and-moving-in-it)
+has the same cap. Its list does not grow, so the conversion simply stops there and goes on below 60% of the cap.
+
 The produced position is checked on every FFmpeg progress update, not by a
 timer, so the burst `-readrate` makes after a resume is stopped again promptly.
 A generation is never suspended before the player fetches its first segment or

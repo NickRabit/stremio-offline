@@ -233,6 +233,8 @@ public final class PlayerModel {
 
     private var id: String { descriptor["id"].words }
     private var isStream: Bool { descriptor["playlist"].isTrue }
+    /// The server starts a stream anew for every move, except one whose list names the whole film.
+    private var movesOnServer: Bool { isStream && !descriptor["whole"].isTrue }
     private var hasPicture: Bool {
         descriptor["playing"]["videoCodec"].text != nil || descriptor["playing"]["resolution"].int != nil || descriptor["video"].text != nil
     }
@@ -567,8 +569,8 @@ public final class PlayerModel {
                 report()
             }
         case .ended:
-            let mine = turn
-            Task { await ended(mine) }
+            let mine = turn, wished = wishes
+            Task { await ended(mine, wished) }
         case .soundMissing(let index): Task { await askSound(index) }
         case .tracks(let film): name(film)
         case .refused(let key): fail(.online(key))
@@ -657,11 +659,11 @@ public final class PlayerModel {
         await begin(at: place, waits: Self.lostWaits)
     }
 
-    private func ended(_ mine: Int) async {
-        guard mine == turn, !closed, !hasEnded, moves == nil else { return }
+    private func ended(_ mine: Int, _ wished: Int) async {
+        guard mine == turn, wished == wishes, !closed, !hasEnded, moves == nil else { return }
         let url = descriptor["url"], said = isStream ? try? await client.conversion(id) : nil
         // Another film or another place may have come before the answer.
-        guard mine == turn, !closed, !hasEnded, moves == nil, url == descriptor["url"] else { return }
+        guard mine == turn, wished == wishes, !closed, !hasEnded, moves == nil, url == descriptor["url"] else { return }
         if let said, ["short", "failed"].contains(said) {
             // The conversion stopped before the film did.
             if refills == 3 { return fail(.stopped) }
@@ -837,7 +839,7 @@ public final class PlayerModel {
     public func seek(_ place: Double) {
         if seat?.seek(within(place)) == true { return }
         steppedFrom = nil
-        go(to: place, after: isStream ? 0.4 : 0)
+        go(to: place, after: movesOnServer ? 0.4 : 0)
     }
     private func within(_ place: Double) -> Double { min(max(0, place), duration > 0 ? max(0, duration - 1) : place) }
 
@@ -875,7 +877,7 @@ public final class PlayerModel {
             await self?.changes?.value
             guard let self, !Task.isCancelled else { return }
             steppedFrom = nil
-            if !isStream { return land(at: place) }
+            if !movesOnServer { return land(at: place) }
             (loading, hasEnded) = (true, false)
             if seat?.party == nil { repeats(from: from, to: place) }
             await move(to: place)
@@ -1528,7 +1530,7 @@ extension PlayerModel {
     func drive(_ on: Bool) { on ? go() : stand() }
     func drive(to place: Double) {
         steppedFrom = nil
-        go(to: place, after: isStream ? 0.01 : 0)
+        go(to: place, after: movesOnServer ? 0.01 : 0)
     }
     func drive(rate: Double) { engine.setSpeed(rate) }
 

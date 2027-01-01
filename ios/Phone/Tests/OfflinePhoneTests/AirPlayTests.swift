@@ -141,6 +141,42 @@ final class AirPlayTests: XCTestCase {
         steady.close()
     }
 
+    func testATelevisionThatIgnoresAMoveInAFileGetsAStream() async {
+        let time = TestClock()
+        func steady(_ address: String, away: Bool = true) -> (SteadyEngine, TestEngine, () -> [EngineEvent]) {
+            let inner = TestEngine()
+            inner.announces = false
+            let steady = SteadyEngine(inner, file: { _ in nil }, clock: { time.now }, wait: { _ in try? await Task.sleep(for: .seconds(60)) })
+            let heard = Heard()
+            steady.happened = { heard.events.append($0) }
+            steady.open(URL(string: address)!, cookies: [], at: 100, sound: 0, playing: true, picture: true)
+            steady.isAway = away
+            inner.emit(.time(100))
+            heard.events = []
+            return (steady, inner, { heard.events })
+        }
+        for place in [900.0, 109.5, 90] {
+            let (film, inner, heard) = steady("http://home/film"), asked = time.now
+            film.seek(place, exact: false)
+            for _ in 0..<4 {
+                time.advance(1)
+                inner.emit(.time(100 + time.now - asked))
+            }
+            XCTAssertEqual(heard(), [.unreadable], "the old place is never told, for the move to \(place) still waits")
+        }
+
+        for (address, away, landed) in [("http://home/film", true, true), ("http://home/index.m3u8", true, false), ("http://home/film", false, false)] {
+            let (film, inner, heard) = steady(address, away: away)
+            film.seek(900, exact: false)
+            for second in 1...6 {
+                time.advance(1)
+                inner.emit(.time((landed ? 900 : 100) + Double(second)))
+            }
+            XCTAssertFalse(heard().contains(.unreadable), "\(address) \(away) \(landed)")
+            XCTAssertEqual(heard().count, 6)
+        }
+    }
+
     func testAPausedOrWaitingFilmIsNotStuck() async {
         for kind in ["paused", "reported pause", "waiting"] {
             let time = TestClock(), waiter = TestWaiter(time)
@@ -542,6 +578,7 @@ final class AirPlayTests: XCTestCase {
         await settle()
         let start = server.bodies("POST /api/playback").last ?? .null
         XCTAssertEqual(start["capabilities"]["airplay"], true)
+        XCTAssertEqual(start["capabilities"]["wholeList"], true)
         XCTAssertFalse(start["capabilities"]["av1"].isTrue)
         XCTAssertTrue(start["capabilities"]["flac"].isNull)
         XCTAssertEqual(start["capabilities"]["containers"], ["mp4"])
@@ -689,6 +726,8 @@ final class AirPlayTests: XCTestCase {
         for _ in 0..<8 { await Task.yield() }
     }
 }
+
+@MainActor private final class Heard { var events: [EngineEvent] = [] }
 
 @MainActor
 private final class TestEngine: Engine {

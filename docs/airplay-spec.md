@@ -101,6 +101,25 @@ letters. In films saved earlier the subtitles have no language, so the app names
 
 When the television is lost, the film pauses. It never goes on from the phone's speaker by itself.
 
+## The length of the film and moving in it
+
+A converted film used to reach the television as a list that grew while it was made. The television took it for a live
+broadcast: it wrote "Live", showed no length and could not move. The app says `wholeList` in its capabilities, and the
+server then sends one finished list of the whole film before any of it is made (`whole-film.ts`).
+
+- A copied picture can be cut only at its keyframes. Their times are in the index of an MKV or MP4 film, which takes a
+  few small reads (`keyframes.ts`). A converted picture is cut every four seconds.
+- The conversion keeps the film's own time, so pieces made from different places fit one header and one list.
+- The television asks for a piece. If the conversion is about to come to it, the answer waits. If not, the server starts
+  the conversion at that piece. Only the last piece asked for does that, and only when the player stays with it.
+- A change of sound or quality makes a new list. So does a conversion that comes back from another encoder with a
+  different header: the app then opens the film again.
+- Films that do not say where their keyframes are (AVI, TS, an index that cannot be read, a source that is a list of its
+  own) and films with a keyframe less often than every 30 seconds keep the list that grows.
+
+A file the television plays as it is moves by itself. In case a television plays on where it was, the app notices within
+three seconds and asks the server for a stream, which starts at the place wanted.
+
 ## Subtitles of a film from the server
 
 The page that draws subtitles is not on the television, and Apple's player takes them from the stream alone. So the
@@ -118,8 +137,8 @@ server puts them there.
   picture alone and says that the subtitles cannot get there.
 - FFmpeg reports the progress of the slowest output, here a subtitle with few lines, and its own brake follows it too.
   The server therefore counts the picture itself, brakes such a run instead of FFmpeg and keeps it about 120 seconds
-  ahead. It never stops it for good: Apple's player takes a list that has not grown for a while as broken and the film
-  ends, so one more piece comes every few seconds even during a pause. Windows cannot pause a process, so there FFmpeg's
+  ahead. It never stops one with a growing list for good: Apple's player takes a list that has not grown for a while as
+  broken and the film ends, so one more piece comes every few seconds even during a pause. Windows cannot pause a process, so there FFmpeg's
   own brake stays and a film with few lines of subtitles is converted at once.
 
 Coming back to the phone keeps the subtitle chosen on the television.

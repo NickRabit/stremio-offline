@@ -41,9 +41,17 @@ public final class SteadyEngine: Engine {
     private var recovery: Task<Void, Never>?
     private var watching: Task<Void, Never>?
     private var stuck = StuckWatch()
+    private var move: Move?
     private var returnUntil: Double?
     private var returnPlace = 0.0
     private var returning = false
+
+    /// A move in a file of the server. A television may play on where it was, as if nobody had asked.
+    private struct Move {
+        let from: Double, to: Double, at: Double
+        var ignoredSince: Double?
+    }
+    private static let ignoredFor = 3.0
 
     public init(_ inner: any Engine, file: @escaping (URL) -> URL?, clock: @escaping () -> Double, wait: @escaping (Double) async -> Void) {
         (self.inner, self.file, self.clock, self.wait) = (inner, file, clock, wait)
@@ -66,6 +74,7 @@ public final class SteadyEngine: Engine {
         openedAt = clock()
         opening += 1
         stuck = StuckWatch()
+        move = nil
         clearSoundReturn()
         let local = file(url)
         tells("open \(url.pathExtension == "m3u8" ? "list" : "file") \(Int(at))")
@@ -99,6 +108,8 @@ public final class SteadyEngine: Engine {
 
     public func seek(_ at: Double, exact: Bool) {
         guard !closed else { return }
+        let plain = address.map { $0.pathExtension != "m3u8" && file($0) == nil } == true
+        move = isAway && plain && abs(at - currentPlace) > 5 ? Move(from: move?.from ?? currentPlace, to: at, at: move?.at ?? clock()) : nil
         currentPlace = at
         tells("move \(Int(at))")
         asked = true
@@ -151,7 +162,7 @@ public final class SteadyEngine: Engine {
         if recover(event) { return }
         switch event {
         case .time(let time):
-            guard !duringSoundReturn(time) else { return }
+            guard !duringSoundReturn(time), !moveIgnored(time) else { return }
             currentPlace = time
             if asked { tells("at \(Int(time))") }
             asked = false
@@ -206,6 +217,24 @@ public final class SteadyEngine: Engine {
 
     private var nearEnd: Bool {
         duration > 0 && currentPlace >= max(0, duration - 2)
+    }
+
+    /// True while the film plays on at the place it was to leave. When that lasts, the server makes a stream of it, and in a stream the move works.
+    private func moveIgnored(_ time: Double) -> Bool {
+        guard var now = move else { return false }
+        guard isAway, abs(time - now.to) > min(5, abs(now.to - now.from) / 3), time > now.from - 2, time < now.from + clock() - now.at + 2 else {
+            move = nil
+            return false
+        }
+        let since = now.ignoredSince ?? clock()
+        now.ignoredSince = since
+        move = now
+        if clock() - since >= Self.ignoredFor {
+            move = nil
+            tells("move ignored at \(Int(time))")
+            happened(.unreadable)
+        }
+        return true
     }
 
     private func duringSoundReturn(_ time: Double) -> Bool {

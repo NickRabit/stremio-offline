@@ -39,6 +39,7 @@ import { SharedReadHeld, SharedReadUnusable, SourceBusy, asAnswered, breakCounte
 import { compatible, continues, identityOf, inherited, merged, parseContentRange, validated, type ContentRange, type SourceIdentity } from "../source-identity.js";
 import { SourceLanding } from "../source-landing.js";
 import type { StatsLog, TrafficMeta } from "../stats.js";
+import { pieceBytes } from "../whole-film.js";
 import type { UserPrefs } from "../store.js";
 import type { StreamItem } from "../types.js";
 import { asyncRoute, routeDisconnectSignal, type RouteContext } from "./context.js";
@@ -955,6 +956,33 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     };
     // With no slashes and no dots the name cannot escape the session directory.
     if (!/^[A-Za-z0-9_-]{1,64}\.(m3u8|mp4|m4s|vtt)$/.test(file)) return res.status(400).end();
+    const left = new AbortController();
+    res.once("close", () => left.abort());
+    const whole = await playback.wholeFile(sessionId, String(req.params.generation), file, (name) => grant ? airplayAccess.url(grant.playbackId, name) : name, req.method === "HEAD" ? undefined : left.signal);
+    if (whole) {
+      if (res.destroyed) return;
+      guardOwned(sessionId);
+      if (whole.type === "missing") return void res.status(404).end();
+      res.setHeader("cache-control", "private, no-store");
+      if (whole.type === "untold") return void res.type(file.endsWith(".vtt") ? "text/vtt; charset=utf-8" : "video/mp4").end();
+      if (!("files" in whole) && whole.type !== "header") {
+        res.type(whole.type === "playlist" ? "application/vnd.apple.mpegurl" : "text/vtt; charset=utf-8");
+        return sendPlaylist(whole.body);
+      }
+      res.type("video/mp4");
+      if (!("files" in whole)) return void res.send(whole.body);
+      // Opened before the first byte goes: a run that is replaced meanwhile deletes its files, and an open one can still be read.
+      const files = await Promise.all(whole.files.map((name) => open(name).catch(() => undefined)));
+      try {
+        const opened = files.filter((file) => file !== undefined);
+        // The player asks again and gets the piece of the next run.
+        if (opened.length < files.length) return void res.status(404).end();
+        const sizes = await Promise.all(opened.map(async (file) => (await file.stat()).size));
+        res.setHeader("content-length", sizes.reduce((sum, size) => sum + size, 0));
+        await pipeline(pieceBytes(opened, whole.shift, MEDIA_READ_BUFFER), res).catch(() => undefined);
+      } finally { await Promise.all(files.map((file) => file?.close().catch(() => undefined))); }
+      return;
+    }
     if (/^texts?\b/.test(file)) {
       const text = await playback.textFile(sessionId, String(req.params.generation), file, (name) => grant ? airplayAccess.url(grant.playbackId, name) : name);
       guardOwned(sessionId);

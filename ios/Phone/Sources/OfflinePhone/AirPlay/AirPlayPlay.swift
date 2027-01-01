@@ -607,6 +607,7 @@ public final class AirPlayPlay: Identifiable {
         var fields = SystemEngine.capabilities().fields ?? [:]
         fields.removeValue(forKey: "flac")
         fields["airplay"] = true
+        fields["wholeList"] = true
         fields["av1"] = false
         fields["containers"] = ["mp4"]
         fields["audioDecode"] = .array(fields["audioDecode"]?.items.filter { $0.string != "flac" } ?? [])

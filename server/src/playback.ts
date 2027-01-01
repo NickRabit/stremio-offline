@@ -7,7 +7,7 @@ import { mediaResources, safeSourceText } from "./media-resources.js";
 import { createHash } from "node:crypto";
 import { PlayerPreviews } from "./player-previews.js";
 import { PlayerSidecars } from "./player-sidecars.js";
-import { offeredFrom, pictureMeter, shownTexts, textFile, textMasterUrl, textOutputs, type Hdr, type StreamTexts } from "./stream-texts.js";
+import { offeredFrom, pictureMeter, shownTexts, textFile, textMasterUrl, textOutputs, wholeTextFile, type Hdr, type StreamTexts, type TextFile } from "./stream-texts.js";
 import { internalUrl } from "./internal-url.js";
 import { log } from "./logger.js";
 import { ConversionMonitor, sourcePace } from "./conversion-pace.js";
@@ -15,10 +15,12 @@ import { FirstFrameReader, firstFrameArgs } from "./first-frame.js";
 import { HEVC_COPY_TAG, readyInit } from "./init-segment.js";
 import { pickByLanguage } from "./language.js";
 import { ffmpegPath, killMediaChild, mediaChildSuspended, mediaStopping, resumeMediaChild, runMedia, suspendMediaChild, trackMedia } from "./media-tools.js";
+import { keyframes } from "./keyframes.js";
+import { cutPlaces, headerShift, pieceAt, pieceEnd, pieceFiles, runReader, wholePlaylist, type HeaderShift, type RunParts, type WholeFilm } from "./whole-film.js";
 import { playlistArgs, probe, type MediaInfo, type Track } from "./probe.js";
 import { preferredSubtitleTrack } from "./subtitle-choice.js";
 import { safeFetch } from "./security.js";
-import { mp4Patch, mp4Patches, mp4Scan, mp4SourceKey, type Mp4Layout, type Mp4Scan } from "./mp4-layout.js";
+import { mp4Patch, mp4Patches, mp4Scan, mp4SourceKey, type Mp4Layout, type Mp4Scan, type RangeReader } from "./mp4-layout.js";
 import { isRemoteMediaStream } from "./media-server-reference.js";
 import { withListedSound } from "./ranking.js";
 import { withUnderstoodSound, type UnderstoodSounds } from "./understood-sound.js";
@@ -130,12 +132,14 @@ export interface ClientCapabilities {
   surroundAac?: boolean;
   /** The player draws ASS subtitles itself and its account wants them drawn. */
   styledSubtitles?: boolean;
+  /** The player takes a converted film as one list of its whole length and moves in it by itself. */
+  wholeList?: boolean;
   /** What a second engine beside the usual player opens as a whole file. It never says anything about a conversion:
    *  that one is made for the usual player. */
   engine?: Omit<ClientCapabilities, "engine">;
 }
 
-const CAPABILITY_BOOLEANS = ["h264", "hevc", "hevc10", "vp8", "vp9", "av1", "aac", "mp3", "opus", "vorbis", "ac3", "eac3", "flac", "startsInside", "surroundAac", "styledSubtitles"] as const;
+const CAPABILITY_BOOLEANS = ["h264", "hevc", "hevc10", "vp8", "vp9", "av1", "aac", "mp3", "opus", "vorbis", "ac3", "eac3", "flac", "startsInside", "surroundAac", "styledSubtitles", "wholeList"] as const;
 const CAPABILITY_LISTS = ["containers", "videoDecode", "audioDecode", "audioPassthrough", "subtitles", "deepColor"] as const;
 const CAPABILITY_ENTRY = /^[a-z0-9._-]{1,32}$/;
 const CAPABILITY_LIST_LIMIT = 32;
@@ -270,6 +274,8 @@ export interface PlaybackDescriptor {
   playlist?: boolean;
   /** The file is one for the second engine of the client, named in `ClientCapabilities.engine`. */
   engine?: boolean;
+  /** The list names the whole film in its own time, so the player moves in it like in a file. */
+  whole?: boolean;
 }
 
 export interface PlaybackStatus {
@@ -382,7 +388,14 @@ interface GenerationLedger {
   letGoAt?: number;
   /** The longest piece its list promises. */
   target?: number;
+  /** What it has written, for a film told as a whole, and how that fits the header the player has. */
+  written?: () => RunParts | undefined;
+  shift?: HeaderShift;
+  /** How many requests wait for a piece it is just coming to. */
+  awaited?: number;
 }
+
+export type WholeFile = TextFile | { type: "header"; body: Buffer } | { type: "piece"; files: string[]; shift: HeaderShift } | { type: "missing" } | { type: "untold" };
 
 interface ConversionLedger {
   generations: Map<number, GenerationLedger>;
@@ -397,7 +410,7 @@ interface Session {
   sidecarSeekId?: number;
   /** Failed attempts must not reuse output directories after a rollback. */
   generationSequence?: number;
-  fallback?: { generation: number; directory: string };
+  fallback?: { generation: number; directory: string; whole?: WholeFilm };
   audioTrack: number; subtitleTrack: number | null;
   requestedQuality: number | null; limit: number | null; quality: number | null;
   process?: ChildProcess; directory?: string; error?: string; startedAt: number; lastAccess: number; pendingKill?: Promise<void>;
@@ -414,7 +427,7 @@ interface Session {
   /** When the player first reported paused without a later sign of playing. */
   pausedSince?: number;
   /** The generation whose trailing requests are still served for a while after a restart. */
-  retired?: { generation: number; directory: string; until: number };
+  retired?: { generation: number; directory: string; until: number; whole?: WholeFilm };
   /** The client refused the copied stream, so this session must never copy again. */
   copyRejected?: boolean;
   copyKey?: string;
@@ -430,6 +443,7 @@ interface Session {
   accountUserId?: string;
   conversionSlot?: string;
   texts?: StreamTexts;
+  whole?: WholeFilm;
 }
 
 /** Main and Main 10 are two different codecs to a browser. A ten-bit stream must not be copied
@@ -487,6 +501,20 @@ const TEXTS_LEAD_S = 120;
 const TEXTS_BURST_S = 30;
 /** Apple's player gives a stream up when its list stands still for 1.5 of its target duration. */
 const LIST_STANDS = 0.75;
+/** A film whose index takes longer than this to read gets the list that grows. */
+const INDEX_TIMEOUT_MS = 8_000;
+/** How far past the last piece made the conversion is left to come by itself, copied and converted. */
+const COMES_BY_ITSELF_S = { copied: 30, converted: 12 };
+/** A player that moves asks for several pieces in a row; only the one it stays with moves the conversion. */
+const MOVE_SETTLES_MS = 150;
+const PIECE_LOOK_MS = 50;
+const PIECE_WAIT_MS = 60_000;
+/** Subtitles of a piece nobody makes now are not worth holding the picture for. */
+const PIECE_TEXTS_WAIT_MS = 10_000;
+/** Apple's player asks for a missing piece again for ever. After so many the session ends, and the client opens the film anew. */
+const PIECE_FAILURES = 3;
+/** The picture can be there a moment before its last line is. */
+const TEXTS_SETTLE_S = 2;
 /** How often it is looked at; a fast disk makes a minute of a small film in a blink. */
 const PACE_MS = 25;
 
@@ -675,6 +703,7 @@ export class PlaybackManager {
   private readonly leadCapLow: number;
   private inspected = new Map<string, { info?: MediaInfo; at: number }>();
   private layouts = new Map<string, { layout: Mp4Layout; at: number }>();
+  private indexes = new Map<string, { times?: number[]; at: number }>();
   private inspecting = new Map<string, Promise<MediaInfo | undefined>>();
   private readonly cancelableInspecting = new Map<string, CancelableInspection>();
   private sidecars = new PlayerSidecars(undefined, (id, error) => {
@@ -1060,22 +1089,12 @@ export class PlaybackManager {
     return mp4SourceKey(stream);
   }
 
-  /** The top-level layout of a remote MP4, from a handful of header reads through the media
-   *  proxy, remembered with the inspection. A source that will not answer ranges, or a check
-   *  that runs long, is `unknown`, and the file is handed over as before. */
-  private async sourceLayout(stream: StreamItem, signal?: AbortSignal): Promise<Mp4Layout> {
-    // Remote files only: an addon's link or a verified media-server original.
-    if (!/^https?:\/\//i.test(stream.url ?? "") && !isRemoteMediaStream(stream)) return "unknown";
-    const key = this.inspectionKey(stream);
-    const known = this.layouts.get(key);
-    // As long as an inspection is trusted: a replaced file is looked at again.
-    if (known && Date.now() - known.at < LAYOUT_TTL_MS) return known.layout;
-    const deadline = AbortSignal.timeout(LAYOUT_TIMEOUT_MS);
-    const abort = signal ? AbortSignal.any([signal, deadline]) : deadline;
+  /** Reads parts of a source through the media proxy, and says how long it is once an answer told. */
+  private sourceReader(stream: StreamItem, signal: AbortSignal): { read: RangeReader; size: () => number | undefined } {
     const url = this.localUrl(this.proxyPath(stream));
     let size: number | undefined;
-    const read = async (start: number, length: number) => {
-      const response = await fetch(url, { headers: { range: `bytes=${start}-${start + length - 1}`, "x-header-read": "1" }, signal: abort });
+    const read: RangeReader = async (start, length) => {
+      const response = await fetch(url, { headers: { range: `bytes=${start}-${start + length - 1}`, "x-header-read": "1" }, signal });
       const range = /^bytes (\d+)-(\d+)\/(\d+|\*)$/.exec(response.headers.get("content-range") ?? "");
       // Only the bytes asked for, or a little more; a source answering with far more is not read.
       if (response.status !== 206 || !range || Number(range[1]) !== start || Number(range[2]) - start + 1 > length * 4) {
@@ -1099,18 +1118,62 @@ export class PlaybackManager {
       }
       return Buffer.concat(chunks);
     };
+    return { read, size: () => size };
+  }
+
+  /** The places a copied picture can be cut at, from the index of the film. */
+  private async filmIndex(stream: StreamItem): Promise<number[] | undefined> {
+    const key = this.inspectionKey(stream);
+    const known = this.indexes.get(key);
+    if (known && Date.now() - known.at < LAYOUT_TTL_MS) return known.times;
+    const started = Date.now();
+    const { read, size } = this.sourceReader(stream, AbortSignal.timeout(INDEX_TIMEOUT_MS));
+    try {
+      const times = await keyframes(read, size);
+      if (this.indexes.size > 50) this.indexes.clear();
+      this.indexes.set(key, { times, at: Date.now() });
+      log("DEBUG", "Film index read", { keyframes: times?.length ?? 0, ms: Date.now() - started });
+      return times;
+    } catch (error) {
+      log("INFO", "The index of the film could not be read", { ms: Date.now() - started, reason: error instanceof Error ? error.message : String(error) });
+      return undefined;
+    }
+  }
+
+  /** Plans one list for the whole film, for a player that takes it and a film that says enough about itself. */
+  private async planWhole(session: Session, at: number): Promise<WholeFilm | undefined> {
+    const { info, stream, capabilities } = session;
+    if (!capabilities.wholeList || !info?.video || info.variant || isPlaylistSource(stream, info)
+      || !/\b(matroska|webm|mov|mp4)\b/.test(info.container ?? "")) return undefined;
+    const cuts = cutPlaces(info.duration, await this.filmIndex(stream), this.plan(session).copyVideo);
+    return cuts && { cuts, end: info.duration!, generation: 0, at, asking: new Set(), turn: 0 };
+  }
+
+  /** The top-level layout of a remote MP4, from a handful of header reads through the media
+   *  proxy, remembered with the inspection. A source that will not answer ranges, or a check
+   *  that runs long, is `unknown`, and the file is handed over as before. */
+  private async sourceLayout(stream: StreamItem, signal?: AbortSignal): Promise<Mp4Layout> {
+    // Remote files only: an addon's link or a verified media-server original.
+    if (!/^https?:\/\//i.test(stream.url ?? "") && !isRemoteMediaStream(stream)) return "unknown";
+    const key = this.inspectionKey(stream);
+    const known = this.layouts.get(key);
+    // As long as an inspection is trusted: a replaced file is looked at again.
+    if (known && Date.now() - known.at < LAYOUT_TTL_MS) return known.layout;
+    const deadline = AbortSignal.timeout(LAYOUT_TIMEOUT_MS);
+    const abort = signal ? AbortSignal.any([signal, deadline]) : deadline;
+    const { read, size } = this.sourceReader(stream, abort);
     const started = Date.now();
     let scan: Mp4Scan;
     try {
       const first = await read(0, 16);
-      scan = first ? await mp4Scan((start, length) => start === 0 ? Promise.resolve(first) : read(start, length), size) : { layout: "unknown" };
+      scan = first ? await mp4Scan((start, length) => start === 0 ? Promise.resolve(first) : read(start, length), size()) : { layout: "unknown" };
     } catch (error) {
       if (signal?.aborted) throw signal.reason ?? error;
       scan = { layout: "unknown" };
     }
     const { layout } = scan;
     // From now on the proxy serves the file as an ordinary one -- to the browser, the TV, FFmpeg.
-    const patch = layout === "unknown" ? mp4Patches.get(key) : mp4Patch(scan, size);
+    const patch = layout === "unknown" ? mp4Patches.get(key) : mp4Patch(scan, size());
     if (layout !== "unknown") mp4Patches.set(key, patch);
     log(layout === "split" ? "INFO" : "DEBUG", "Source layout checked", { layout, served: patch ? "as one media box" : "as it is", ms: Date.now() - started, host: this.hostOf(stream.url) });
     if (layout !== "unknown") {
@@ -1265,6 +1328,7 @@ export class PlaybackManager {
       session.mode = plan.copyVideo ? "remux" : "transcode";
       const limit = info?.duration ? Math.max(0, info.duration - 2) : Number.POSITIVE_INFINITY;
       const startTime = Math.max(0, Math.min(wanted, limit));
+      session.whole = await this.planWhole(session, startTime);
       const url = await this.spawnAt(session, startTime);
       signal?.throwIfAborted();
       if (subtitleTrack !== null) this.extractSidecar(session);
@@ -1272,7 +1336,7 @@ export class PlaybackManager {
         id, mode: session.mode, reason, hardware: session.hardware,
         copyVideo: plan.copyVideo, copyAudio: this.audioCopied(session, startTime),
         audioTrack, subtitleTrack, quality: session.quality, away: options.away === true, limit: session.limit,
-        startTime: Math.round(startTime), ...summary,
+        whole: session.whole !== undefined, startTime: Math.round(startTime), ...summary,
       });
       return this.describe(session, url);
     } catch (error) {
@@ -1468,7 +1532,7 @@ export class PlaybackManager {
         if (direct.ok) {
           session.engine = direct.engine;
           session.pendingKill = this.kill(session);
-          session.mode = "direct"; session.offset = 0;
+          session.mode = "direct"; session.offset = 0; session.whole = undefined;
           this.releaseConversion(session);
           if (session.subtitleTrack !== null && !this.clientRendersSubtitle(session)) this.extractSidecar(session, changes.time ?? 0);
           else await this.sidecars.stop(id);
@@ -1483,12 +1547,13 @@ export class PlaybackManager {
     });
   }
 
-  private async restart(session: Session, time: number, message: string, restoreSeek = false, restoreOnFailure?: () => void) {
+  private async restart(session: Session, time: number, message: string, restoreSeek = false, restoreOnFailure?: () => void, sameList = false) {
     const previous = session.process;
     session.leaving = previous;
     session.restarting = (session.restarting ?? 0) + 1;
-    this.resume(session);
-    try { return await this.restartConversion(session, time, message, restoreSeek, restoreOnFailure); }
+    // The run of a whole film may have no brake but this one. What it has made is enough until the next one is there.
+    if (!session.whole) this.resume(session);
+    try { return await this.restartConversion(session, time, message, restoreSeek, restoreOnFailure, sameList); }
     catch (error) {
       if (!session.stopped) restoreOnFailure?.();
       // A direct film restored after a failed conversion carries offset 0 while the element plays
@@ -1504,7 +1569,7 @@ export class PlaybackManager {
     }
   }
 
-  private async restartConversion(session: Session, time: number, message: string, restoreSeek = false, restoreOnFailure?: () => void) {
+  private async restartConversion(session: Session, time: number, message: string, restoreSeek = false, restoreOnFailure?: () => void, sameList = false) {
     this.assertActive(session);
     const id = session.id;
     const requestedAt = Date.now();
@@ -1517,9 +1582,12 @@ export class PlaybackManager {
     // What is playing is worth more than the seek: the film keeps running while the new position
     // is opened, so a source that refuses the connection costs the viewer a jump, not the film.
     const playingMonitor = this.monitors.get(id);
-    const playing = { process: session.process, generation: session.generation, directory: session.directory, offset: session.offset, streamStart: session.streamStart, mode: session.mode, retired: session.retired, hardware: session.hardware, error: session.error };
-    if (playing.directory) session.fallback = { generation: playing.generation, directory: playing.directory };
+    const playing = { process: session.process, generation: session.generation, directory: session.directory, offset: session.offset, streamStart: session.streamStart, mode: session.mode, retired: session.retired, hardware: session.hardware, error: session.error, whole: session.whole };
+    session.suspendedSince = undefined;
+    if (playing.directory) session.fallback = { generation: playing.generation, directory: playing.directory, whole: playing.whole };
     if (session.mode === "direct") session.mode = this.plan(session).copyVideo ? "remux" : "transcode";
+    if (!sameList) session.whole = await this.planWhole(session, target);
+    this.assertActive(session);
     session.offset = target;
     let url: string;
     try { url = await this.spawnAt(session, target); }
@@ -1532,6 +1600,7 @@ export class PlaybackManager {
       catch (again) {
         if (await this.usableFallback(playing)) {
           Object.assign(session, playing);
+          session.suspendedSince = playing.process && mediaChildSuspended(playing.process) ? Date.now() : undefined;
           if (playingMonitor) this.monitors.set(id, playingMonitor);
           else this.monitors.delete(id);
           this.evaluateLead(session);
@@ -1558,7 +1627,7 @@ export class PlaybackManager {
       }
     }
     // Only now is there something to play instead of it.
-    if (playing.directory) this.retire(session, playing.directory, playing.generation, playing.process);
+    if (playing.directory) this.retire(session, playing.directory, playing.generation, playing.process, playing.whole);
     session.pendingKill = this.killChild(playing.process);
     if (session.subtitleTrack !== null) this.extractSidecar(session);
     // Whether the restart ended up on the GPU is worth knowing: a transcode that says
@@ -1733,14 +1802,138 @@ export class PlaybackManager {
     if (!session) return undefined;
     const retired = session.retired;
     const fallback = session.fallback;
-    const directory = fallback && String(fallback.generation) === generation ? fallback.directory
-      : String(session.generation) === generation ? session.directory
-      : retired && String(retired.generation) === generation && retired.until > Date.now() ? retired.directory
+    const directory = fallback && String(fallback.whole?.generation ?? fallback.generation) === generation && !(fallback.whole && fallback.whole === session.whole) ? fallback.directory
+      : String(session.whole?.generation ?? session.generation) === generation ? session.directory
+      : retired && String(retired.whole?.generation ?? retired.generation) === generation && retired.until > Date.now() ? retired.directory
       : undefined;
     if (!directory) return undefined;
     session.claimed = true;
     session.lastAccess = Date.now();
     return directory;
+  }
+
+  /** One file of a film told as a whole, or nothing when the address is of another stream. A piece not made yet is
+   *  waited for, and the conversion is moved to it when it would not come there soon. Without a signal nobody waits:
+   *  the question is only whether there is such a file. */
+  async wholeFile(id: string, generation: string, file: string, address: (file: string) => string, signal?: AbortSignal): Promise<WholeFile | undefined> {
+    const session = this.playing(id);
+    const whole = [session?.whole, session?.fallback?.whole, session?.retired?.whole].find((one) => one && String(one.generation) === generation);
+    if (!session || !whole || !this.directory(id, generation)) return undefined;
+    if (file === "index-0.m3u8") return { type: "playlist", body: wholePlaylist(whole, address) };
+    if (file === "init.mp4") return whole.header ? { type: "header", body: whole.header } : { type: "missing" };
+    const piece = Number(/^piece-(\d{1,6})\.m4s$/.exec(file)?.[1] ?? -1);
+    if (!signal) {
+      const asked = piece < 0 ? Number(/^text-\d{1,3}-(\d{1,6})\.vtt$/.exec(file)?.[1] ?? -1) : piece;
+      if (whole.cuts[asked] !== undefined) return { type: "untold" };
+    }
+    signal ??= AbortSignal.abort();
+    if (whole.cuts[piece] !== undefined) {
+      const made = await this.wholePiece(session, whole, piece, signal);
+      if (made) whole.failures = 0;
+      // What nobody waits for any more is no failure.
+      else if (!signal.aborted && !session.stopped && session.whole === whole && (whole.broken || (whole.failures = (whole.failures ?? 0) + 1) >= PIECE_FAILURES)) {
+        log("WARN", "The film cannot go on in this list, closing the session", { id, piece, at: Math.round(whole.cuts[piece]!) });
+        void this.stop(id, "failed").catch(() => undefined);
+      }
+      return made ? { type: "piece", ...made } : { type: "missing" };
+    }
+    return session.texts && await wholeTextFile(file, session.texts, whole, address, (wanted) => this.textsWritten(session, whole, wanted, signal));
+  }
+
+  /** Where the run that is writing now has come to. "starting" while there is none yet, nothing once the film has another list. */
+  private wholeRun(session: Session, whole: WholeFilm): { entry: GenerationLedger; run?: RunParts } | "starting" | undefined {
+    const current = session.whole === whole ? session.generation : [session.fallback, session.retired].find((one) => one?.whole === whole)?.generation;
+    if (current === undefined) return undefined;
+    const entry = session.ledger?.generations.get(current);
+    if (entry && !entry.shift && !session.restarting) return { entry };
+    return entry?.shift ? { entry, run: entry.written?.() } : "starting";
+  }
+
+  private async wholePiece(session: Session, whole: WholeFilm, piece: number, signal: AbortSignal): Promise<{ files: string[]; shift: HeaderShift } | undefined> {
+    const turn = ++whole.turn, asked = Date.now(), cut = whole.cuts[piece]!;
+    const move: { state: "none" | "going" | "done" | "failed" } = { state: "none" };
+    let newestSince: number | undefined, awaiting: GenerationLedger | undefined;
+    const waitFor = (entry?: GenerationLedger) => {
+      if (awaiting === entry) return;
+      if (awaiting) awaiting.awaited = (awaiting.awaited ?? 1) - 1;
+      if (entry) entry.awaited = (entry.awaited ?? 0) + 1;
+      awaiting = entry;
+    };
+    whole.asking.add(turn);
+    try {
+      while (!signal.aborted && !session.stopped && !whole.broken && Date.now() - asked < PIECE_WAIT_MS) {
+        const now = this.wholeRun(session, whole);
+        if (!now || move.state === "failed") return undefined;
+        if (now === "starting") { await sleep(PIECE_LOOK_MS); continue; }
+        const { entry, run } = now;
+        const files = pieceFiles(whole, piece, run);
+        const far = this.pieceIsFar(session, whole, cut, entry, run, files);
+        waitFor(!far && files === "later" ? entry : undefined);
+        if (!far) {
+          session.pausedSince = undefined;
+          // A run seeks to the keyframe before its place, and counts from there.
+          entry.fetchedSeconds = Math.max(entry.fetchedSeconds ?? 0, pieceEnd(whole, piece) - Math.min(run?.start ?? entry.offset, entry.offset));
+          this.evaluateLead(session);
+        }
+        if (typeof files === "object") {
+          entry.furthestSegment = Math.max(entry.furthestSegment, ...files.map((name) => Number(MEDIA_SEGMENT.exec(path.basename(name))?.[1] ?? -1)));
+          return { files, shift: entry.shift! };
+        }
+        newestSince = turn === Math.max(...whole.asking) ? newestSince ?? Date.now() : undefined;
+        if (far && session.whole === whole && !session.restarting) {
+          // It was moved here already, and the film has nothing at this place.
+          if (move.state === "done") return undefined;
+          if (move.state === "none" && newestSince !== undefined && Date.now() - newestSince >= MOVE_SETTLES_MS) {
+            move.state = "going";
+            // Not waited for: a source that does not answer holds a move for longer than anybody asks.
+            void this.moveWhole(session, whole, piece, turn, signal).then((done) => { move.state = done ? "done" : "none"; }, (error) => {
+              move.state = "failed";
+              log("WARN", "The conversion could not be moved", { id: session.id, to: Math.round(cut), reason: error instanceof Error ? error.message : String(error) });
+            });
+          }
+        }
+        await sleep(PIECE_LOOK_MS);
+      }
+      return undefined;
+    } finally {
+      whole.asking.delete(turn);
+      waitFor();
+    }
+  }
+
+  /** Whether the run that is writing would come to a piece too late, or never. */
+  private pieceIsFar(session: Session, whole: WholeFilm, cut: number, entry: GenerationLedger, run: RunParts | undefined, files: ReturnType<typeof pieceFiles>): boolean {
+    if (typeof files === "object") return false;
+    // Without a shift the run never came to its first picture.
+    if (files === "never" || !entry.shift) return true;
+    const child = session.process;
+    if (session.whole === whole && !run?.ended && child && (child.exitCode !== null || child.signalCode !== null)) return true;
+    const reach = session.mode === "remux" ? COMES_BY_ITSELF_S.copied : COMES_BY_ITSELF_S.converted;
+    return cut < entry.offset - 0.1 || cut > (run?.end ?? entry.offset) + reach;
+  }
+
+  /** Whether it was moved; not when the question was overtaken meanwhile. */
+  private moveWhole(session: Session, whole: WholeFilm, piece: number, turn: number, signal: AbortSignal): Promise<boolean> {
+    return session.operations.run(async () => {
+      if (signal.aborted || session.whole !== whole || turn !== Math.max(...whole.asking)) return false;
+      await this.restart(session, whole.cuts[piece]!, "Playback moved", false, undefined, true);
+      return true;
+    });
+  }
+
+  /** Waits until the lines spoken in a piece are on the disk. Never moves the conversion: the picture does that. */
+  private async textsWritten(session: Session, whole: WholeFilm, piece: number, signal: AbortSignal): Promise<string | undefined> {
+    const asked = Date.now(), cut = whole.cuts[piece]!;
+    while (!signal.aborted && !session.stopped) {
+      const now = this.wholeRun(session, whole);
+      if (!now) return undefined;
+      if (now === "starting") { await sleep(PIECE_LOOK_MS); continue; }
+      const { run, entry } = now;
+      if (run && run.start <= cut + 0.2 && (run.ended ? typeof pieceFiles(whole, piece, run) === "object" : run.end >= pieceEnd(whole, piece) + TEXTS_SETTLE_S)) return entry.directory;
+      if (Date.now() - asked > PIECE_TEXTS_WAIT_MS) return undefined;
+      await sleep(PIECE_LOOK_MS);
+    }
+    return undefined;
   }
 
   /** One file of the subtitles that go with a run of the conversion. */
@@ -1830,14 +2023,37 @@ export class PlaybackManager {
   }
 
   /** FFmpeg brakes by the slowest stream it reads, and a few lines of subtitles in a whole film are slower than any:
-   *  it would copy the film at once. So such a run always has a cap, and from its first second. */
+   *  it would copy the film at once. In a whole film somebody may wait for a piece while FFmpeg brakes. So such a run
+   *  always has a cap, and from its first second. */
   private runsAway(session: Session): boolean {
-    return process.platform !== "win32" && textOutputs(session.texts, "").length > 0;
+    return process.platform !== "win32" && (session.whole !== undefined || textOutputs(session.texts, "").length > 0);
   }
 
   private leadCap(session: Session): { high: number; low: number } {
     if (this.leadCapHigh || !this.runsAway(session)) return { high: this.leadCapHigh, low: this.leadCapLow };
     return { high: TEXTS_LEAD_S, low: TEXTS_LEAD_S };
+  }
+
+  /** How far ahead a run may be by now. One without FFmpeg's own brake is let on as fast as that brake would. */
+  private allowedLead(session: Session, entry: GenerationLedger, cap: number): number {
+    const rate = Number(readRate(this.plan(session).copyVideo));
+    return entry.startedAt !== undefined && this.runsAway(session) && rate > 0
+      ? Math.min(cap, TEXTS_BURST_S + Math.max(0, rate - 1) * (Date.now() - entry.startedAt) / 1000) : cap;
+  }
+
+  /** The list of a whole film is finished from the start, so its conversion can simply stop until it is needed. */
+  private paceWhole(session: Session, child: ChildProcess, entry: GenerationLedger, cap: number) {
+    const made = this.monitors.get(session.id)?.progress.latest?.outTime;
+    if (made === undefined) return;
+    const high = this.allowedLead(session, entry, cap);
+    // A piece reaches the disk only whole, so the one somebody waits for may need more than the cap lets through.
+    const ahead = entry.awaited ? 0 : made - (entry.fetchedSeconds ?? 0);
+    if (mediaChildSuspended(child) && session.suspendedSince !== undefined) {
+      if (ahead < (high < cap ? high : cap * 0.6)) this.resume(session);
+    } else if (ahead > high && suspendMediaChild(child)) {
+      session.suspendedSince = Date.now();
+      this.monitors.get(session.id)?.suspend();
+    }
   }
 
   /** A stream with subtitles must never stand still: Apple's player then stops asking for more, also while paused.
@@ -1847,9 +2063,7 @@ export class PlaybackManager {
     if (made === undefined) return;
     const now = Date.now();
     if (!entry.grown || made > entry.grown.made) entry.grown = { made, at: now };
-    const rate = Number(readRate(this.plan(session).copyVideo));
-    const high = entry.startedAt !== undefined && this.runsAway(session) && rate > 0
-      ? Math.min(cap, TEXTS_BURST_S + Math.max(0, rate - 1) * (now - entry.startedAt) / 1000) : cap;
+    const high = this.allowedLead(session, entry, cap);
     const fetched = Math.max(entry.fetchedSeconds ?? 0, entry.waitingFloor?.seconds ?? 0);
     const held = mediaChildSuspended(child) && session.suspendedSince !== undefined;
     const ahead = made - fetched > high;
@@ -1870,8 +2084,10 @@ export class PlaybackManager {
     const produced = this.monitors.get(session.id)?.progress.latest?.outTime;
     if (entry?.waitingFloor && (entry.waitingFloor.until <= Date.now()
       || (entry.fetchedSeconds ?? 0) >= entry.waitingFloor.seconds)) entry.waitingFloor = undefined;
-    if (cap.high && session.texts?.offers.length && child && entry && !session.stopped && child.exitCode === null && child.signalCode === null
-      && !(session.restarting && child === session.leaving)) return this.paceTexts(session, child, entry, cap.high);
+    if (cap.high && (session.whole || session.texts?.offers.length) && child && entry && !session.stopped && child.exitCode === null && child.signalCode === null
+      && !(session.restarting && child === session.leaving)) {
+      return session.whole ? this.paceWhole(session, child, entry, cap.high) : this.paceTexts(session, child, entry, cap.high);
+    }
     const floor = entry?.waitingFloor?.seconds;
     const fetched = entry?.fetchedSeconds === undefined ? floor
       : floor === undefined ? entry.fetchedSeconds
@@ -1977,7 +2193,8 @@ export class PlaybackManager {
       return { start: chapter.start, end: chapter.end, ...(title ? { title } : {}) };
     });
     return {
-      id: session.id, mode: session.mode, url: session.texts && session.mode !== "direct" ? textMasterUrl(url) : url, offset: session.offset,
+      id: session.id, mode: session.mode, url: session.texts && session.mode !== "direct" ? textMasterUrl(url) : url, offset: session.whole && session.mode !== "direct" ? 0 : session.offset,
+      ...(session.whole && session.mode !== "direct" ? { whole: true } : {}),
       ...(session.texts ? { texts: shownTexts(session.texts).map(({ id, label, language }) => ({ id, label, ...(language ? { language } : {}) })) } : {}),
       ...(session.mode === "remux" && session.streamStart !== undefined ? { streamStart: session.streamStart } : {}),
       duration: session.info?.duration, video: session.info?.video?.codec, audio: session.info?.audio?.codec,
@@ -2054,7 +2271,7 @@ export class PlaybackManager {
   private currentUrl(session: Session) {
     return session.mode === "direct"
       ? this.proxyPath(session.stream)
-      : `/api/playback/${session.id}/${session.generation}/master.m3u8`;
+      : `/api/playback/${session.id}/${session.whole?.generation ?? session.generation}/master.m3u8`;
   }
 
   /** The offset rides in the address: a seek only re-reads the same cues, shifted. */
@@ -2456,7 +2673,9 @@ export class PlaybackManager {
     return layoutWithin(this.selectedAudio(session).track?.channels, limit);
   }
 
-  private audioCopied(session: Session, offset: number): boolean {
+  private audioCopied(session: Session, place: number): boolean {
+    // Every run of a film told as a whole fits one header, wherever it starts.
+    const offset = session.whole ? 1 : place;
     if (session.mode === "direct") return false;
     const { copyVideo, copyAudio } = this.plan(session);
     const codec = this.selectedAudio(session).track?.codec ?? "";
@@ -2505,8 +2724,8 @@ export class PlaybackManager {
     } catch { /* A missing generation has no bytes to count. */ }
   }
 
-  private retire(session: Session, directory: string, generation: number, process?: ChildProcess) {
-    const retired = { generation, directory, until: Date.now() + RETIRED_MS };
+  private retire(session: Session, directory: string, generation: number, process?: ChildProcess, whole?: WholeFilm) {
+    const retired = { generation, directory, until: Date.now() + RETIRED_MS, ...(whole ? { whole } : {}) };
     session.retired = retired;
     const exited = !process || process.exitCode !== null || process.signalCode !== null
       ? Promise.resolve()
@@ -2553,11 +2772,14 @@ export class PlaybackManager {
     if (active?.size === 0) this.conversionSlots.delete(account);
   }
 
-  private async spawnAtNow(session: Session, offset: number): Promise<string> {
+  private async spawnAtNow(session: Session, wanted: number): Promise<string> {
     await this.capabilitiesReady();
     this.assertActive(session);
+    const { whole } = session;
+    const offset = whole ? whole.cuts[pieceAt(whole.cuts, wanted)]! : wanted;
     session.generationSequence = Math.max(session.generationSequence ?? 0, session.generation) + 1;
     session.generation = session.generationSequence;
+    if (whole) whole.generation ||= session.generation;
     session.offset = offset;
     const directory = path.join(this.root, session.id, String(session.generation));
     await mkdir(directory, { recursive: true });
@@ -2574,6 +2796,7 @@ export class PlaybackManager {
       offset,
       furthestSegment: -1,
       directory,
+      ...(whole ? { written: runReader(directory) } : {}),
     });
     // Decided once: a concurrent session can switch a path off while this one awaits, and the
     // failure below has to be charged to the path this attempt actually used.
@@ -2598,7 +2821,7 @@ export class PlaybackManager {
         if (texts) texts.broke = texts.withoutEmbedded ? (texts.broke ?? 0) + 1 : 0;
         // The pass opened the film on that accelerator, which proves it works after all.
         if (hardware && accelerator) this.clearFailures(accelerator);
-        return url;
+        return whole ? this.currentUrl(session) : url;
       }
       // Closed while this attempt was opening: nothing failed, and the path it ran on is not to blame.
       if (session.stopped) break;
@@ -2683,7 +2906,8 @@ export class PlaybackManager {
     session.process = child; session.hardware = hardware; session.error = undefined; session.streamStart = undefined;
     const firstFrame = new FirstFrameReader();
     const generation = session.generation;
-    const meter = session.texts?.offers.length ? pictureMeter(directory) : undefined;
+    const told = session.whole !== undefined;
+    const meter = told || session.texts?.offers.length ? pictureMeter(directory) : undefined;
     const picture = meter && (() => meter()?.end);
     const monitor = new ConversionMonitor({
       id: session.id, generation, offset, mode: session.mode, hardware, pid: child.pid,
@@ -2698,7 +2922,12 @@ export class PlaybackManager {
     const run = session.ledger?.generations.get(generation);
     if (run) Object.assign(run, { startedAt, grown: undefined, letGoAt: undefined });
     const pacing = meter && this.leadCap(session).high ? setInterval(() => {
-      if (session.process !== child || session.generation !== generation) return;
+      if (session.process !== child || session.generation !== generation) {
+        // Left behind while the next run opens, with nothing else to hold it.
+        if (told && session.restarting && session.leaving === child && run && !mediaChildSuspended(child)
+          && (meter()?.end ?? 0) - (run.fetchedSeconds ?? 0) > this.leadCap(session).high) suspendMediaChild(child);
+        return;
+      }
       monitor.progress.look();
       if (run) run.target = meter()?.target;
       this.evaluateLead(session);
@@ -2759,7 +2988,7 @@ export class PlaybackManager {
       if (finished || session.stopped) return;
       log("WARN", "The new position is still not open", { id: session.id, generation, offset: Math.round(offset), ms: Date.now() - startedAt, stderr: redact(stderr).slice(-400) });
     }, 10_000);
-    const wanted = () => handoverSegments(session.mode,
+    const wanted = () => session.whole ? 1 : handoverSegments(session.mode,
       (firstFrame.seconds ?? 0) < -FIRST_FRAME_SLACK_S && Date.now() - startedAt < NEXT_SEGMENT_WAIT_MS);
     const output = await waitForHlsOutput(directory, () => finished, () => session.stopped, undefined, wanted).finally(() => clearTimeout(slow));
     // Before the check below, which has to see a session closed while this ran.
@@ -2773,6 +3002,13 @@ export class PlaybackManager {
       return undefined;
     }
     if (output !== undefined) {
+      if (session.whole && run) {
+        const own = await readFile(path.join(directory, "init.mp4"));
+        session.whole.header ??= own;
+        run.shift = headerShift(session.whole.header, own);
+        // Another encoder took over, and the player cannot be told of its header.
+        if (!run.shift) session.whole.broken = true;
+      }
       handedToClient = true;
       if (firstFrame.seconds !== undefined) session.streamStart = Math.max(0, offset + firstFrame.seconds);
       const entry = session.ledger?.generations.get(generation);
@@ -2821,7 +3057,9 @@ export class PlaybackManager {
     // -ss before -i seeks over HTTP Range, so nothing before the wanted position is transferred.
     // With a copied video the audio must start on a keyframe too (noaccurate_seek): trimming the
     // audio exactly would leave the video ahead, and the player answers that gap with drifting sync.
+    const whole = session.whole !== undefined;
     if (offset > 0) {
+      if (whole) args.push("-seek_timestamp", "1");
       if (copyVideo) args.push("-noaccurate_seek");
       args.push("-ss", offset.toFixed(3));
     }
@@ -2886,7 +3124,8 @@ export class PlaybackManager {
     // A copied video after -ss starts at the keyframe before the target, so its timestamps are negative.
     // fMP4 cannot write those and would shift each track on its own -- the audio would drift by the
     // distance to that keyframe. make_zero shifts every track alike and keeps them in sync.
-    args.push("-avoid_negative_ts", "make_zero");
+    // A film told as a whole keeps its own time instead, which every run of it shares.
+    args.push(...(whole ? ["-copyts", "-avoid_negative_ts", "disabled"] : ["-avoid_negative_ts", "make_zero"]));
 
     if (copyVideo) {
       args.push("-c:v", "copy");
@@ -2958,21 +3197,24 @@ export class PlaybackManager {
     // source outright. The filter only rewrites ADTS, so AAC that is already ASC passes by.
     const adtsToAsc = passthroughAudio && selectedAudioCodec === "aac"
       && (isPlaylistSource(session.stream, session.info) || isTransportStream(session.info))
-      ? ["-bsf:a", "aac_adtstoasc"] : [];
+      ? ["aac_adtstoasc"] : [];
+    // The silence an encoder puts before the first sound would lie before the film, a time fMP4 cannot write.
+    const soundFilters = [...adtsToAsc, ...(whole ? ["noise=drop=lt(pts\\,0)"] : [])];
     // The layout is named, not only counted: 5.1 with side speakers would need an AAC header Apple's decoder refuses.
     const convertedAudio = this.convertedChannels(session) === 6
       ? ["-c:a", "aac", "-af", "aformat=channel_layouts=5.1", "-ar", "48000", "-b:a", "448k"]
       : ["-c:a", "aac", "-ac", "2", "-b:a", "160k"];
-    if (hasAudio) args.push(...(passthroughAudio ? ["-c:a", "copy", ...adtsToAsc] : convertedAudio));
+    if (hasAudio) args.push(...(passthroughAudio ? ["-c:a", "copy"] : convertedAudio), ...(soundFilters.length ? ["-bsf:a", soundFilters.join(",")] : []));
 
     // fMP4 segments: the only way to let HEVC or AC3 through without re-encoding.
     // Embedded subtitles stay out of this mux: WebVTT in fMP4 HLS dies with "timescale not set".
-    args.push("-f", "hls", "-hls_time", "2", "-hls_list_size", "0", "-hls_playlist_type", "event",
+    // Cut at every keyframe, a film told as a whole has one wherever its list does.
+    args.push("-f", "hls", "-hls_time", whole ? "0.01" : "2", ...(whole ? ["-hls_segment_options", "movflags=+frag_discont"] : []), "-hls_list_size", "0", "-hls_playlist_type", "event",
       "-hls_segment_type", "fmp4", "-hls_flags", "independent_segments+temp_file", "-hls_fmp4_init_filename", "init.mp4",
       "-master_pl_name", "master.m3u8",
       "-var_stream_map", hasAudio ? "v:0,a:0" : "v:0",
       "-hls_segment_filename", path.join(directory, "seg-%v-%06d.m4s"), path.join(directory, "index-%v.m3u8"));
-    if (session.capabilities.startsInside && offset > 0 && copyVideo && session.info?.video) args.push(...firstFrameArgs(`0:${variant ? variant.video : "v:0"}`));
+    if (session.capabilities.startsInside && !whole && offset > 0 && copyVideo && session.info?.video) args.push(...firstFrameArgs(`0:${variant ? variant.video : "v:0"}`));
     args.push(...textOutputs(session.texts, directory));
     return args;
   }
