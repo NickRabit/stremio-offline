@@ -70,6 +70,7 @@ export interface DestinationRow {
   disabledReason: string | null;
 }
 
+/** After a message goes out, later events of its kind to the same destination wait this long together. */
 export const FOLD_MS = 2 * 60_000;
 export const RETENTION_MS = 30 * 24 * 60 * 60_000;
 
@@ -638,19 +639,24 @@ export class NotificationStore {
       if (!active.length) continue;
 
       const now = this.now();
-      const due = URGENT_KINDS.has(event.kind)
-        ? now
-        : Math.max(now + FOLD_MS, quietUntil(now, prefs.quiet, this.timeZone()) ?? 0);
+      const urgent = URGENT_KINDS.has(event.kind);
+      const due = urgent ? now : Math.max(now, quietUntil(now, prefs.quiet, this.timeZone()) ?? 0);
       const createdAt = new Date(now).toISOString();
       const dueAt = new Date(due).toISOString();
+      // The cap keeps a clock that was set back from holding messages until the old time returns.
+      const foldCap = new Date(urgent ? now : now + FOLD_MS).toISOString();
       statements.push({
         sql: "INSERT INTO notification_events (id, owner, kind, subject, dedupe_key, created_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(owner, dedupe_key) DO NOTHING",
         params: [this.newId(), recipient.id, event.kind, JSON.stringify(event.subject), event.dedupeKey, createdAt],
       });
       for (const destination of active) {
         statements.push({
-          sql: "INSERT INTO notification_deliveries (id, destination, kind, created_at, due_at, attempts, state, updated_at) SELECT ?, ?, ?, ?, ?, 0, 'waiting', ? WHERE NOT EXISTS (SELECT 1 FROM notification_deliveries WHERE destination = ? AND kind = ? AND state = 'waiting' AND attempts = 0)",
-          params: [this.newId(), destination.id, event.kind, createdAt, dueAt, createdAt, destination.id, event.kind],
+          sql: "INSERT INTO notification_deliveries (id, destination, kind, created_at, due_at, attempts, state, updated_at) SELECT ?, ?, ?, ?, MAX(?, COALESCE(MIN(?, (SELECT strftime('%Y-%m-%dT%H:%M:%fZ', MAX(COALESCE(dispatched_at, updated_at)), ?) FROM notification_deliveries WHERE destination = ? AND kind = ? AND attempts > 0)), '')), 0, 'waiting', ? WHERE NOT EXISTS (SELECT 1 FROM notification_deliveries WHERE destination = ? AND kind = ? AND state = 'waiting' AND attempts = 0)",
+          params: [
+            this.newId(), destination.id, event.kind, createdAt,
+            dueAt, foldCap, `+${FOLD_MS / 1000} seconds`, destination.id, event.kind,
+            createdAt, destination.id, event.kind,
+          ],
         });
         statements.push({
           sql: "INSERT OR IGNORE INTO notification_delivery_events (delivery_id, event_id) SELECT d.id, e.id FROM notification_deliveries d, notification_events e WHERE d.destination = ? AND d.kind = ? AND d.state = 'waiting' AND d.attempts = 0 AND e.owner = ? AND e.dedupe_key = ? AND NOT EXISTS (SELECT 1 FROM notification_delivery_events x JOIN notification_deliveries y ON y.id = x.delivery_id WHERE x.event_id = e.id AND y.destination = d.destination)",
