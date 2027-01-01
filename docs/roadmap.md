@@ -1086,7 +1086,8 @@ accounts (0.7.178, always on: see [Security alerts](notifications-spec.md#securi
 administrators an automatic ban, a burst of failed sign-ins and an
 administrator signing in from a new address (0.7.182, see
 [Sign-in security](#sign-in-security)). Events are written in the same SQLite batch as
-the change that caused them, folded per two minutes, checked again at delivery
+the change that caused them, checked again at delivery (the first message of a kind
+goes out at once, later ones are folded per two minutes since 0.9.89)
 against what the account may see, and never sent to child accounts.
 Notifications need SQLite storage.
 

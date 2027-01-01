@@ -376,16 +376,23 @@ account**, and the account switches titles on after reading that warning
 
 ### 7. Folding
 
-Events are folded per **destination and kind** in a tumbling window:
+Events are folded per **destination and kind**. The first message goes out at
+once, the ones after it at most once in two minutes (since 0.9.89; before that
+the first one waited two minutes as well):
 
-- The first event with no open, never-attempted `waiting` delivery for that destination and kind
-  creates one, `due_at = now + 2 minutes` (or the end of quiet hours, if
-  later). Further events of the same kind are appended to its `event_ids`
-  until its first attempt; they do not move `due_at`.
+- An event with no open, never-attempted `waiting` delivery for that destination and kind
+  creates one. It is due now, or two minutes after the last attempted message of that
+  kind to that destination (or at the end of quiet hours, if later). Further events of
+  the same kind are appended to it until its first attempt; they do not move `due_at`.
+- A message that failed counts as attempted, so an unreachable ntfy server does not
+  turn a season into one message per episode. A message dropped before its first attempt
+  does not count.
+- An event that joins a batch while the sender is preparing it leaves the batch for the
+  next pass, 15 s later, so that nothing is marked as sent without being in the message.
 - At send time the message says "3 episodes are downloaded: …" with at most
-  five titles, then "and 4 more". A season of 40 completing within the window
-  is **one** message per destination; one completing over twenty minutes is
-  at most ten.
+  five titles, then "and 4 more". A season of 40 completing within two minutes
+  is **two** messages per destination; one completing over twenty minutes is
+  at most eleven.
 - Preferences, the destination and every event's delivery check are evaluated
   again **at send time**; events that no longer pass are left out, and a
   message left empty is `dropped`.
@@ -573,9 +580,9 @@ child and shared-device boundary and must exist before any channel ships.
 10. `episode.released` does not fire for an episode listed ahead of its release,
     fires once when the release time passes, and not for an episode the
     watched marker covers.
-11. A season of 40 episodes completed inside one two-minute window: exactly
-    one message per destination, five titles and "and 35 more", one delivery
-    row. Completed over twenty minutes: at most ten.
+11. A season of 40 episodes completed inside two minutes: two messages per
+    destination, the first at once, the second with five titles and "and N more".
+    Completed over twenty minutes: at most eleven.
 12. ntfy 500 twice then 200: delivered once. Web Push 410: subscription
     deleted. ntfy 403: destination disabled and shown.
 13. Restart with an undelivered message younger than 24 h whose job was
@@ -613,7 +620,7 @@ child and shared-device boundary and must exist before any channel ships.
     series with ten episodes without a date: no notification.
 26. Manual failures A, A, B, A yield three notices. Prune the outbox and
     retry with A once more. The job's last notified key still suppresses it.
-27. Quiet hours 22:00–07:00: hold a 21:59 event due at 22:01, a retry and a
+27. Quiet hours 22:00–07:00: hold a folded 21:59 event due at 22:01, a retry and a
     cap-delayed send due overnight until 07:00. Three fresh episodes at 23:00
     fold together. A halt at 23:00 dispatches immediately.
 28. The 21st message in an hour to one destination waits for the next hour;
