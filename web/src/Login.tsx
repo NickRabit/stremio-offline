@@ -5,6 +5,7 @@ import { announceAccountChange, api, ApiError, describeError } from "./api";
 import type { DesktopRecoveryKeyStatus, Session, TwoFactorApp, TwoFactorStatus } from "./types";
 import { SettingControl, SettingsSectionHead } from "./settings-ui";
 import { LOCALES, LOCALE_NAMES, localeTag, useI18n, type Locale } from "./i18n";
+import { OpenInApp } from "./OpenInApp";
 import { PairDeviceDialog } from "./PairDeviceDialog";
 import { PhoneSignIn } from "./PhoneSignIn";
 import { withSignInLock } from "./sign-in-lock";
@@ -37,7 +38,7 @@ const changeAccount = <T,>(change: () => Promise<T>) => changeViewer(async () =>
   return answer;
 }, meIdentity);
 
-export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true, tmdbStep = true, signedOut = false, add }: {
+export function LoginScreen({ setup, onSession, pairCode, partyCode, phoneSignIn = true, tmdbStep = true, signedOut = false, add }: {
   setup: boolean;
   /** The session this browser had ended without it asking. */
   signedOut?: boolean;
@@ -48,6 +49,8 @@ export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true, tm
   onSession: (session: Session) => void;
   /** The code of a device this phone was asked to approve, kept through the sign-in. */
   pairCode?: string | null;
+  /** The code of an invitation this phone was opened with. */
+  partyCode?: string | null;
   add?: { username?: string; onBack: () => void };
 }) {
   const { t, locale, setLocale } = useI18n();
@@ -192,6 +195,7 @@ export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true, tm
       </div>}
       {brand}
       {pairCode && !firstRun && <p className="login-warning"><Smartphone/> {t("phone.approveAfterSignIn")}</p>}
+      {!firstRun && !adding && (pairCode ? <OpenInApp link={{ pair: pairCode }}/> : partyCode && <OpenInApp link={{ party: partyCode }}/>)}
       {signedOut && !firstRun && !adding && !challenge && !error && <p className="login-warning" role="status"><LogOut/> {t("auth.signedOutRemotely")}</p>}
 
       {challenge ? <>

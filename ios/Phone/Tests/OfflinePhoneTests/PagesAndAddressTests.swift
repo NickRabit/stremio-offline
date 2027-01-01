@@ -123,6 +123,17 @@ final class PagesAndAddressTests: XCTestCase {
         XCTAssertEqual(WebAddress.url(base, .avatar)?.absoluteString, "https://a.example/films?open=avatar")
     }
 
+    func testAScannedCodeGetsThroughAloneAndNothingElseDoes() {
+        func scanned(_ link: String) -> String? { URL(string: link).flatMap(WebAddress.scanned) }
+        XCTAssertEqual(scanned("stremio-offline://open?party=AB12-CD34"), "?party=AB12-CD34")
+        XCTAssertEqual(scanned("Stremio-Offline://open?pair=7KX2M9QT"), "?pair=7KX2M9QT")
+        for link in ["https://open?party=AB12", "stremio-offline://other?party=AB12", "stremio-offline://open", "stremio-offline://open?party=",
+                     "stremio-offline://open?open=settings", "stremio-offline://open?party=AB12&open=settings", "stremio-offline://open?party=AB%26open%3Dx",
+                     "stremio-offline://open?party=ABCDEFGHJKMNPQRST", "stremio-offline://open?pair=%C5%BDLU%C5%A4"] {
+            XCTAssertNil(scanned(link), link)
+        }
+    }
+
     func testOnlyAddressesBelowThisServerStayInThePage() {
         let base = "https://a.example/films"
         XCTAssertTrue(WebAddress.stays(URL(string: "https://a.example/films")!, base))

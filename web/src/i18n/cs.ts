@@ -73,6 +73,7 @@ export const cs: Catalog = {
   "pair.validFor": "Platnost",
   "pair.warning": "Potvrďte pouze kód zobrazený na zařízení, které chcete přihlásit.",
   "pair.success": "Zařízení bylo schváleno. Přihlášení dokončí samo.",
+  "app.openIn": "Otevřít v aplikaci",
   "pair.expires": "Platnost kódu vyprší za {seconds} s.",
   "pair.phone": "Přihlásit pomocí telefonu",
   "phone.scan": "Naskenujte QR kód telefonem, který je přihlášený, a tam tento prohlížeč schvalte.",

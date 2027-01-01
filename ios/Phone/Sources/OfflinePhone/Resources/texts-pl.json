@@ -153,6 +153,7 @@
 "app_go_to_clean_catalog": "Powrót do czystego katalogu",
 "app_go_to_library": "Przejdź do biblioteki",
 "app_go_to_start": "Na stronę startową",
+"app_open_in": "Otwórz w aplikacji",
 "app_server_no_internet": "Brak internetu",
 "app_server_no_internet_hint": "Serwer nie ma dostępu do internetu. Pliki lokalne nadal się odtwarzają; katalogi, opisy i źródła online wrócą razem z połączeniem.",
 "app_server_online": "Serwer działa",

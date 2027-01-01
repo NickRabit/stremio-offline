@@ -5,6 +5,7 @@ import { api, ApiError, describeError } from "./api";
 import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
 import { t, useI18n } from "./i18n";
+import { OpenInApp } from "./OpenInApp";
 import { TypedCode } from "./ScanCode";
 import type { PairingInspection, Session } from "./types";
 
@@ -194,6 +195,7 @@ export function PairDeviceDialog({ session, onClose, onNotify, initialCode }: {
       <div className="dialog-body">
         {!preview ? <>
           <p className="identify-hint">{t("pair.warning")}</p>
+          {initialCode && <OpenInApp link={{ pair: initialCode }}/>}
           <label>
             <span>{t("pair.code")}</span>
             <input
@@ -214,6 +216,7 @@ export function PairDeviceDialog({ session, onClose, onNotify, initialCode }: {
             <dt>{t("pair.account")}</dt><dd>{preview.username}</dd>
             <dt>{t("pair.validFor")}</dt><dd>{clock(remaining)}</dd>
           </dl>
+          {initialCode && <OpenInApp link={{ pair: initialCode }}/>}
         </>}
       </div>
       <footer className="dialog-foot">

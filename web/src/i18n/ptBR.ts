@@ -3512,6 +3512,7 @@ export const ptBR: Catalog = {
   "pair.validFor": "Expira em",
   "pair.warning": "Aprove apenas um código exibido em um dispositivo no qual você deseja entrar.",
   "pair.success": "Dispositivo aprovado. Ele conclui a entrada sozinho.",
+  "app.openIn": "Abrir no aplicativo",
   "pair.expires": "Este código expira em {seconds} segundos.",
   "pair.phone": "Entrar com o telefone",
   "phone.scan": "Leia o código QR com um telefone conectado e aprove este navegador nele.",

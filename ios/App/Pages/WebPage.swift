@@ -225,6 +225,9 @@ final class WebBrowser: NSObject, ObservableObject {
         }
     }
 
+    /// The page opens a scanned code from its address as it loads; servers of every age know that.
+    func open(scanned query: String) { load(URL(string: base + query)) }
+
     private func address(_ target: WebAddress.Target) -> URL? {
         session.pocket ? URL(string: base + "/" + WebAddress.query(target)) : WebAddress.url(base, target)
     }

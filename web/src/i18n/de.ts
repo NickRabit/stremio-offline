@@ -3512,6 +3512,7 @@ export const de: Catalog = {
   "pair.validFor": "Läuft ab in",
   "pair.warning": "Bestätigen Sie nur einen Code auf einem Gerät, das Sie anmelden möchten.",
   "pair.success": "Gerät bestätigt. Die Anmeldung schließt es selbst ab.",
+  "app.openIn": "In der App öffnen",
   "pair.expires": "Dieser Code läuft in {seconds} Sekunden ab.",
   "pair.phone": "Mit Telefon anmelden",
   "phone.scan": "Scannen Sie den QR-Code mit einem angemeldeten Telefon und bestätigen Sie dort diesen Browser.",

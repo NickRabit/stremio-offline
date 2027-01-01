@@ -153,6 +153,7 @@
 "app_go_to_clean_catalog": "Späť k čistému katalógu",
 "app_go_to_library": "Prejsť do knižnice",
 "app_go_to_start": "Na úvodnú stránku",
+"app_open_in": "Otvoriť v aplikácii",
 "app_server_no_internet": "Bez internetu",
 "app_server_no_internet_hint": "Server sa nedostane na internet. Miestne súbory sa dajú prehrať, katalógy, popisy a online zdroje sa vrátia s pripojením.",
 "app_server_online": "Server je dostupný",
