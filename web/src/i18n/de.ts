@@ -4059,6 +4059,7 @@ export const de: Catalog = {
   "airplay.connectingHint": "Bei einem Fernseher kann das bis zu zehn Sekunden dauern.",
   "airplay.continueHere": "Hier weiterschauen",
   "airplay.noSubtitles": "Die gewählten Untertitel kommen auf diesem Weg nicht auf den Fernseher.",
+  "airplay.ordinary": "Dieser Fernseher nimmt kein HDR mit Untertiteln an. Der Film kommt deshalb in normalen Farben und höchstens in 1080p. Ohne Untertitel läuft er in HDR.",
   "airplay.soundStays": "Der Ton geht noch an den Fernseher. Wähle in der Liste dieses Gerät, um ihn zurückzuholen.",
   "airplay.failed": "Der Fernseher hat den Film nicht angenommen. Vielleicht erreicht er den Server nicht oder kann dieses Format nicht abspielen.",
   "airplay.setting": "AirPlay auf einen Fernseher (Test)",

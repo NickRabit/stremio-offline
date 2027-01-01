@@ -648,6 +648,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
           try { beside = mediaResources.add(mediaResources.get(subtitleId, owner.sid, "subtitle").stream, owner, "subtitle", prepared.resourceId); } catch { return undefined; }
           return () => readBeside(req, beside, owner, language);
         });
+        options.ordinaryPicture = req.body.ordinaryPicture === true;
       }
       started = await playback.start(prepared.stream, capabilities, options, controller.signal, owner.userId);
       controller.signal.throwIfAborted();

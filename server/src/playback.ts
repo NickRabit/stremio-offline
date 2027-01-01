@@ -223,6 +223,8 @@ export interface PlaybackOptions {
   copyKey?: string;
   /** Subtitles for a player that takes them from the stream alone. */
   texts?: StreamTexts;
+  /** The television takes no HDR with subtitles, so the picture is made an ordinary one where the server can do that. */
+  ordinaryPicture?: boolean;
   /** Told the session's id before a conversion opens the source, long before the start answers. */
   onSession?: (id: string) => void;
 }
@@ -242,6 +244,8 @@ export interface PlaybackFacts {
 export interface PlaybackDescriptor {
   /** A failed seek restored this generation; the client should resume it. */
   seekRestored?: boolean;
+  /** An HDR film the server could also send as an ordinary picture, to a television that asks for one. */
+  ordinaryPicture?: boolean;
   id: string; mode: PlaybackMode; url: string; offset: number;
   /** Film time of the stream's first frame, when a copied picture starts on the keyframe before
    *  `offset` rather than at it. Only for a client that declared `startsInside`; subtitles are
@@ -442,6 +446,7 @@ interface Session {
   conversionStarting?: boolean;
   accountUserId?: string;
   conversionSlot?: string;
+  ordinaryPicture?: boolean;
   texts?: StreamTexts;
   whole?: WholeFilm;
 }
@@ -515,6 +520,7 @@ const PIECE_TEXTS_WAIT_MS = 10_000;
 const PIECE_FAILURES = 3;
 /** The picture can be there a moment before its last line is. */
 const TEXTS_SETTLE_S = 2;
+const isHdr = (video?: MediaInfo["video"]) => video?.transfer === "smpte2084" || video?.transfer === "arib-std-b67";
 const ORDINARY_COLORS = "out_primaries=bt709:out_transfer=bt709:out_color_matrix=bt709:intent=perceptual";
 /** How often it is looked at; a fast disk makes a minute of a small film in a blink. */
 const PACE_MS = 25;
@@ -1292,8 +1298,9 @@ export class PlaybackManager {
       id, stream, capabilities, info, mode: "direct", generation: 0, offset: 0, hardware: false,
       audioTrack, subtitleTrack, requestedQuality, limit, quality,
       startedAt: Date.now(), lastAccess: Date.now(), operations: new SerialOperations(), stopped: false, claimed: false, suspendedMs: 0,
-      accountUserId, copyKey: options.copyKey, texts: offeredFrom(options.texts, subtitleTracks),
+      accountUserId, copyKey: options.copyKey, texts: offeredFrom(options.texts, subtitleTracks), ordinaryPicture: options.ordinaryPicture === true,
     };
+    if (isHdr(info?.video) && capabilities.wholeList) { await this.capabilitiesReady(); signal?.throwIfAborted(); }
     this.sessions.set(id, session);
     options.onSession?.(id);
     const summary = {
@@ -1972,7 +1979,13 @@ export class PlaybackManager {
    *  films over to televisions gets this. */
   private ordinaryColors(session: Session, hardware = session.hardware === true): boolean {
     return this.mapsColors && session.capabilities.wholeList === true && !this.plan(session).copyVideo
-      && ["smpte2084", "arib-std-b67"].includes(session.info?.video?.transfer ?? "") && !(hardware && this.accelerator() === "vaapi" && this.vaapiScaling);
+      && isHdr(session.info?.video) && !(hardware && this.accelerator() === "vaapi" && this.vaapiScaling);
+  }
+
+  /** Whether an HDR film could be had as an ordinary picture. A GPU that keeps the pictures to itself does not change their colours. */
+  private makesOrdinary(session: Session): boolean {
+    return this.mapsColors && session.capabilities.wholeList === true && isHdr(session.info?.video)
+      && ["hardware", "software"].includes(this.conversionState()) && !(this.accelerator() === "vaapi" && this.vaapiScaling);
   }
 
   fetched(id: string, generation: string, file: string): void {
@@ -2177,7 +2190,7 @@ export class PlaybackManager {
     const audio = session.mode === "direct"
       ? session.info?.audioTracks?.[session.audioTrack] ?? session.info?.audio
       : this.selectedAudio(session).track;
-    const quality = session.quality;
+    const quality = session.quality ?? (this.ordinaryColors(session) ? 1080 : null);
     const sourceResolution = videoResolutionClass(video?.width, video?.height);
     const scaledWidth = quality !== null && video?.width !== undefined && video.height !== undefined
       ? Math.round(video.width * quality / video.height)
@@ -2212,6 +2225,7 @@ export class PlaybackManager {
     return {
       id: session.id, mode: session.mode, url: session.texts && session.mode !== "direct" ? textMasterUrl(url) : url, offset: session.whole && session.mode !== "direct" ? 0 : session.offset,
       ...(session.whole && session.mode !== "direct" ? { whole: true } : {}),
+      ...(this.makesOrdinary(session) ? { ordinaryPicture: true } : {}),
       ...(session.texts ? { texts: shownTexts(session.texts).map(({ id, label, language }) => ({ id, label, ...(language ? { language } : {}) })) } : {}),
       ...(session.mode === "remux" && session.streamStart !== undefined ? { streamStart: session.streamStart } : {}),
       duration: session.info?.duration, video: session.info?.video?.codec, audio: session.info?.audio?.codec,
@@ -2455,6 +2469,7 @@ export class PlaybackManager {
       return { ok: false, reason: "the source has more than one playable video stream" };
     }
     if (session.copyRejected) return { ok: false, reason: "the client refused a copy" };
+    if (session.ordinaryPicture && this.makesOrdinary(session)) return { ok: false, reason: "the television takes no HDR with subtitles" };
     // A stream that carries subtitles keeps them through a change of sound or quality.
     if (session.texts && (session.texts.wanted !== null || session.mode !== "direct")) return { ok: false, reason: "subtitles have to be in the stream" };
     const usual = this.usualDirect(session);
@@ -2651,7 +2666,8 @@ export class PlaybackManager {
     // AVI stores no presentation times. A copied picture without them is never cut into segments, and
     // times made up for it put the B-frames out of order, so it goes through the encoder.
     const timed = !session.info?.container?.toLowerCase().split(",").includes("avi");
-    const copyVideo = !session.copyRejected && timed && fits && (native(caps)
+    const ordinary = session.ordinaryPicture === true && this.makesOrdinary(session);
+    const copyVideo = !session.copyRejected && !ordinary && timed && fits && (native(caps)
       ? (video === "h264" || video === "hevc") && nativeVideoPlayable(session.info?.video, caps)
       : (video === "h264" && caps.h264 !== false) || (video === "hevc" && hevcPlayable(session.info?.video, caps)));
     const audioCapability = COPYABLE_AUDIO[audio];

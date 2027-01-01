@@ -5712,10 +5712,14 @@ test("a conversion of an HLS master maps the chosen rendition, not the first one
 test("a television that refused HDR gets ordinary colours, and nobody else's conversion changes", () => {
   const manager = new PlaybackManager(tmp("ordinary")) as any;
   Object.assign(manager, { mapsColors: true, softwareEncoder: true });
-  const args = (capabilities: object, transfer?: string) => {
-    const session = { id: "s", mode: "transcode", copyRejected: true, quality: null, audioTrack: 0, subtitleTrack: null, offset: 0, capabilities: { h264: true, aac: true, ...capabilities }, stream: { url: "https://cdn.example/film" },
-      info: { container: "matroska", duration: 100, video: { codec: "hevc", width: 3840, height: 2160, transfer }, audio: { codec: "ac3" }, audioTracks: [{ index: 0, codec: "ac3" }], subtitleTracks: [] }, limit: null };
+  const film = (capabilities: object, transfer?: string, more: object = { copyRejected: true }) => {
+    const session = { id: "s", mode: "transcode", ...more, quality: null, audioTrack: 0, subtitleTrack: null, offset: 0, capabilities: { h264: true, aac: true, ...capabilities }, stream: { url: "https://cdn.example/film" },
+      info: { container: "matroska", duration: 100, video: { codec: "hevc", width: 3840, height: 2160, pixelFormat: "yuv420p10le", transfer }, audio: { codec: "ac3" }, audioTracks: [{ index: 0, codec: "ac3" }], subtitleTracks: [] }, limit: null };
     manager.sessions.set("s", session);
+    return session;
+  };
+  const args = (capabilities: object, transfer?: string) => {
+    const session = film(capabilities, transfer);
     return { line: manager.args(session, 0, "/out", false).join(" ") as string, pq: manager.pqPicture("s") as boolean };
   };
   const colours = /-vf scale=-2:min\(1080\\,ih\):out_primaries=bt709:out_transfer=bt709/;
@@ -5726,6 +5730,16 @@ test("a television that refused HDR gets ordinary colours, and nobody else's con
   const other = args({}, "smpte2084");
   assert.doesNotMatch(other.line, /-vf/);
   assert.equal(other.pq, true);
+  manager.ffmpegVersion = "9.1";
+  const asked = (more: object, transfer = "smpte2084", wholeList = true) => {
+    const session = film({ hevc: true, hevc10: true, deepColor: ["hevc"], audioDecode: ["ac3"], containers: ["matroska"], wholeList }, transfer, more);
+    return { copied: manager.plan(session).copyVideo as boolean, offered: manager.describe(session, "/master.m3u8").ordinaryPicture as boolean | undefined };
+  };
+  assert.deepEqual(asked({}), { copied: true, offered: true }, "only offered");
+  assert.deepEqual(asked({ ordinaryPicture: true }), { copied: false, offered: true });
+  assert.deepEqual(asked({ ordinaryPicture: true }, "bt709"), { copied: true, offered: undefined });
+  assert.deepEqual(asked({ ordinaryPicture: true }, "smpte2084", false), { copied: true, offered: undefined });
   manager.mapsColors = false;
+  assert.deepEqual(asked({ ordinaryPicture: true }), { copied: true, offered: undefined }, "a server that cannot do it leaves the film in HDR");
   assert.doesNotMatch(args({ wholeList: true }, "smpte2084").line, /-vf/);
 });

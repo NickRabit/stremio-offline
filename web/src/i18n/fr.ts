@@ -4059,6 +4059,7 @@ export const fr: Catalog = {
   "airplay.connectingHint": "Un téléviseur peut mettre jusqu’à dix secondes.",
   "airplay.continueHere": "Continuer ici",
   "airplay.noSubtitles": "Les sous-titres choisis ne peuvent pas arriver au téléviseur par ce moyen.",
+  "airplay.ordinary": "Ce téléviseur n’accepte pas le HDR avec des sous-titres : le film est envoyé en couleurs normales et en 1080p au plus. Sans sous-titres, il passe en HDR.",
   "airplay.soundStays": "Le son sort encore du téléviseur. Choisissez cet appareil dans la liste pour le récupérer.",
   "airplay.failed": "Le téléviseur n’a pas accepté le film. Il n’atteint peut-être pas le serveur ou ne lit pas ce format.",
   "airplay.setting": "AirPlay vers un téléviseur (essai)",

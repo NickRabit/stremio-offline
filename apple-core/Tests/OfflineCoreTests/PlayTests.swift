@@ -743,6 +743,22 @@ private actor Waits {
         XCTAssertEqual(engine.log.last, "seek 300")
     }
 
+    func testAMoveWhileTheFilmIsPreparedAgainIsNotLostAndAPausedFilmStaysPaused() async {
+        let player = await player(Self.stream(0).with("whole", true))
+        engine.happened(.time(100))
+        player.pause()
+        server.hold("POST /api/playback")
+        let again = Task { await player.retry(sameFile: true, asIs: true) }
+        await settle()
+        player.seek(900)
+        XCTAssertEqual(player.position, 900)
+        server.release("POST /api/playback")
+        await again.value
+        await settle()
+        XCTAssertEqual(engine.log.last, "seek 900")
+        XCTAssertFalse(player.isMeantToPlay)
+    }
+
     func testOffersTheNextEpisodeBeforeTheEnd() async {
         let player = await player(preferences: ["upNextAt": "sec60"])
         var went = 0

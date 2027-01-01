@@ -148,6 +148,7 @@
 "airplay_continue_here": "Pokračovat tady",
 "airplay_failed": "Televize film nepřijala. Možná se nedostane k serveru, nebo tenhle formát neumí.",
 "airplay_no_subtitles": "Vybrané titulky se tudy na televizi nedostanou.",
+"airplay_ordinary": "Tahle televize neumí HDR s titulky, proto jde film v běžných barvách a nejvýš v 1080p. Bez titulků se pošle v HDR.",
 "airplay_other": "Jiná televize přes AirPlay",
 "airplay_other_hint": "Televize bez naší aplikace",
 "airplay_setting": "AirPlay na televizi (na zkoušku)",

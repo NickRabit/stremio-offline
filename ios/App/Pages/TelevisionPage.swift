@@ -197,8 +197,8 @@ private struct TelevisionMenus: View {
         VStack(spacing: 14) {
             let row = low ? AnyLayout(HStackLayout(spacing: 14)) : AnyLayout(VStackLayout(spacing: 14))
             row { menus }
-            if play.lacksSubtitles {
-                Text(texts("airplay_no_subtitles"))
+            if play.lacksSubtitles || play.isOrdinary {
+                Text(texts(play.lacksSubtitles ? "airplay_no_subtitles" : "airplay_ordinary"))
                     .font(Look.font(13, relativeTo: .footnote))
                     .multilineTextAlignment(.center)
                     .foregroundStyle(Shade.muted.color)

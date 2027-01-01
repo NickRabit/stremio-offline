@@ -170,6 +170,8 @@ public final class PlayerModel {
     private var refills = 0
     private var refilledAt = 0.0
     private var starting = false
+    /// A place asked for while the film is being prepared again.
+    private var late: Double?
     private var renewing = false
     private var parked = false
     /// How many times the app left. What was reported before that no longer counts.
@@ -251,7 +253,7 @@ public final class PlayerModel {
         let mine = turn
         moves?.cancel()
         (loading, trouble, position, moving, moves, starting, stranded, steppedFrom, forgotten) = (true, nil, place, place, nil, true, nil, nil, false)
-        (changes, coming) = (nil, nil)
+        (changes, coming, late) = (nil, nil, nil)
         await readAddonSubtitles()
         guard mine == turn, !closed else { return }
         var left = waits[...], made = prepared
@@ -463,6 +465,7 @@ public final class PlayerModel {
         }
         readSubtitles()
         watchSoundOffer()
+        if let place = late { late = nil; seek(place) }
     }
 
     /// A protected film named its tracks. What was playing goes on; else the languages of the account decide.
@@ -489,10 +492,11 @@ public final class PlayerModel {
 
     /// Once more from the place it stopped at. Ids of addon subtitles live only for a while, so they are read again.
     /// `sameFile` keeps the sound by its number, which two sounds of one language need.
-    public func retry(sameFile: Bool = false) async {
+    /// `asIs` leaves a paused film paused.
+    public func retry(sameFile: Bool = false, asIs: Bool = false) async {
         carry()
         if sameFile, descriptor.isObject { carried["audioTrack"] = .number(Double(sound)) }
-        wants = true
+        if !asIs { wants = true }
         (converted, repacked, restartedAt, forced, refills, renewing) = (false, false, nil, false, 0, false)
         forgetAddons()
         let mine = turn
@@ -864,7 +868,8 @@ public final class PlayerModel {
     }
 
     private func go(to place: Double, after: Double) {
-        guard trouble == nil, descriptor.isObject, !starting else { return }
+        guard trouble == nil, descriptor.isObject else { return }
+        if starting { (late, position, moving) = (within(place), within(place), within(place)); return }
         let place = within(place), from = moves == nil ? position : reached
         reached = from
         (position, moving) = (place, place)
@@ -1326,6 +1331,9 @@ public final class PlayerModel {
 
     /// The player did not take the sound, so the server prepares it. A file the second engine has open would only be named to it again.
     private func askSound(_ index: Int, unlessPlayed: Bool = false) async {
+        // The playback on the server is being replaced by another one.
+        while starting, !closed { try? await Task.sleep(for: .milliseconds(100)) }
+        guard !closed, trouble == nil else { return }
         if descriptor["engine"].isTrue {
             descriptor = descriptor.with("audioTrack", .number(Double(index)))
             return await convert(barring: false)

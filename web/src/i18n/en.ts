@@ -4120,6 +4120,7 @@ export const en = {
   "airplay.connectingHint": "A television can take up to ten seconds.",
   "airplay.continueHere": "Continue here",
   "airplay.noSubtitles": "The chosen subtitles cannot get to the television this way.",
+  "airplay.ordinary": "This television takes no HDR with subtitles, so the film is sent in ordinary colours and at most 1080p. Without subtitles it goes in HDR.",
   "airplay.soundStays": "The sound still goes to the television. Pick this device in the list to bring it back.",
   "airplay.failed": "The television did not take the film. It may not reach the server, or it cannot play this format.",
   "airplay.setting": "AirPlay to a television (trial)",

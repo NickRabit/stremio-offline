@@ -4076,6 +4076,7 @@ export const pl: Catalog = {
   "airplay.connectingHint": "Telewizorowi może to zająć do dziesięciu sekund.",
   "airplay.continueHere": "Oglądaj dalej tutaj",
   "airplay.noSubtitles": "Wybrane napisy nie trafią tą drogą na telewizor.",
+  "airplay.ordinary": "Ten telewizor nie obsługuje HDR z napisami, dlatego film jest wysyłany w zwykłych kolorach i najwyżej w 1080p. Bez napisów idzie w HDR.",
   "airplay.soundStays": "Dźwięk nadal idzie do telewizora. Wybierz na liście to urządzenie, aby go przywrócić.",
   "airplay.failed": "Telewizor nie przyjął filmu. Może nie ma połączenia z serwerem albo nie odtwarza tego formatu.",
   "airplay.setting": "AirPlay na telewizor (na próbę)",

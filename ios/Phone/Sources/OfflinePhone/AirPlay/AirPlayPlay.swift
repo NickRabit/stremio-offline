@@ -42,8 +42,15 @@ public final class AirPlayPlay: Identifiable {
     @ObservationIgnored private let output: @MainActor () -> String?
     @ObservationIgnored private let second: Double
     @ObservationIgnored private var televisions: Set<String> = []
+    /// The film is sent in ordinary colours, because this television takes no HDR with subtitles.
+    public private(set) var isOrdinary = false
     /// Televisions without HDR, which take an HDR film only without subtitles. Known until the app ends.
     @ObservationIgnored private static var flat: Set<String> = []
+    /// Those that only may be such, because the film never got ready on them. Known for this film.
+    @ObservationIgnored private var perhapsFlat: Set<String> = []
+    /// The server tried to make an ordinary picture and could not.
+    @ObservationIgnored private var cannotBeOrdinary = false
+    @ObservationIgnored private var receiver: String?
     /// The output the phone had before this screen; nobody chose it here.
     @ObservationIgnored private var found: String?
     @ObservationIgnored private var probing: String?
@@ -168,7 +175,8 @@ public final class AirPlayPlay: Identifiable {
         }
         steady.isHDR = { [weak player] in player?.descriptor["playing"]["hdr"].text != nil }
         steady.wantsTexts = { [weak self] in self?.wanted != nil }
-        steady.refusedTexts = { [weak self] in if let name = self?.airPlayName { Self.flat.insert(name) } }
+        steady.refusedTexts = { [weak self] sure in self?.refusedWithSubtitles(sure: sure) ?? false }
+        (made as? SystemEngine)?.refusedTexts = { [weak steady] in steady?.heardRefusal() ?? false }
         // The server may have forgotten the source while the film stood. Only the page can look an addon's source up again.
         player.renewed = { [weak self] order, _, _ in
             guard film.saved == nil, let path = film.source?["localPath"].text else {
@@ -211,7 +219,12 @@ public final class AirPlayPlay: Identifiable {
         found = airPlayName
         journal.note("INFO", "AirPlay hand-over started")
         player.pause()
+        if wanted != nil, isFlat(airPlayName) {
+            isOrdinary = true
+            player.also["ordinaryPicture"] = true
+        }
         await player.start()
+        isOrdinary = isOrdinary && player.descriptor["ordinaryPicture"].isTrue
         steady.duration = player.duration > 0 ? player.duration : film.duration
         itemChanged(screen.currentItem)
         refreshRoute()
@@ -258,18 +271,63 @@ public final class AirPlayPlay: Identifiable {
         guard let asked = film.texts else { return }
         subtitle = index.flatMap { offered.indices.contains($0) ? $0 : nil }
         wanted = subtitle.map { offered[$0] }
-        player.also = ["texts": asked.with("wanted", wanted.map { .string($0) } ?? .null)]
-        // Chosen by hand, they are tried even where a television stood with them before.
-        steady.textsChanged(refused: subtitle == nil ? nil : false)
+        player.also["texts"] = asked.with("wanted", wanted.map { .string($0) } ?? .null)
+        if fitPicture() { return select() }
+        steady.textsChanged()
         select()
         // The server plays the file as it is, and nothing can be added to that.
         guard subtitle != nil, player.descriptor["mode"].string == "direct" else { return }
-        let plays = player.isMeantToPlay
         step("subtitles")
+        prepareAgain()
+    }
+
+    private func prepareAgain() {
+        steady.willBeReplaced()
         Task {
-            await player.retry(sameFile: true)
-            if !plays, !finishing { player.pause() }
+            await player.retry(sameFile: true, asIs: true)
+            guard isOrdinary, player.trouble != nil, !finishing else { return }
+            leaveOrdinary()
+            await player.retry(sameFile: true, asIs: true)
         }
+    }
+
+    /// The film in HDR without subtitles is better than none.
+    private func leaveOrdinary() {
+        step("no ordinary picture")
+        (cannotBeOrdinary, isOrdinary, steady.textsRefused) = (true, false, true)
+        player.also["ordinaryPicture"] = false
+    }
+
+    private func isFlat(_ name: String?) -> Bool {
+        name.map { Self.flat.contains($0) || perhapsFlat.contains($0) } ?? false
+    }
+
+    /// Another television may take what the last one refused, and the other way round.
+    private func fitReceiver(_ name: String) {
+        if receiver != name { steady.outputChanged() }
+        receiver = name
+        if !fitPicture() { steady.textsChanged(refused: isFlat(name)) }
+    }
+
+    /// True when the film is opened in another way.
+    @discardableResult
+    func refusedWithSubtitles(sure: Bool = true) -> Bool {
+        guard let name = airPlayName else { return false }
+        if sure { Self.flat.insert(name) } else { perhapsFlat.insert(name) }
+        return fitPicture()
+    }
+
+    /// Asks the server for the picture this television can show with the chosen subtitles. True when that is another one than now.
+    private func fitPicture() -> Bool {
+        guard player.descriptor["ordinaryPicture"].isTrue, !cannotBeOrdinary else { return false }
+        let ordinary = wanted != nil && isFlat(airPlayName)
+        guard ordinary != isOrdinary else { return false }
+        steady.textsRefused = isFlat(airPlayName)
+        isOrdinary = ordinary
+        player.also["ordinaryPicture"] = .bool(ordinary)
+        step(ordinary ? "ordinary picture" : "HDR picture")
+        prepareAgain()
+        return true
     }
 
     /// Shows the chosen subtitles in the film that is open.
@@ -348,6 +406,7 @@ public final class AirPlayPlay: Identifiable {
 
     public func retry() async {
         failed = false
+        if isOrdinary { leaveOrdinary() }
         step("retry")
         await player.retry(sameFile: true)
         guard !finishing, !screen.isExternalPlaybackActive, stage == .choosing else { return }
@@ -435,6 +494,7 @@ public final class AirPlayPlay: Identifiable {
         television = name
         if name == nil, stage == .playing, departure != nil, !held { return hold() }
         if name == nil, stage == .sound, answer == nil { return finalize() }
+        if started, !finishing, stage == .playing, let name, name != receiver { fitReceiver(name) }
         guard started, !finishing, stage == .choosing else { return }
         if name != found { found = nil }
         guard let name else {
@@ -459,7 +519,7 @@ public final class AirPlayPlay: Identifiable {
         // Nobody asked here for the output the phone already had, so it is tried without a sound.
         screen.isMuted = name == found
         connecting = name == found ? nil : name
-        steady.textsChanged(refused: Self.flat.contains(name))
+        fitReceiver(name)
         let from = player.position
         if probedAt == nil { probedAt = from }
         player.resume()
@@ -522,6 +582,8 @@ public final class AirPlayPlay: Identifiable {
     }
 
     private func step(_ what: String) {
+        // A finger on the time line asks for dozens of places.
+        if what.hasPrefix("move "), steps.last?.contains(" move ") == true { steps.removeLast() }
         guard steps.count < 60 else { return }
         steps.append(String(format: "%.1f ", ProcessInfo.processInfo.systemUptime - began) + what)
     }

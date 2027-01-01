@@ -23,9 +23,11 @@ public final class SteadyEngine: Engine {
     var isHDR: () -> Bool = { false }
     /// Whether anybody wants to read them.
     var wantsTexts: () -> Bool = { true }
-    /// The television would not show the film until its subtitles were left out.
-    var refusedTexts: () -> Void = {}
-    private var textsRefused = false
+    /// The television does not show the film with subtitles; `sure` when it had the film ready. True when somebody else opens it another way.
+    var refusedTexts: (_ sure: Bool) -> Bool = { _ in false }
+    var textsRefused = false
+    /// Another stream is being prepared, so what happens to this one does not matter any more.
+    private var replaced = false
     private var stood: (place: Double, since: Double, ready: Double?)?
     /// What the player really got, where that is not the address itself.
     private var opened: URL?
@@ -89,6 +91,7 @@ public final class SteadyEngine: Engine {
         stuck = StuckWatch()
         move = nil
         stood = nil
+        replaced = false
         clearSoundReturn()
         let local = file(url)
         tells("open \(url.pathExtension == "m3u8" ? "list" : "file") \(Int(at))")
@@ -204,6 +207,7 @@ public final class SteadyEngine: Engine {
 
     /// True when this failure was taken over by a reopening.
     private func recover(_ event: EngineEvent) -> Bool {
+        if replaced, event == .unreadable || event == .lost { return true }
         guard event == .unreadable || event == .lost, recovery == nil, reopenings < 3 else { return false }
         let now = clock()
         let recent = now - openedAt < 20 || connectedAt.map { now - $0 < 20 } == true
@@ -237,6 +241,27 @@ public final class SteadyEngine: Engine {
         isHDR() && (textsRefused || !wantsTexts()) ? SystemEngine.withoutTexts(address) ?? address : address
     }
 
+    /// Nothing is opened again until the next film comes.
+    func willBeReplaced() {
+        replaced = true
+        recovery?.cancel()
+        recovery = nil
+    }
+
+    /// Another output took the film, so what the last one did with it says nothing.
+    func outputChanged() {
+        if stood?.since != .infinity { stood = nil }
+    }
+
+    /// Apple's player refused the list aloud. True when the film is opened another way.
+    func heardRefusal() -> Bool {
+        guard isAway, isHDR(), let address, let bare = SystemEngine.withoutTexts(address) else { return false }
+        tells("refused with subtitles, said so")
+        if refusedTexts(true) { return true }
+        (textsRefused, opened) = (true, bare)
+        return false
+    }
+
     /// Other subtitles were chosen, or another television. Opens the film again where that changes the list.
     func textsChanged(refused: Bool? = nil) {
         if let refused { textsRefused = refused }
@@ -264,11 +289,11 @@ public final class SteadyEngine: Engine {
 
     /// First without the subtitles, whose list has to name HDR. Then the server makes an ordinary picture of it.
     private func takeRefusal() {
+        let sure = stood?.ready != nil
         stood = nil
         if let address, let bare = SystemEngine.withoutTexts(address), opened != bare {
             tells("refused with subtitles")
-            refusedTexts()
-            textsChanged(refused: true)
+            if !refusedTexts(sure) { textsChanged(refused: true) }
         } else {
             tells("refused in HDR")
             happened(.unreadable)
@@ -328,6 +353,7 @@ public final class SteadyEngine: Engine {
             while !Task.isCancelled {
                 await wait(1)
                 guard !Task.isCancelled, !closed, opening == mine else { return }
+                if replaced { continue }
                 if looksRefused() {
                     takeRefusal()
                     continue

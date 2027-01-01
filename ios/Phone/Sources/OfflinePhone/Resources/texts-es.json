@@ -142,6 +142,7 @@
 "airplay_continue_here": "Seguir aquí",
 "airplay_failed": "El televisor no aceptó la película. Puede que no llegue al servidor o que no reproduzca este formato.",
 "airplay_no_subtitles": "Los subtítulos elegidos no pueden llegar al televisor por esta vía.",
+"airplay_ordinary": "Este televisor no admite HDR con subtítulos, así que la película se envía en colores normales y como máximo en 1080p. Sin subtítulos va en HDR.",
 "airplay_other": "Otro televisor por AirPlay",
 "airplay_other_hint": "Un televisor sin nuestra aplicación",
 "airplay_setting": "AirPlay a un televisor (prueba)",

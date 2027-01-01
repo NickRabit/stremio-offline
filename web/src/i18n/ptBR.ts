@@ -4059,6 +4059,7 @@ export const ptBR: Catalog = {
   "airplay.connectingHint": "Uma TV pode levar até dez segundos.",
   "airplay.continueHere": "Continuar aqui",
   "airplay.noSubtitles": "As legendas escolhidas não chegam à TV por este caminho.",
+  "airplay.ordinary": "Esta TV não aceita HDR com legendas, por isso o filme vai em cores normais e no máximo em 1080p. Sem legendas, ele vai em HDR.",
   "airplay.soundStays": "O som ainda sai pela TV. Escolha este dispositivo na lista para trazê-lo de volta.",
   "airplay.failed": "A TV não aceitou o filme. Talvez ela não alcance o servidor ou não reproduza este formato.",
   "airplay.setting": "AirPlay para uma TV (teste)",
