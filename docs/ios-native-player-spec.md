@@ -130,7 +130,7 @@ a seek is pending. Turning the switch off restores WebKit on the next open.
    no progress reset. Fail both routes and check that retries stop.
 
 Repeat on an iPad in split view. Check large text and VoiceOver. Compare PiP,
-AirPlay, lock-screen controls, background audio and return to fullscreen with
+lock-screen controls, background audio and return to fullscreen with
 WebKit. Record any missing behaviour before offering the trial outside test builds.
 
 ### Automated checks for the first PRs
@@ -170,6 +170,68 @@ the comparison on a second day. Expand only if a reproducible failure disappears
 or the same metric improves beyond run-to-run variation on both days without a
 repeatable regression elsewhere. If results are mixed, keep WebKit as default
 and publish the measurements and the switch-off procedure.
+
+## AirPlay video from iPhone and iPad
+
+After local playback passes, add AirPlay to the native trial. The viewer should
+be able to send a film to a TV, control it from the phone and bring it back
+without opening it again. Screen mirroring and audio alone do not pass this test.
+
+The [iOS shell](../ios/App/Pages/WebPage.swift) allows AirPlay, but
+[Player.tsx](../web/src/Player.tsx) explicitly disables remote playback.
+[Playback and seeking regressed](playback.md#remote-playback) when it was enabled.
+Keep those WebKit restrictions in place. The first-build exclusion for an
+existing external session still applies. Start the trial on the device and
+let the viewer choose a TV during playback.
+
+### Controls and recovery
+
+- Put Apple's [route picker](https://developer.apple.com/documentation/avkit/avroutepickerview)
+  beside the fullscreen control for eligible native video. Make it accessible
+  in both orientations. Cancelling leaves playback untouched.
+- Show the active output separately from the engine. Confirm TV playback from
+  [AVPlayer state](https://developer.apple.com/documentation/avfoundation/avplayer/isexternalplaybackactive),
+  not from a tap. Reflect changes made in Control Center. Never label an
+  audio-only connection as video on the TV.
+- Keep one playback session and one progress writer. Pause, resume and seek
+  from the phone. Returning to the device keeps the confirmed position and
+  pause state. On unexpected disconnect, pause locally and offer Resume.
+  Do not start a second player while the receiver still owns playback.
+- If the receiver refuses a file, explain why when known and keep local
+  playback available. Stop external playback on close, logout or account
+  change. Ignore late events from a previous film.
+
+### Sources and release checks
+
+Start with the same downloaded MP4. Test with Wi-Fi on and the app server
+unreachable. Verify the TV actually receives video and sound without fetching
+the original again. Never publish a local file server or send the receiver
+a device path, custom scheme or loopback URL. If the system cannot deliver
+that file, record the limitation and keep that route disabled.
+
+When online MP4 and HLS arrive, test them separately on a receiver that can
+reach the server. Review the existing [receiver grants](../server/src/airplay-access.ts)
+for any receiver fetch. Require scoped, expiring access and verify revocation
+on close. Never forward account cookies or log grant URLs. Keep protected
+sources, parties and the local MKV relay out of this trial. Verify selected
+audio and subtitles on the TV itself before enabling multi-track sources.
+
+On a physical iPhone and iPad paired with an Apple TV, repeat the following
+with a second AirPlay TV when available. Record sender and receiver models,
+OS versions and results per source.
+
+1. Cancel the picker, then connect while playing. Check picture, lip sync,
+   phone controls and a single audio output. Lock and unlock the phone.
+2. Pause, seek forward and back rapidly, then resume. Verify the last target
+   within two seconds, no spontaneous resume and no jump to the beginning.
+3. Return to the device once paused and once playing. Repeat three round trips.
+   Close and reopen the film. Check one resume position and no lingering audio.
+4. Disconnect Wi-Fi, turn off the receiver and change output in Control Center
+   in separate runs. Verify recovery without a retry loop. Test a rejected
+   connection and an expired online grant.
+5. Automate cancel, route loss, stale events and close during connection with
+   a fake route observer. Keep the hardware checks for actual video delivery.
+   Disable AirPlay independently of local native playback if these checks fail.
 
 ## Later work, each behind its own checks
 
