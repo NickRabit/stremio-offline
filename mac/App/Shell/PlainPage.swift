@@ -1,7 +1,9 @@
 import AppKit
 import CryptoKit
+import OfflineCore
 import OfflineMac
 import OfflinePhone
+import SwiftUI
 import WebKit
 
 /// The page of a server as a browser shows it, with its own sign-in: the server on this Mac, or one behind the sign-in of a network.
@@ -27,6 +29,9 @@ final class PlainPage: NSObject {
     private var left: CheckedContinuation<Void, Never>?
     private var leaving: Task<Void, Never>?
     private var files: FilesBridge?
+    private var television: (play: AirPlayPlay, view: NSView)?
+    /// What the web's own sign-in in this page is asked with by the app itself.
+    private static let web = Web(agent: "StremioOfflineMacServer/\(Parts.version)")
 
     init(_ place: Place, shell: Shell, arrived: @escaping () -> Void = {}) {
         (self.place, self.shell, self.arrived) = (place, shell, arrived)
@@ -48,7 +53,7 @@ final class PlainPage: NSObject {
                 """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
         configuration.userContentController.addUserScript(WKUserScript(
-            source: "if (location.origin === \"\(place.origin)\") window.stremioOfflineApp = { files: \(FilesBridge.skills) };",
+            source: "if (location.origin === \"\(place.origin)\") window.stremioOfflineApp = { airPlay: \(place.isThisMac), files: \(FilesBridge.skills) };",
             injectionTime: .atDocumentStart, forMainFrameOnly: true))
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init()
@@ -56,7 +61,17 @@ final class PlainPage: NSObject {
                                 cookies: { [weak self] in await self?.cookies() ?? [] })
         self.files = files
         configuration.userContentController.addScriptMessageHandler(files, contentWorld: .page, name: FilesBridge.name)
-        if place.isThisMac { configuration.userContentController.addScriptMessageHandler(FolderAsked(self), contentWorld: .page, name: "pickFolder") }
+        if place.isThisMac {
+            configuration.userContentController.addScriptMessageHandler(FolderAsked(self), contentWorld: .page, name: "pickFolder")
+            // A television could not get through the sign-in of a network, so only this Mac's own films go to one.
+            configuration.userContentController.addScriptMessageHandler(AirPlayBridge(
+                trusts: { [weak self] in self?.trusts($0) == true },
+                busy: { [weak self] in self?.television != nil },
+                stops: { [weak self] in await self?.stopsUnshared($0) },
+                make: { [weak self] in await self?.handOver($0) },
+                show: { [weak self] in self?.showTelevision($0) == true },
+                hide: { [weak self] in self?.hideTelevision($0) }), contentWorld: .page, name: AirPlayBridge.name)
+        }
         configuration.userContentController.addUserScript(WKUserScript(source: Self.whoIsHere, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
         configuration.userContentController.add(ChildTold(self), contentWorld: .defaultClient, name: "child")
         webView.navigationDelegate = self
@@ -83,13 +98,66 @@ final class PlainPage: NSObject {
     }
 
     func close() {
+        closeTelevision()
         files?.close()
         settle(false)
+    }
+
+    // MARK: a film on a television
+
+    /// The television fetches the film itself, and the server answers others only when it is shared.
+    private func stopsUnshared(_ film: AirPlayFilm) async -> JSON? {
+        guard shell?.televisionOrigin == nil else { return nil }
+        let words = Texts(DeskWords.locale)
+        // Only an adult changes what the server lets in.
+        let opens = shell?.childLocked == false
+        let answer = await Dialogs.ask(words("airplay_share_needed"), detail: words("airplay_share_needed_text"),
+                                       buttons: (opens ? [DeskWords.text("menu.settings")] : []) + [words("airplay_continue_here")], over: webView.window)
+        if opens, answer == .alertFirstButtonReturn { shell?.openSettings() }
+        return film.untouched
+    }
+
+    private func handOver(_ film: AirPlayFilm) async -> AirPlayPlay? {
+        guard let origin = shell?.televisionOrigin, let address = Address(origin), let host = URL(string: origin)?.host() else { return nil }
+        let client = Client(address, transport: Self.web, device: DeviceChoices(model: "Mac"))
+        client.adopt(webCookies: await cookies().compactMap {
+            HTTPCookie(properties: [.name: $0.name, .value: $0.value, .domain: host, .path: "/"])
+        })
+        let preferences = (try? await client.settings()).map { Preferences(answer: $0) } ?? Preferences()
+        return AirPlayPlay(film, client: client, store: nil, pocketServer: nil, preferences: preferences, texts: Texts(preferences.language ?? DeskWords.locale))
+    }
+
+    private func showTelevision(_ play: AirPlayPlay) -> Bool {
+        guard television == nil, leaving == nil else { return false }
+        let view = NSHostingView(rootView: HandedOver(play: play, texts: play.texts))
+        view.sizingOptions = []
+        view.frame = webView.bounds
+        view.autoresizingMask = [.width, .height]
+        webView.addSubview(view)
+        webView.window?.makeFirstResponder(view)
+        television = (play, view)
+        return true
+    }
+
+    private func hideTelevision(_ play: AirPlayPlay) {
+        guard let television, television.play.id == play.id else { return }
+        self.television = nil
+        television.view.removeFromSuperview()
+        webView.window?.makeFirstResponder(webView)
+    }
+
+    /// The task ends once the server knows where the film stopped.
+    @discardableResult
+    private func closeTelevision() -> Task<Void, Never>? {
+        guard let play = television?.play else { return nil }
+        hideTelevision(play)
+        return Task { await play.close() }
     }
 
     /// An empty page in its place makes the page end its session properly.
     func retire() async {
         guard let blank = URL(string: "about:blank"), result == true else { return }
+        await closeTelevision()?.value
         // Asked for twice when the window is closed in the middle of a change of server.
         let leaving = leaving ?? Task {
             await withCheckedContinuation { continuation in
@@ -201,7 +269,10 @@ extension PlainPage: WKNavigationDelegate {
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { SavedFiles.shared.take(download, over: webView.window) }
 
     /// Another page knows nothing of the film the last one had open.
-    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { files?.close() }
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        closeTelevision()
+        files?.close()
+    }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if leaving != nil { return gone() }
@@ -213,6 +284,7 @@ extension PlainPage: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed(error) }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { failed(error) }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        closeTelevision()
         files?.close()
         webView.reload()
     }

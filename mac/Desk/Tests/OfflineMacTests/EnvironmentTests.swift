@@ -77,6 +77,12 @@ final class EnvironmentTests: XCTestCase {
         )
     }
 
+    func testATelevisionIsGivenTheAddressOfTheHomeNetwork() {
+        let found = [("utun4", "10.8.0.2"), ("bridge100", "192.168.64.1"), ("en10", "192.168.1.50"), ("en5", "169.254.9.9"), ("en1", "192.168.1.41")]
+        XCTAssertEqual(LocalServer.homeAddress(interfaces: found.map { (name: $0.0, address: $0.1) }, port: 8091), "http://192.168.1.41:8091")
+        XCTAssertNil(LocalServer.homeAddress(interfaces: [(name: "utun4", address: "10.8.0.2")], port: 8091))
+    }
+
     func testRememberedPortAndLoopbackProbe() async throws {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

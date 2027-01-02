@@ -256,6 +256,11 @@ public final class LocalServer {
     }
 
     private func startBackend(_ context: StartupContext) async throws -> Connection {
+        // The server of an app that was killed is still finishing its writing, and holds the port.
+        for _ in 0..<80 where instanceLock == nil && !context.isInterrupted && InstanceLock.isServerLeft(options.userData) {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        if let interrupted = context.interrupted { throw interrupted }
         let settings = LocalSettings.read(options.userData)
         if settings.publish {
             if await options.loopbackTaken(settings.publishPort) {
@@ -303,14 +308,6 @@ public final class LocalServer {
         environment[MediaKey.fileEnvironment] = keyFile
         if let oneShot {
             for (key, value) in oneShot { environment[key] = value }
-        }
-        if let interrupted = context.interrupted {
-            launchedWith = nil
-            throw interrupted
-        }
-        // The server of an app that was killed is still finishing its writing.
-        for _ in 0..<80 where instanceLock == nil && !context.isInterrupted && InstanceLock.isServerLeft(options.userData) {
-            try? await Task.sleep(for: .milliseconds(100))
         }
         if let interrupted = context.interrupted {
             launchedWith = nil
@@ -708,6 +705,16 @@ extension LocalServer {
         return addresses
     }
 
+    /// Where a television in the home reaches the server at this port. It is given one address only, so that of a VPN or of a
+    /// virtual machine will not do. Nothing without a network.
+    public static func homeAddress(port: Int) -> String? { homeAddress(interfaces: networkInterfaces(), port: port) }
+
+    public static func homeAddress(interfaces: [(name: String, address: String)], port: Int) -> String? {
+        interfaces.filter { $0.name.hasPrefix("en") && !$0.address.hasPrefix("169.254.") }
+            .min { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            .map { "http://\($0.address):\(port)" }
+    }
+
     public static func lanAddresses(port: Int, names: [String]) -> [String] {
         lanAddresses(interfaces: systemInterfaces(), port: port, names: names)
     }
@@ -763,17 +770,23 @@ extension LocalServer {
     }
 
     private static func systemInterfaces() -> [String: [LANInterface]] {
-        var result: [String: [LANInterface]] = [:]
+        Dictionary(grouping: networkInterfaces(loopback: true), by: \.name).mapValues { found in
+            found.map { LANInterface(address: $0.address, isIPv4: true, isLoopback: $0.loopback) }
+        }
+    }
+
+    private static func networkInterfaces() -> [(name: String, address: String)] {
+        networkInterfaces(loopback: false).map { ($0.name, $0.address) }
+    }
+
+    private static func networkInterfaces(loopback wanted: Bool) -> [(name: String, address: String, loopback: Bool)] {
+        var result: [(name: String, address: String, loopback: Bool)] = []
         var head: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&head) == 0 else { return result }
         defer { freeifaddrs(head) }
         var current = head
-        var index = 0
         while let interface = current {
-            defer {
-                current = interface.pointee.ifa_next
-                index += 1
-            }
+            defer { current = interface.pointee.ifa_next }
             guard let address = interface.pointee.ifa_addr,
                   address.pointee.sa_family == UInt8(AF_INET) else { continue }
             var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
@@ -786,11 +799,9 @@ extension LocalServer {
                 0,
                 NI_NUMERICHOST
             ) == 0 else { continue }
-            let name = String(cString: host)
             let loopback = interface.pointee.ifa_flags & UInt32(IFF_LOOPBACK) != 0
-            result["\(index)", default: []].append(
-                LANInterface(address: name, isIPv4: true, isLoopback: loopback)
-            )
+            if loopback, !wanted { continue }
+            result.append((String(cString: interface.pointee.ifa_name), String(cString: host), loopback))
         }
         return result
     }

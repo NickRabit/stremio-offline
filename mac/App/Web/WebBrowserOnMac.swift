@@ -31,12 +31,15 @@ extension WebBrowser {
 struct WebSurface: NSViewRepresentable {
     let browser: WebBrowser
     let shown: Bool
+    /// Something of the app lies over the page and hears the keys.
+    let covered: Bool
 
     func makeNSView(context: Context) -> WKWebView { browser.webView }
 
     func updateNSView(_ webView: WKWebView, context: Context) {
-        webView.setAccessibilityHidden(!shown)
-        guard shown, webView.window?.firstResponder === webView.window else { return }
+        webView.setAccessibilityHidden(!shown || covered)
+        if covered, let window = webView.window, let holder = window.firstResponder as? NSView, holder.isDescendant(of: webView) { window.makeFirstResponder(nil) }
+        guard shown, !covered, webView.window?.firstResponder === webView.window else { return }
         webView.window?.makeFirstResponder(webView)
     }
 }

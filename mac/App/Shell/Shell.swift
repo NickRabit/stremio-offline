@@ -164,6 +164,11 @@ final class Shell {
     private var place: Target? { child ? childAt ?? state.connection?.target : state.connection?.target }
     func mayConnect(_ target: Target) -> Bool { !child || target == place }
     private var failedAt: Target? { if case .error(let target, _, _, _, _) = state.screen { target } else { nil } }
+    /// Where a television reaches the server on this Mac, when it is shared with the home.
+    var televisionOrigin: String? {
+        guard let running, running.published, let port = URL(string: running.origin)?.port else { return nil }
+        return LocalServer.homeAddress(port: port)
+    }
     var localInUse: Bool { state.chosen == .local || state.connection?.target == .local }
 
     func push() {

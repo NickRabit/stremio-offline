@@ -150,8 +150,18 @@ final class WebBrowser: NSObject, ObservableObject {
                                       cookies: { [weak self] in self?.cookiesForMedia() ?? [] })
             configuration.userContentController.addScriptMessageHandler(filesBridge!, contentWorld: .page, name: FilesBridge.name)
         }
-        airPlayBridge = AirPlayBridge(owner: self, pocketServer: device)
-        configuration.userContentController.addScriptMessageHandler(airPlayBridge!, contentWorld: .page, name: "stremioAirPlay")
+        airPlayBridge = AirPlayBridge(
+            trusts: { [weak self] in self?.trusts($0) == true },
+            busy: { [weak self] in self?.television != nil },
+            make: { [weak self] film in
+                guard let self else { return nil }
+                let session = self.session, keeper = session.keeper
+                return AirPlayPlay(film, client: session.client, store: keeper?.store, pocketServer: device, preferences: session.preferences,
+                                   texts: session.texts, report: { await keeper?.report() })
+            },
+            show: { [weak self] in self?.showTelevision($0) == true },
+            hide: { [weak self] in self?.hideTelevision($0) })
+        configuration.userContentController.addScriptMessageHandler(airPlayBridge!, contentWorld: .page, name: AirPlayBridge.name)
         // The page offers only what the app says it can do.
         configuration.userContentController.addUserScript(
             WKUserScript(source: "window.stremioOfflineApp = { changesServer: true, airPlay: true, files: \(FilesBridge.skills) };", injectionTime: .atDocumentStart, forMainFrameOnly: true))
@@ -290,20 +300,22 @@ final class WebBrowser: NSObject, ObservableObject {
         await clearStore()
     }
 
-    fileprivate func showTelevision(_ play: AirPlayPlay) -> Bool {
+    private func showTelevision(_ play: AirPlayPlay) -> Bool {
         guard television == nil else { return false }
         television = play
         return true
     }
 
-    fileprivate func hideTelevision(_ play: AirPlayPlay) {
+    private func hideTelevision(_ play: AirPlayPlay) {
         if television?.id == play.id { television = nil }
     }
 
-    func closeTelevision() {
-        guard let play = television else { return }
+    /// The task ends once the server knows where the film stopped.
+    @discardableResult
+    func closeTelevision() -> Task<Void, Never>? {
+        guard let play = television else { return nil }
         television = nil
-        Task { await play.close() }
+        return Task { await play.close() }
     }
 
     private func prepare(initialQuery: String? = nil) async {
@@ -1018,36 +1030,42 @@ final class FilesBridge: NSObject, WKScriptMessageHandlerWithReply {
 }
 
 /// Answers the web's AirPlay questions and keeps one hand-over until the viewer comes back.
-private final class AirPlayBridge: NSObject, WKScriptMessageHandlerWithReply {
-    weak var owner: WebBrowser?
-    let pocketServer: PocketServer?
+@MainActor
+final class AirPlayBridge: NSObject, WKScriptMessageHandlerWithReply {
+    nonisolated static let name = "stremioAirPlay"
+    private static let key = "airplay"
 
-    init(owner: WebBrowser, pocketServer: PocketServer?) {
-        (self.owner, self.pocketServer) = (owner, pocketServer)
+    private let trusts: (WKScriptMessage) -> Bool
+    private let busy: () -> Bool
+    /// Asked before the film is made. An answer goes back to the page as it is, and nothing is handed over.
+    private let stops: (AirPlayFilm) async -> JSON?
+    private let make: (AirPlayFilm) async -> AirPlayPlay?
+    private let show: (AirPlayPlay) -> Bool
+    private let hide: (AirPlayPlay) -> Void
+
+    init(trusts: @escaping (WKScriptMessage) -> Bool, busy: @escaping () -> Bool, stops: @escaping (AirPlayFilm) async -> JSON? = { _ in nil },
+         make: @escaping (AirPlayFilm) async -> AirPlayPlay?, show: @escaping (AirPlayPlay) -> Bool, hide: @escaping (AirPlayPlay) -> Void) {
+        (self.trusts, self.busy, self.stops, self.make, self.show, self.hide) = (trusts, busy, stops, make, show, hide)
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) async -> (Any?, String?) {
-        guard let owner, owner.trusts(message) else { return (nil, "refused") }
+        guard trusts(message) else { return (nil, "refused") }
         let said = JSON(message.body)
         let defaults = UserDefaults.standard
-        if said["ask"].isTrue { return (["on": defaults.bool(forKey: "airplay")], nil) }
+        if said["ask"].isTrue { return (["on": defaults.bool(forKey: Self.key)], nil) }
         if let allow = said["allow"].bool {
-            defaults.set(allow, forKey: "airplay")
+            defaults.set(allow, forKey: Self.key)
             return (["on": allow], nil)
         }
-        guard defaults.bool(forKey: "airplay") else { return (nil, "off") }
+        guard defaults.bool(forKey: Self.key) else { return (nil, "off") }
         guard let film = AirPlayFilm(said["film"]) else { return (nil, "not a film of this app") }
-        guard owner.television == nil else { return (nil, "busy") }
-        let keeper = owner.session.keeper
-        let report: @MainActor () async -> Void = { await keeper?.report() }
-        guard let play = AirPlayPlay(film, client: owner.session.client, store: keeper?.store,
-                                     pocketServer: pocketServer, preferences: owner.session.preferences,
-                                     texts: owner.session.texts, report: report),
-              owner.showTelevision(play) else { return (nil, "not a film of this app") }
+        guard !busy() else { return (nil, "busy") }
+        if let answer = await stops(film) { return (answer.raw, nil) }
+        guard let play = await make(film), show(play) else { return (nil, "not a film of this app") }
         // The viewer may go back before the film is prepared.
         Task { await play.start() }
         let answer = await play.done()
-        owner.hideTelevision(play)
+        hide(play)
         return (answer.raw, nil)
     }
 }

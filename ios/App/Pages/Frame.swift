@@ -142,7 +142,7 @@ struct InsideFrame: View {
             get: { shown ? browser.television : nil },
             set: { _ in }
         )) { play in
-            TelevisionPage(play: play, session: session)
+            TelevisionPage(play: play, texts: session.texts)
         }
     }
 

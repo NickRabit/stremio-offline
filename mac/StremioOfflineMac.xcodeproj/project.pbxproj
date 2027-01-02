@@ -28,6 +28,8 @@
 		C1000000000000000000020E /* SecondFactorPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1000000000000000000010E /* SecondFactorPage.swift */; };
 		C1000000000000000000020F /* SignInPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1000000000000000000010F /* SignInPage.swift */; };
 		C10000000000000000000210 /* WebPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000110 /* WebPage.swift */; };
+		C10000000000000000000211 /* TelevisionPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000111 /* TelevisionPage.swift */; };
+		C10000000000000000000212 /* PlayingNow.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000112 /* PlayingNow.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -48,6 +50,8 @@
 		C1000000000000000000010D /* ProfilesPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ProfilesPage.swift; path = ../ios/App/Pages/ProfilesPage.swift; sourceTree = SOURCE_ROOT; };
 		C1000000000000000000010E /* SecondFactorPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SecondFactorPage.swift; path = ../ios/App/Pages/SecondFactorPage.swift; sourceTree = SOURCE_ROOT; };
 		C1000000000000000000010F /* SignInPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SignInPage.swift; path = ../ios/App/Pages/SignInPage.swift; sourceTree = SOURCE_ROOT; };
+		C10000000000000000000111 /* TelevisionPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TelevisionPage.swift; path = ../ios/App/Pages/TelevisionPage.swift; sourceTree = SOURCE_ROOT; };
+		C10000000000000000000112 /* PlayingNow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PlayingNow.swift; path = ../ios/App/Base/PlayingNow.swift; sourceTree = SOURCE_ROOT; };
 		C10000000000000000000110 /* WebPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = WebPage.swift; path = ../ios/App/Pages/WebPage.swift; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
@@ -111,6 +115,8 @@
 				C1000000000000000000010E /* SecondFactorPage.swift */,
 				C1000000000000000000010F /* SignInPage.swift */,
 				C10000000000000000000110 /* WebPage.swift */,
+				C10000000000000000000112 /* PlayingNow.swift */,
+				C10000000000000000000111 /* TelevisionPage.swift */,
 			);
 			name = "Shared with the phone";
 			sourceTree = "<group>";
@@ -238,6 +244,8 @@
 				C1000000000000000000020E /* SecondFactorPage.swift in Sources */,
 				C1000000000000000000020F /* SignInPage.swift in Sources */,
 				C10000000000000000000210 /* WebPage.swift in Sources */,
+				C10000000000000000000212 /* PlayingNow.swift in Sources */,
+				C10000000000000000000211 /* TelevisionPage.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -292,7 +300,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.9.94;
+				MARKETING_VERSION = 0.9.97;
 				PRODUCT_BUNDLE_IDENTIFIER = cz.stremiooffline.mac.preview;
 				PRODUCT_MODULE_NAME = StremioOfflineMac;
 				PRODUCT_NAME = "Stremio Offline Preview";
@@ -316,7 +324,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.9.94;
+				MARKETING_VERSION = 0.9.97;
 				PRODUCT_BUNDLE_IDENTIFIER = cz.stremiooffline.mac.preview;
 				PRODUCT_MODULE_NAME = StremioOfflineMac;
 				PRODUCT_NAME = "Stremio Offline Preview";

@@ -5,7 +5,7 @@ import Foundation
 final class Awake {
     static let shared = Awake()
 
-    enum Reason: Hashable { case server, pocket }
+    enum Reason: Hashable { case server, pocket, television }
 
     private var reasons: Set<Reason> = []
     private var system: NSObjectProtocol?

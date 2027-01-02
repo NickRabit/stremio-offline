@@ -139,7 +139,10 @@ final class MainWindow: NSObject, NSWindowDelegate {
     func retirePage() async {
         switch page {
         case .plain(let plain): await plain.retire()
-        case .remote(_, _, let shown): if let view = shown.browser?.webView { await PlainPage.sayGoodbye(view) }
+        case .remote(_, _, let shown):
+            guard let browser = shown.browser else { return }
+            await browser.closeTelevision()?.value
+            await PlainPage.sayGoodbye(browser.webView)
         case nil: break
         }
     }

@@ -43,6 +43,8 @@ The preview covers steps 1, 2 and 4 of the [order of work](#order-of-work), exce
   4K HEVC took about 13 % of one processor core, so the picture is decoded in hardware. A smaller picture from the server was
   encoded with VideoToolbox.
 - **Play on TV** and **Watch together** from the page of the server on this Mac, with a pretend TV and a second viewer.
+- **AirPlay** up to the television, with a pretend one: the button in the player, Apple's list, a film that nobody takes, and the way
+  back to the same place. See [AirPlay in the Mac app](airplay-spec.md#the-mac-app).
 - Full screen, **Reset this Mac**, and everything that leads to another server locked for a child account.
 
 **Decided while building**
@@ -59,9 +61,9 @@ The preview covers steps 1, 2 and 4 of the [order of work](#order-of-work), exce
 | Signing | Even a build for oneself has to be signed, because the sign-in lies in the keychain |
 
 **Missing:** looking for updates and installing them, notarising and a disk image, taking over the data of the Electron app,
-the choice of a system FFmpeg, AirPlay of the picture.
+the choice of a system FFmpeg.
 
-**Not tried:** a real NAS, Cloudflare Access, sharing with the home network, sleep and wake, a second display, battery over a whole
+**Not tried:** a real television over AirPlay, a real NAS, Cloudflare Access, sharing with the home network, sleep and wake, a second display, battery over a whole
 film, HDR, direct playback on the page of a server behind Cloudflare Access, protected films, styled subtitles without the server, opening at login, and a Mac other than that one. The comparison with Electron that the
 [trial](#order-of-work) asks for was only begun: a 4K film started in 0.47 s and dropped no frames in 45 s.
 
@@ -71,7 +73,7 @@ film, HDR, direct playback on the page of a server behind Cloudflare Access, pro
 | --- | --- |
 | Films for a trip from a server elsewhere | Electron has only **Save to this device**: a plain file that cannot be resumed and has no page, no position and no next episode |
 | A smaller download | The 0.9.68 disk image is 165 MB. A native one is estimated at 60 to 70 MB ([below](#download-size)) |
-| Apple's own decoding, HDR and picture in picture | The same engine as Safari, so what is fixed for Safari and the iPhone helps here too. AirPlay becomes possible, but not by itself: the web's player has it [switched off everywhere](playback.md#remote-playback), and the app for iPhone and iPad [hands the film to Apple's player](airplay-spec.md) |
+| Apple's own decoding, HDR and picture in picture | The same engine as Safari, so what is fixed for Safari and the iPhone helps here too. AirPlay does not come by itself: the web's player has it [switched off everywhere](playback.md#remote-playback), so the app [hands the film to Apple's player](airplay-spec.md#the-mac-app), as on the iPhone |
 | MKV without conversion, later | [AetherEngine](#5-mkv-and-other-files) runs on macOS and cannot be put into Electron's page |
 | Protected films, perhaps | Safari plays them with FairPlay. Whether the web view inside another app may do it is **not known**: the question got no answer within 3 seconds in a bare test program, which is no proof either way |
 | Fewer security updates to follow | WebKit is updated with macOS. Electron brings its own Chromium, and each release of ours fixes only what it carries |

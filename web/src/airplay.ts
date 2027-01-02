@@ -1,5 +1,4 @@
 import { useSyncExternalStore } from "react";
-import { insideApp } from "./embedded";
 import type { Stream } from "./types";
 
 export interface AirPlayFilm {
@@ -57,7 +56,7 @@ const listeners = new Set<() => void>();
 const handler = () => typeof window === "undefined" ? undefined : (window as AirPlayWindow).webkit?.messageHandlers?.stremioAirPlay;
 
 export function airPlaySkill(): boolean {
-  return insideApp() && window.stremioOfflineApp?.airPlay === true && handler() !== undefined;
+  return typeof window !== "undefined" && window.stremioOfflineApp?.airPlay === true && handler() !== undefined;
 }
 
 const announce = () => { for (const listener of listeners) listener(); };

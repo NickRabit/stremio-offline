@@ -160,12 +160,13 @@ private struct PageFrame: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            WebSurface(browser: browser, shown: shown)
+            WebSurface(browser: browser, shown: shown, covered: browser.television != nil)
                 .opacity(browser.offline || !browser.loaded ? 0 : 1)
                 .allowsHitTesting(shown && !browser.offline)
                 .accessibilityHidden(!shown || browser.offline)
             besideWeb
             strip
+            if shown, let play = browser.television { HandedOver(play: play, texts: session.texts) }
         }
         .opacity(shown ? 1 : 0)
         .allowsHitTesting(shown)
@@ -189,7 +190,10 @@ private struct PageFrame: View {
         }
         .onAppear { activate() }
         .onChange(of: shown) { _, _ in activate() }
-        .onDisappear { coordinator.retire(browser) }
+        .onDisappear {
+            browser.closeTelevision()
+            coordinator.retire(browser)
+        }
     }
 
     private func activate() {

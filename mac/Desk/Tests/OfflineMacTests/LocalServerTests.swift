@@ -477,6 +477,25 @@ final class LocalServerTests: XCTestCase {
         XCTAssertNotNil(try InstanceLock(directory))
     }
 
+    func testASharedPortHeldByTheServerOfAKilledAppIsWaitedFor() async throws {
+        let left = Process()
+        left.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        left.arguments = ["1"]
+        let harness = try ServerHarness(settings: LocalSettings(publish: true, publishPort: 8091), loopbackTaken: { _ in left.isRunning })
+        defer { harness.cleanUp() }
+        try FileManager.default.createDirectory(at: harness.directory, withIntermediateDirectories: true)
+        try left.run()
+        let lock = try XCTUnwrap(try InstanceLock(harness.directory))
+        lock.belongs(to: left.processIdentifier)
+        lock.release()
+        let start = Task { try await harness.server.start() }
+        let child = await harness.queue.child(0)
+        XCTAssertFalse(left.isRunning)
+        child.message(["type": "ready", "port": 8091, "address": "0.0.0.0"])
+        _ = try await start.value
+        await harness.server.stop()
+    }
+
     func testTheOtherInstanceLockBlocksALaunchUntilStop() async throws {
         let harness = try ServerHarness()
         defer { harness.cleanUp() }
