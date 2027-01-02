@@ -30,7 +30,7 @@ const made = (over: object = {}) => ({
   texts: [{ id: "embedded:0", label: "Čeština" }, { id: "addon:0", label: "English" }], ...over,
 });
 
-let wireless = false, start: ReturnType<typeof vi.fn>, stop: ReturnType<typeof vi.fn>, place = 0, hdrScreen = true, standing = true, fetched: number | undefined = 20, reads = false;
+let wireless = false, start: ReturnType<typeof vi.fn>, stop: ReturnType<typeof vi.fn>, place = 0, hdrScreen = true, standing = true, fetched: number | undefined = 20, reads = { asked: 0, took: 0 }, conversion = "running";
 const plays = vi.fn(), pauses = vi.fn(), picker = vi.fn();
 const tracks = [{ mode: "disabled" }, { mode: "disabled" }];
 const proto = HTMLMediaElement.prototype as unknown as Record<string, unknown>;
@@ -38,7 +38,7 @@ const proto = HTMLMediaElement.prototype as unknown as Record<string, unknown>;
 beforeEach(() => {
   vi.useFakeTimers();
   forgetTelevision();
-  wireless = false; place = 0; hdrScreen = true; standing = true; fetched = 20; reads = false;
+  wireless = false; place = 0; hdrScreen = true; standing = true; fetched = 20; reads = { asked: 0, took: 0 }; conversion = "running";
   for (const track of tracks) track.mode = "disabled";
   for (const spy of [plays, pauses, picker]) spy.mockClear();
   vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(async () => { standing = false; plays(); });
@@ -52,7 +52,7 @@ beforeEach(() => {
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("dynamic-range") && hdrScreen, addEventListener() {}, removeEventListener() {} }));
   start = vi.spyOn(api, "startForTelevision").mockImplementation(async () => made() as never) as never;
   stop = vi.spyOn(api, "stopPlayback").mockResolvedValue(undefined as never) as never;
-  vi.spyOn(api, "playbackStatus").mockImplementation(async () => ({ generation: 1, conversion: "running", fetched, television: reads }) as never);
+  vi.spyOn(api, "playbackStatus").mockImplementation(async () => ({ generation: 1, conversion, fetched, television: reads }) as never);
   vi.spyOn(api, "pingPlayback").mockResolvedValue(undefined as never);
 });
 afterEach(() => { act(() => root?.unmount()); root = null; document.body.textContent = ""; vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); delete proto.webkitShowPlaybackTargetPicker; delete proto.webkitCurrentPlaybackTargetIsWireless; delete proto.textTracks; delete proto.currentTime; delete proto.paused; });
@@ -347,6 +347,7 @@ test("a television that stays black without a word gets the film in ordinary col
   film2hdr();
   await open(wantsText());
   await click("Choose a television");
+  reads = { asked: 3, took: 0 };
   await moves(2);
   await pass(4000);
   expect(says("up to ten seconds")).toBe(true);
@@ -374,6 +375,7 @@ test("a film that stands because the server has not sent it was refused by nobod
 test("a television that takes no form of the film is said to have failed", async () => {
   await open();
   await click("Choose a television");
+  reads = { asked: 3, took: 0 };
   await pass(25_000);
   expect(start).toHaveBeenCalledTimes(2);
   await loaded();
@@ -428,7 +430,7 @@ test("a television that WebKit says nothing of is known from the server, and the
   const { onDone } = await open();
   await click("Choose a television");
   await moves(3);
-  reads = true;
+  reads = { asked: 4, took: 2 };
   await moves(3);
   expect(says("Playing on the television")).toBe(false);
   await moves(5);
@@ -459,4 +461,112 @@ test("subtitles are found by their name when the browser orders them its own way
   await open(wantsText());
   expect(tracks.map(({ mode }) => mode)).toEqual(["disabled", "showing"]);
   for (const track of tracks) delete (track as { label?: string }).label;
+});
+
+test("a film that stands with no television near is no refusal, and neither is an error or a broken conversion", async () => {
+  film2hdr();
+  await open(wantsText());
+  await click("Choose a television");
+  await pass(20_000);
+  expect(start).toHaveBeenCalledTimes(1);
+  await pass(50_000);
+  expect(standing).toBe(true);
+  act(() => root!.unmount());
+  await open(wantsText());
+  expect(asked().at(-1)).toMatchObject({ ordinaryPicture: false });
+  await click("Choose a television");
+  conversion = "failed";
+  await pass(10_000);
+  act(() => root!.unmount());
+  conversion = "running";
+  await open(wantsText());
+  expect(asked().at(-1)).toMatchObject({ ordinaryPicture: false });
+  await emit("error");
+  act(() => root!.unmount());
+  await open(wantsText());
+  expect(asked().at(-1)).toMatchObject({ ordinaryPicture: false });
+});
+
+test("what a television read before it was left does not count as playing there", async () => {
+  await open();
+  reads = { asked: 9, took: 6 };
+  await television();
+  await runs(5);
+  await television(false);
+  await click("Choose a television");
+  await moves(20);
+  expect(says("Playing on the television")).toBe(false);
+  await moves(45);
+  expect(standing).toBe(true);
+});
+
+test("a television left again while it is black does not turn the page into its remote", async () => {
+  await open();
+  await click("Choose a television");
+  reads = { asked: 5, took: 2 };
+  await pass(3000);
+  await click("Choose a television");
+  await moves(20);
+  expect(says("Playing on the television")).toBe(false);
+});
+
+test("a television only the server knows of has time to take the next stream", async () => {
+  await open();
+  await click("Choose a television");
+  reads = { asked: 4, took: 2 };
+  await moves(8);
+  expect(says("Playing on the television")).toBe(true);
+  await choose("Sound", "1");
+  reads = { asked: 0, took: 0 };
+  await loaded();
+  await moves(4);
+  reads = { asked: 4, took: 2 };
+  await moves(9);
+  expect(says("Playing on the television")).toBe(true);
+  expect(standing).toBe(false);
+});
+
+test("a film paused on the television does not play here after a change of its sound", async () => {
+  await open();
+  await television();
+  await click("Pause");
+  await choose("Sound", "1");
+  wireless = false;
+  plays.mockClear();
+  await loaded();
+  await pass(5000);
+  expect(plays).not.toHaveBeenCalled();
+});
+
+test("on the way back the film is said to stand", async () => {
+  onPhone();
+  const { onPlace } = await open();
+  await television();
+  await click("Continue here");
+  expect(onPlace).toHaveBeenLastCalledWith(100, true);
+  await pass(31_000);
+  expect(api.pingPlayback).toHaveBeenLastCalledWith("p", { paused: true });
+});
+
+test("a slider held while the television goes away follows the film again", async () => {
+  await open();
+  await television();
+  const slider = document.querySelector("input[type=range]") as HTMLInputElement;
+  act(() => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(slider, "800"); slider.dispatchEvent(new Event("input", { bubbles: true })); });
+  await television(false);
+  await television();
+  expect((document.querySelector("input[type=range]") as HTMLInputElement).value).toBe("100");
+});
+
+test("a step back made while another conversion starts is not lost", async () => {
+  start.mockImplementation(async (_id: string, body: { time: number }) => made({ whole: false, offset: body.time }));
+  await open(film({ position: 150 }));
+  await television();
+  await click("Back 10 seconds");
+  await pass(600);
+  await click("Back 10 seconds");
+  await click("Back 10 seconds");
+  await loaded();
+  await loaded();
+  expect(asked().at(-1)).toMatchObject({ time: 120 });
 });

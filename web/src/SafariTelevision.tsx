@@ -23,6 +23,8 @@ const STEADY_S = 30;
 const CHOOSING_S = 60;
 /** A new stream may reach the television it is meant for only once it plays. */
 const HANDING_S = 6;
+/** The same for a television the browser says nothing of, which the server has to see first. */
+const HANDING_UNSAID_S = 12;
 /** A television that goes away may say it paused first. */
 const GOING_MS = 3000;
 const SEEK_PAUSE_MS = 500;
@@ -81,8 +83,12 @@ export function SafariTelevision({ film, sounds, soundLabel, controlsRef, onPlac
   const played = useRef(false);
   /** The list has been opened, so the sound may be elsewhere without anybody saying so. */
   const listed = useRef(false);
-  /** Since when the server has seen a television read this stream. */
+  /** What a television had read of this stream before the list was opened. Not known after it has left. */
+  const before = useRef<{ asked: number; took: number } | null>({ asked: 0, took: 0 });
+  /** Since when a television has been reading this stream. */
   const seen = useRef<number | null>(null);
+  /** Only the server knows of this television. */
+  const unnamed = useRef(false);
   const slider = useRef<HTMLInputElement>(null);
   /** The element holds the stream of the current session. What the one before it says no longer counts. */
   const attached = useRef(false);
@@ -110,6 +116,7 @@ export function SafariTelevision({ film, sounds, soundLabel, controlsRef, onPlac
     ready.current = false;
     handingUntil.current = null;
     videoRef.current?.pause();
+    onPlace(now.current.place, true);
     tell();
     pass("failed");
   };
@@ -132,6 +139,7 @@ export function SafariTelevision({ film, sounds, soundLabel, controlsRef, onPlac
     steady.current = 0;
     handingUntil.current = null;
     seen.current = null;
+    before.current = { asked: 0, took: 0 };
     now.current.wish = next;
     setWish(next);
     settle(next.at);
@@ -189,15 +197,17 @@ export function SafariTelevision({ film, sounds, soundLabel, controlsRef, onPlac
     ready.current = true;
     step("open");
     const at = now.current.place - offset();
+    // The viewer has moved back meanwhile, to before the start of what was made.
+    if (at < -1 && now.current.place !== now.current.wish.at) { void prepare({ ...now.current.wish, at: now.current.place }); return; }
     if (at > 0.5) video.currentTime = at;
     if (held.mode === "direct" && video.audioTracks && video.audioTracks.length > 1) {
       for (let n = 0; n < video.audioTracks.length; n += 1) video.audioTracks[n]!.enabled = n === now.current.wish.sound;
     }
     showText();
     if (wireless()) taken();
-    else if (linked.current) {
+    else if (linked.current && now.current.meant) {
       pass("preparing");
-      handingUntil.current = Date.now() + HANDING_S * 1000;
+      handingUntil.current = Date.now() + (unnamed.current ? HANDING_UNSAID_S : HANDING_S) * 1000;
       standing.current.forget();
       play();
     } else pass("choosing");
@@ -212,6 +222,7 @@ export function SafariTelevision({ film, sounds, soundLabel, controlsRef, onPlac
     showText();
     handingUntil.current = null;
     linked.current = true;
+    unnamed.current = unsaid;
     played.current = true;
     pass("playing");
     if (Math.abs(video.currentTime + offset() - now.current.place) > 1.5) video.currentTime = now.current.place - offset();
@@ -229,6 +240,7 @@ export function SafariTelevision({ film, sounds, soundLabel, controlsRef, onPlac
     step("television gone");
     linked.current = false;
     listed.current = false;
+    before.current = null;
     if (Date.now() - pausedOutside.current < GOING_MS) intend(true);
     videoRef.current?.pause();
     onPlace(now.current.place, true);
@@ -241,13 +253,14 @@ export function SafariTelevision({ film, sounds, soundLabel, controlsRef, onPlac
     return handingUntil.current !== null && Boolean(video) && !video!.paused && standing.current.seconds(video!.currentTime, Date.now()) >= WAITS_S;
   };
 
-  const refused = (why: string) => {
+  /** Only a television that stays silent is remembered. An error or a broken conversion says nothing of it. */
+  const refused = (why: string, silent = false) => {
     const { wish: asked, session: held } = now.current;
     const at = now.current.place;
     step(why);
     const hdr = Boolean(held?.playing?.hdr) && !moved.current;
     if (hdr && !asked.ordinary && !asked.bare && asked.wanted !== null) {
-      rememberRefusal();
+      if (silent) rememberRefusal();
       void prepare({ ...asked, at, ordinary: held?.ordinaryPicture === true, bare: held?.ordinaryPicture !== true });
     } else if (hdr && !asked.ordinary && held?.ordinaryPicture) void prepare({ ...asked, at, ordinary: true });
     else if (again.current < 1) { again.current += 1; void prepare({ ...asked, at }); }
@@ -260,6 +273,8 @@ export function SafariTelevision({ film, sounds, soundLabel, controlsRef, onPlac
     if (now.current.stage !== "playing" && !wireless()) {
       // WebKit hands over only the film it takes for the one playing, and a film without a sound is never that one.
       intend(true);
+      // Opened again, perhaps to leave a television that has read some of the film already.
+      if (handingUntil.current !== null) { before.current = null; seen.current = null; }
       handingUntil.current = Date.now() + CHOOSING_S * 1000;
       standing.current.forget();
       play();
@@ -351,6 +366,7 @@ export function SafariTelevision({ film, sounds, soundLabel, controlsRef, onPlac
       setSure(linked.current || wireless());
       pass("returning");
       videoRef.current?.pause();
+      onPlace(now.current.place, true);
       tell();
       return;
     }
@@ -388,7 +404,7 @@ export function SafariTelevision({ film, sounds, soundLabel, controlsRef, onPlac
     if (!input) return;
     const letGo = () => { setDragged(null); seek(Number(input.value)); };
     input.addEventListener("change", letGo);
-    return () => input.removeEventListener("change", letGo);
+    return () => { input.removeEventListener("change", letGo); setDragged(null); };
   }, [stage]);
 
   // The button that was pressed may be gone, and the keys would then belong to the player behind.
@@ -408,19 +424,28 @@ export function SafariTelevision({ film, sounds, soundLabel, controlsRef, onPlac
     window.addEventListener("pagehide", leaving);
     const ping = setInterval(() => {
       const id = now.current.session?.id;
-      if (id) void api.pingPlayback(id, { paused: !now.current.meant }).catch(() => undefined);
+      if (id) void api.pingPlayback(id, { paused: !now.current.meant || now.current.stage !== "playing" }).catch(() => undefined);
     }, 30_000);
+    /** What a television has read since the list was opened. */
+    const fresh = (reads: { asked: number; took: number } = { asked: 0, took: 0 }) => {
+      before.current ??= reads;
+      return { asked: reads.asked > before.current.asked, took: reads.took > before.current.took };
+    };
     /** An Apple TV refuses an HDR film with subtitles without a word: its screen stays black and the film stands here. */
     const unheard = (held: TelevisionSession, element: AirPlayVideo) => {
       const hdr = Boolean(held.playing?.hdr) && !now.current.wish.ordinary;
-      if (standing.current.seconds(element.currentTime, Date.now()) < (hdr ? REFUSED_AFTER_S : BEGINS_S)) return;
+      const stood = standing.current.seconds(element.currentTime, Date.now());
       const mine = turn.current;
       asking.current = true;
-      void api.playbackStatus(held.id).then(({ fetched }) => {
+      void api.playbackStatus(held.id).then(({ fetched, conversion, television }) => {
         if (mine !== turn.current || done.current || now.current.stage === "playing" || !waiting()) return;
+        const { asked } = fresh(television);
+        if (conversion === "failed" || conversion === "short") { refused(conversion); return; }
+        // A slow server or network looks the same, so a television has to have come for the film.
+        if (!asked || stood < (!hdr ? BEGINS_S : fetched === undefined ? REFUSED_AFTER_S * 2 : REFUSED_AFTER_S)) return;
         if (fetched !== undefined && fetched < TOOK_S) return;
         linked.current = true;
-        refused("not begun");
+        refused("not begun", true);
       }).catch(() => undefined).finally(() => { asking.current = false; });
     };
     /** WebKit may say nothing even of a television that plays (seen on an iPhone with a plain MP4). The server knows who reads. */
@@ -429,7 +454,7 @@ export function SafariTelevision({ film, sounds, soundLabel, controlsRef, onPlac
       asking.current = true;
       void api.playbackStatus(held.id).then(({ television }) => {
         if (mine !== turn.current || done.current || handingUntil.current === null || now.current.stage === "playing" || waiting()) return;
-        if (!television) seen.current = null;
+        if (!fresh(television).took) seen.current = null;
         else if (seen.current === null) seen.current = Date.now();
         else if (Date.now() - seen.current >= TAKEN_AFTER_MS) taken(true);
       }).catch(() => undefined).finally(() => { asking.current = false; });
@@ -439,10 +464,14 @@ export function SafariTelevision({ film, sounds, soundLabel, controlsRef, onPlac
       if (!element || !held || !ready.current) { setWaits(false); return; }
       const silent = at !== "playing" && waiting();
       setWaits(silent);
-      if (silent) { if (!asking.current) unheard(held, element); return; }
+      if (silent) {
+        if (!asking.current) unheard(held, element);
+        if (Date.now() < handingUntil.current! || standing.current.seconds(element.currentTime, Date.now()) < BEGINS_S + 5) return;
+      }
       if (at !== "playing" && handingUntil.current !== null && !element.paused && !asking.current) unsaid(held);
-      if (handingUntil.current !== null && at !== "playing" && Date.now() > handingUntil.current) {
+      if (handingUntil.current !== null && at !== "playing" && seen.current === null && Date.now() > handingUntil.current) {
         handingUntil.current = null;
+        before.current = null;
         element.pause();
         if (at === "preparing") { linked.current = false; step("television gone"); onPlace(now.current.place, true); pass("choosing"); }
       }
@@ -459,7 +488,7 @@ export function SafariTelevision({ film, sounds, soundLabel, controlsRef, onPlac
       asking.current = true;
       void api.playbackStatus(held.id).then(({ fetched }) => {
         if (mine !== turn.current || done.current || moved.current || now.current.stage !== "playing" || !now.current.meant) return;
-        if (fetched === undefined ? stood >= REFUSED_AFTER_S * 2 : fetched >= TOOK_S) refused("stands");
+        if (fetched === undefined ? stood >= REFUSED_AFTER_S * 2 : fetched >= TOOK_S) refused("stands", true);
       }).catch(() => undefined).finally(() => { asking.current = false; });
     }, 1000);
     return () => {

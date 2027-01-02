@@ -172,11 +172,11 @@ every browser on an iPhone or iPad. It takes the same film from the player and g
   Such a computer asks for `ordinaryPicture` at once. It gets it even for a television with HDR.
 - A refusal is silent here too. The Apple TV stays black, the film stands in the phone, and WebKit never says that a television
   has it (seen on an iPhone with an HDR film and subtitles). So a film that plays during the choice and then stands for
-  8 seconds, with at least 5 seconds of it taken from the server, is sent again with `ordinaryPicture`. Any other film
+  8 seconds, after a television has come for it and at least 5 seconds of it were taken from the server, is sent again with `ordinaryPicture`. Any other film
   gets 20 seconds and one more try.
 - WebKit may stay silent even about a television that plays: seen with a plain MP4 on an iPhone. The server therefore says
-  in the status of the playback whether Apple's player outside a phone, tablet or computer reads it (`television`). After
-  four seconds of that, with the film still moving, the page turns into the remote and keeps the place the film is at. It
+  in the status of the playback how often a television has asked for it and for the film itself (`television`). Once it has
+  read some of the film since the list was opened, and four seconds later the film still moves, the page turns into the remote and keeps the place the film is at. It
   then cannot tell when such a television goes away.
 - WebKit does not name the television. What one refuses counts for all of them in this browser, for a day.
 - A page cannot end AirPlay. On an iPhone or iPad **Continue here** therefore first offers Apple's list, where the device
