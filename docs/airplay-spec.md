@@ -187,8 +187,9 @@ every browser on an iPhone or iPad. It takes the same film from the player and g
   whether the television came for it at all.
 - The button is missing at `localhost`: the television would look for the server in itself.
 
-An Apple TV played an HDR film with subtitles wanted (in ordinary colours) and a plain MP4 this way on 2027-01-02. Whether
-the subtitles were seen on it is not confirmed. What a HomePod does here is not known.
+Tried on 2027-01-02 from an iPhone to an Apple TV on a screen without HDR: an HDR film with subtitles (in ordinary
+colours), changing the subtitles, moving by the slider, a plain MP4, and the way back. Not tried: Safari on a Mac, an iPad
+and a Samsung television. What a HomePod does here is not known.
 
 ## Not done yet
 
