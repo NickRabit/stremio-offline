@@ -415,6 +415,14 @@ public protocol Choices {
         ask(server: server, adding: true)
     }
 
+    /// Nobody is signed in here any more, also when the server could not be told yet.
+    public var nobodyHere: Bool {
+        switch place {
+        case .opening, .inside: false
+        default: client?.signedIn != true || choices["leaving"] == client?.address.base
+        }
+    }
+
     /// Its page is gone for good. What still waits for an answer must not write down any more whose films open here.
     public func abandon() {
         place = .opening
@@ -445,6 +453,8 @@ public protocol Choices {
         forgetPlaces()
         retireKeeper()
         let base = client.address.base
+        // Before the server answers: if the app ends or the page goes meanwhile, the next start finishes it.
+        if client === self.client { choices["leaving"] = base }
         var remaining: Int?
         do {
             remaining = try await client.signOut()

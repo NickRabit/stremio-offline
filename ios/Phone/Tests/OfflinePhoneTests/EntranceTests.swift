@@ -415,6 +415,42 @@ import XCTest
         XCTAssertEqual(store.kept[base]?[Client.deviceCookie], "d1")
     }
 
+    func testASignOutWhosePageWentBeforeTheServerAnsweredIsFinishedOnTheNextStart() async throws {
+        let (made, choices) = entrance(server: base)
+        _ = try await prepareInside(made)
+        XCTAssertFalse(made.nobodyHere)
+        server.on("POST /api/auth/logout", ["remaining": 1])
+        server.hold("POST /api/auth/logout")
+
+        let leaving = Task { await made.signOut() }
+        await until("the server is told") { self.server.lines.contains("POST /api/auth/logout") }
+        made.abandon()
+        server.release("POST /api/auth/logout")
+        await leaving.value
+
+        server.on("GET /api/auth/profiles", ["profiles": []])
+        let next = Entrance(store: store, choices: choices, language: "en") { [self] in Client($0, transport: server, store: store) }
+        await next.open()
+
+        if case .inside = next.place { XCTFail("the account that signed out is back") }
+        XCTAssertNil(choices["leaving"])
+        XCTAssertNil(store.kept[base]?[Client.sessionCookie])
+        XCTAssertTrue(next.nobodyHere)
+    }
+
+    func testNobodyIsHereOnceTheSessionEndedAlsoWhenTheServerGoesAwayRightAfter() async throws {
+        let (made, _) = entrance(server: base)
+        let session = try await prepareInside(made)
+        server.on("GET /api/auth/me", ["messageKey": "err.signInRequired"], status: 401)
+        server.fail("GET /api/auth/profiles")
+        server.fail("GET /api/profiles")
+
+        await session.readAccount()
+        await until("the server is away") { if case .offline = made.place { true } else { false } }
+
+        XCTAssertTrue(made.nobodyHere)
+    }
+
     func testAnUnfinishedAccountLeftWhileTheServerIsAwayIsSignedOutLater() async throws {
         let (made, choices) = entrance()
         await made.open()

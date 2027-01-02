@@ -47,7 +47,7 @@ struct RemotePage: View {
             Task { await entrance.open() }
         }
         .onDisappear { shows(nil) }
-        .onChange(of: asksWho, initial: true) { _, now in if now { asks() } }
+        .onChange(of: standing, initial: true) { if entrance.nobodyHere { asks() } }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in entrance.active(false) }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
             entrance.active(true)
@@ -70,10 +70,17 @@ struct RemotePage: View {
         }
     }
 
-    private var asksWho: Bool {
+    /// Changes with every page of the entrance.
+    private var standing: String {
         switch entrance.place {
-        case .signIn, .firstRun, .password, .secondFactor, .chooser: true
-        case .opening, .offline, .inside: false
+        case .opening: "opening"
+        case .offline: "offline"
+        case .inside(let session): "inside \(ObjectIdentifier(session))"
+        case .signIn(let model): "sign in \(ObjectIdentifier(model))"
+        case .firstRun(let model): "first run \(ObjectIdentifier(model))"
+        case .password(let model): "password \(ObjectIdentifier(model))"
+        case .secondFactor(let model): "second factor \(ObjectIdentifier(model))"
+        case .chooser(let model): "chooser \(ObjectIdentifier(model))"
         }
     }
 

@@ -22,7 +22,6 @@ final class Pockets {
         // Left for another server it went on by itself; from now on the new one does the work.
         retire(name)
         let carrier = JoinedCarrier(own) { [weak self] in self?.others(store, account, besides: name) ?? [] }
-        _ = others(store, account, besides: name)
         let keeper = PocketKeeper(client, store, carrier: carrier, look: BackgroundCarrier.look, room: BackgroundCarrier.room)
         keeper.working = { [weak self] working in
             guard let self else { return }
@@ -79,7 +78,11 @@ private final class JoinedCarrier: PocketCarrier {
         didSet { for carrier in [own] + others { carrier.told = told } }
     }
 
-    init(_ own: BackgroundCarrier, others find: @escaping () -> [BackgroundCarrier]) { (self.own, self.find) = (own, find) }
+    init(_ own: BackgroundCarrier, others find: @escaping () -> [BackgroundCarrier]) {
+        (self.own, self.find) = (own, find)
+        // A film may come there before anybody asks what is on its way.
+        others = find()
+    }
 
     func carry(_ id: String, _ request: URLRequest, resume: Bool) {
         // Only the one that broke has the part that came.
@@ -92,8 +95,8 @@ private final class JoinedCarrier: PocketCarrier {
     }
 
     func stop(_ id: String) {
-        guard let other = elsewhere.removeValue(forKey: id) else { return own.stop(id) }
-        other.stop(id)
+        elsewhere[id] = nil
+        for carrier in [own] + others { carrier.stop(id) }
     }
 
     func carried() async -> [String: Bool] {

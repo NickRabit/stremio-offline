@@ -458,6 +458,25 @@ final class LocalServerTests: XCTestCase {
         XCTAssertNotNil(try InstanceLock(harness.directory))
     }
 
+    func testTheLockHoldsWhileTheServerOfAKilledAppIsStillEnding() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let left = Process()
+        left.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        left.arguments = ["30"]
+        try left.run()
+        let lock = try XCTUnwrap(try InstanceLock(directory))
+        lock.belongs(to: left.processIdentifier)
+        // As when the app is killed: nobody holds the file any more.
+        lock.release()
+        XCTAssertTrue(InstanceLock.isServerLeft(directory))
+        XCTAssertNil(try InstanceLock(directory))
+        left.terminate()
+        left.waitUntilExit()
+        XCTAssertFalse(InstanceLock.isServerLeft(directory))
+        XCTAssertNotNil(try InstanceLock(directory))
+    }
+
     func testTheOtherInstanceLockBlocksALaunchUntilStop() async throws {
         let harness = try ServerHarness()
         defer { harness.cleanUp() }

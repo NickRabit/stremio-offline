@@ -15,9 +15,12 @@ struct SessionKeys: SessionStore {
     }
 
     /// The keychain outlives a deleted app; its accounts must not come back with a new one.
-    func forgetAll() {
+    /// What went wrong, in the words of the system, when something is left.
+    @discardableResult func forgetAll() -> String? {
         // A Mac deletes one at a time.
-        while SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: service] as CFDictionary) == errSecSuccess {}
+        var result = errSecSuccess
+        while result == errSecSuccess { result = SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: service] as CFDictionary) }
+        return result == errSecItemNotFound ? nil : SecCopyErrorMessageString(result, nil) as String? ?? "\(result)"
     }
 
     func forget(_ base: String) { SecItemDelete(query(base) as CFDictionary) }

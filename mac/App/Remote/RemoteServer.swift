@@ -25,8 +25,15 @@ final class RemoteServer {
 
     private static func client(_ address: Address, _ choices: ServerChoices) -> Client {
         let device = DeviceChoices(model: "Mac", read: { choices[$0] }, write: { choices[$0] = $1 })
-        return Client(address, transport: web, store: SessionKeys(), device: device)
+        let made = Client(address, transport: web, store: SessionKeys(), device: device)
+        clients.add(made)
+        return made
     }
+
+    private static let clients = NSHashTable<Client>.weakObjects()
+
+    /// Also those of films still on their way; what they are answered from now on signs nobody in.
+    static func forgetClients() { clients.allObjects.forEach { $0.forgetDevice() } }
 
     private static func store(_ origin: String) -> (store: PocketStore, account: String)? {
         ServerChoices(origin)["pocket"].map { (PocketStore.shared(Parts.data.appending(path: "Pocket"), server: origin, account: $0), $0) }

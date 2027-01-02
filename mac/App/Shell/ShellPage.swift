@@ -94,8 +94,7 @@ final class ShellPage: NSObject {
             return Self.json(shell.state)
         case "connect":
             guard let target = Self.target(fields) else { throw Refused(why: "invalid target") }
-            guard shell.mayConnect(target) else { throw Refused(why: "a child account cannot change the server") }
-            await shell.connect(target)
+            guard await shell.connectAsked(target) else { throw Refused(why: "a child account cannot change the server") }
         case "cancelSetup": await shell.cancelSetup()
         case "saveProfile":
             return Self.json(await shell.save(id: (fields["id"] as? String).flatMap { $0.isEmpty ? nil : $0 }, name: fields["name"] as? String, origin: fields["origin"] as? String))

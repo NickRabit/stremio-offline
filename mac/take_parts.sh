@@ -7,13 +7,17 @@ need() {
   [ -e "$1" ] && return 0
   echo "error: $1 is missing, run mac/build.sh"; exit 1
 }
+run() {
+  need "$1"; [ -x "$1" ] && return 0
+  echo "error: $1 cannot be run, run mac/build.sh"; exit 1
+}
 need "$root/web/dist/index.html"
 need "$root/desktop/renderer/desktop.html"
 need "$root/desktop/runtime/server/dist/index.js"
 need "$root/desktop/dist/i18n.js"
-need "$SRCROOT/parts/node"
-need "$SRCROOT/parts/ffmpeg/ffmpeg"
-need "$SRCROOT/parts/ffmpeg/ffprobe"
+run "$SRCROOT/parts/node"
+run "$SRCROOT/parts/ffmpeg/ffmpeg"
+run "$SRCROOT/parts/ffmpeg/ffprobe"
 need "$SRCROOT/parts/ffmpeg/BUILDINFO.txt"
 mkdir -p "$to"
 rsync -a --delete --exclude "*.br" --exclude "*.gz" --exclude "*.map" --exclude sw.js "$root/web/dist/" "$to/web/"

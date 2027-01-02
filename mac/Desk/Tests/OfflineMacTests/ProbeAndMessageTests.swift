@@ -92,18 +92,23 @@ final class ProbeAndMessageTests: XCTestCase {
         XCTAssertEqual(unreachable, .failure(.unreachable))
     }
 
-    func testAServerThatDripsOrTalksWithoutEndIsGivenUp() async throws {
+    func testAnotherKindOfServerIsKnownByItsAnswerHoweverLongItIs() async throws {
+        let page = String(repeating: "x", count: 70_000)
+        for code in ["404 Not Found", "200 OK"] {
+            let server = try TinyHTTPServer(response: "HTTP/1.1 \(code)\r\nContent-Length: 70000\r\nConnection: close\r\n\r\n" + page)
+            let port = try await server.start()
+            let answer = await StatusProbe.probe("http://127.0.0.1:\(port)", session: .shared, timeout: 2)
+            XCTAssertEqual(answer, .failure(.notStatus), code)
+        }
+    }
+
+    func testAServerThatDripsIsGivenUp() async throws {
         let head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n"
         let dripping = try TinyHTTPServer(response: head, drips: true)
         let port = try await dripping.start(), started = Date()
         let dripped = await StatusProbe.probe("http://127.0.0.1:\(port)", session: .shared, timeout: 0.5)
         XCTAssertEqual(dripped, .failure(.unreachable))
         XCTAssertLessThan(Date().timeIntervalSince(started), 2)
-
-        let endless = try TinyHTTPServer(response: head + String(repeating: " ", count: 70_000) + #"{"status":"ok","version":"1","restricted":false,"secure":false}"#)
-        let endlessPort = try await endless.start()
-        let refused = await StatusProbe.probe("http://127.0.0.1:\(endlessPort)", session: .shared, timeout: 2)
-        XCTAssertEqual(refused, .failure(.unreachable))
     }
 
     func testServerMessageReaders() throws {

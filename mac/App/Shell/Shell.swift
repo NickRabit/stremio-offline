@@ -43,6 +43,9 @@ final class Shell {
     /// A child was signed in on the page that was shown last, and where.
     private var child = false
     private var childAt: Target?
+    /// That server as it was then: an address changed in the settings since is not where the child is.
+    private var childServer: ServerProfile?
+    private var resetting = false
     private var recovering = false
     private var heardRecovery: ((AccountRecoveryResult) -> Void)?
     private let data = Parts.data
@@ -66,9 +69,12 @@ final class Shell {
         local = makeServer()
         Pockets.shared.changed = { [weak self] in self?.push() }
         SavedFiles.shared.began = { [weak self] in self?.saving(1) }
-        SavedFiles.shared.ended = { [weak self] file, ok in
+        SavedFiles.shared.isChild = { [weak self] in self?.childLocked == true }
+        SavedFiles.shared.ended = { [weak self] file, ok, ofChild in
             self?.saving(-1)
-            self?.show { ok ? .downloadDone(id: $0, file: file) : .downloadFailed(id: $0, file: file) }
+            // What an adult saves is not told to a child who came meanwhile.
+            guard let self, ofChild || !childLocked else { return }
+            show { ok ? .downloadDone(id: $0, file: file) : .downloadFailed(id: $0, file: file) }
         }
     }
 
@@ -76,12 +82,15 @@ final class Shell {
     private func knownServers() -> ProfileStore {
         let here = data.appending(path: "connection.json").path(percentEncoded: false)
         if FileManager.default.fileExists(atPath: here) { return (try? ProfileStore.read(data)) ?? ProfileStore() }
-        guard let before = Parts.desktopData, let saved = try? ProfileStore.read(before), !saved.profiles.isEmpty else { return ProfileStore() }
+        // Somebody has already decided here where the app starts.
+        guard !FileManager.default.fileExists(atPath: data.appending(path: "startup.json").path(percentEncoded: false)),
+              let before = Parts.desktopData, let saved = try? ProfileStore.read(before), !saved.profiles.isEmpty else { return ProfileStore() }
         // The one it was on opens at once. Somebody who ran the server on this Mac there decides here anew: this app has data of its own.
         let chosen: String? = switch Startup.read(before) {
         case .profile(let id): id
         case .local: nil
-        case nil: saved.selectedProfileId
+        // Versions before there was that file had only the choice among the servers.
+        case nil: FileManager.default.fileExists(atPath: before.appending(path: "startup.json").path(percentEncoded: false)) ? nil : saved.selectedProfileId
         }
         let found = ProfileStore(profiles: saved.profiles)
         try? found.write(data)
@@ -107,7 +116,7 @@ final class Shell {
     }
 
     /// A click in the Dock, or a server picked while there was no window.
-    func showWindow(_ asked: Target? = nil) {
+    func showWindow(_ asked: Target? = nil, insteadOf stand: Target? = nil) {
         let asked = asked.flatMap { mayConnect($0) ? $0 : nil }
         if let window {
             window.show()
@@ -117,7 +126,7 @@ final class Shell {
         let target = asked ?? place ?? state.chosen
         state.screen = target.map { .connecting(target: $0, name: name($0), origin: origin($0)) } ?? .welcome
         openWindow()
-        if let target { Task { await connect(target, insteadOf: asked == nil ? standsInFor : nil) } }
+        if let target { Task { await connect(target, insteadOf: asked == nil ? standsInFor : stand) } }
     }
 
     /// Without its window the server on this Mac goes on, and so do the films on their way from elsewhere.
@@ -138,6 +147,8 @@ final class Shell {
         }
         quitting = true
         _ = nextRequest()
+        // One that has begun to throw things away is let finish.
+        if resetting { await turns.run {} }
         await window?.retirePage()
         await stopLocal()
         return true
@@ -151,7 +162,7 @@ final class Shell {
     var childLocked: Bool { child }
     /// Where the page on screen is, or was before the window was closed.
     private var place: Target? { child ? childAt ?? state.connection?.target : state.connection?.target }
-    func mayConnect(_ target: Target) -> Bool { !child || target == place || target == failedAt }
+    func mayConnect(_ target: Target) -> Bool { !child || target == place }
     private var failedAt: Target? { if case .error(let target, _, _, _, _) = state.screen { target } else { nil } }
     var localInUse: Bool { state.chosen == .local || state.connection?.target == .local }
 
@@ -205,7 +216,11 @@ final class Shell {
 
     private func name(_ target: Target) -> String { profile(target)?.name ?? "" }
     private func origin(_ target: Target) -> String? { profile(target)?.origin }
-    private func profile(_ target: Target?) -> ServerProfile? { if case .profile(let id) = target { profiles.find(id) } else { nil } }
+    private func profile(_ target: Target?) -> ServerProfile? {
+        guard case .profile(let id) = target else { return nil }
+        if child, let childServer, childServer.id == id { return childServer }
+        return profiles.find(id)
+    }
 
     // MARK: connecting
 
@@ -218,7 +233,7 @@ final class Shell {
     /// `stand` is the server this Mac only stands in for, and goes on standing in for.
     func connect(_ target: Target, launch: Bool = false, insteadOf stand: Target? = nil) async {
         guard mayConnect(target) else { return }
-        guard let window else { return showWindow(target) }
+        guard let window else { return showWindow(target, insteadOf: stand) }
         let ticket = nextRequest()
         await turns.run { [self] in
             stopRepoll()
@@ -243,6 +258,7 @@ final class Shell {
             }
             set(.connecting(target: target, name: name(target), origin: origin(target)))
             await dropPage()
+            standsInFor = stand
             if let profile = profile(target) { return await open(ticket, target, profile, launch: launch) }
             let instead = profile(stand)
             await openLocal(ticket, instead == nil ? target : stand ?? target, insteadOf: instead, announced: false)
@@ -253,6 +269,18 @@ final class Shell {
         // A child stays where it is, also when that is only in place of a server that was away.
         let target = child ? place ?? .local : state.chosen ?? .local
         Task { await connect(target, insteadOf: child && target == .local ? standsInFor : nil) }
+    }
+
+    /// What a page of the app asks for. "Try again" goes where the failed attempt went, which for a stand-in is this Mac.
+    func connectAsked(_ target: Target) async -> Bool {
+        let again = failedAt == target
+        guard child else {
+            await connect(target, insteadOf: again && target == .local ? standsInFor : nil)
+            return true
+        }
+        guard again || target == place, let place else { return false }
+        await connect(place, insteadOf: place == .local ? standsInFor : nil)
+        return true
     }
 
     private var shownTarget: Target? {
@@ -268,7 +296,6 @@ final class Shell {
         await window?.retirePage()
         window?.closePage()
         state.connection = nil
-        standsInFor = nil
     }
 
     private func open(_ ticket: Int, _ target: Target, _ profile: ServerProfile, launch: Bool) async {
@@ -306,13 +333,14 @@ final class Shell {
     private func finish(_ target: Target, _ profile: ServerProfile, _ status: StatusInfo?) {
         state.connection = ShellConnection(target: target, name: profile.name, origin: profile.origin, version: status?.version ?? "",
                                       restricted: status?.restricted ?? false, secure: profile.origin.hasPrefix("https:"), fallbackFrom: nil)
+        standsInFor = nil
         remember(target)
         set(.connected)
     }
 
     private func remember(_ target: Target?) {
         state.chosen = target
-        if child { childAt = state.connection?.target }
+        if child { stay() }
         try? Startup.write(target, to: data)
     }
 
@@ -432,7 +460,7 @@ final class Shell {
         state.connection = ShellConnection(target: .local, name: "", origin: found.origin, version: found.status.version,
                                       restricted: found.status.restricted, secure: found.status.secure, fallbackFrom: profile?.name)
         standsInFor = profile == nil ? nil : target
-        if child { childAt = .local }
+        if child { stay() }
         if profile == nil { remember(target) }
         set(.connected)
         guard let profile else { return }
@@ -489,6 +517,8 @@ final class Shell {
         }
         guard running != nil else { return true }
         return await turns.run { [self] in
+            // Going to another server has stopped it meanwhile.
+            guard running != nil, !quitting else { return true }
             await stopLocal()
             let ok = await startInBackground()
             if ok { show { .localRestarted(id: $0) } }
@@ -504,13 +534,18 @@ final class Shell {
         await turns.run { [self] in
             @MainActor func wanted() -> Bool { !quitting && unchanged() }
             // Meanwhile somebody may have gone to another server, and this one is not needed there.
-            guard wanted(), state.connection?.target == .local else { return }
+            guard wanted(), state.connection?.target == .local else {
+                // It was kept for the restart that is not coming.
+                if running == nil { await stopLocal() }
+                return
+            }
             // A backup it cannot start with makes the first start fail; the next one has the previous data again.
             var ok = await startInBackground()
             if !ok, wanted() { ok = await startInBackground() }
             guard wanted(), isConnected, state.connection?.target == .local else { return }
             guard ok else { return failLocal() }
-            guard running?.origin != before else { return }
+            // Without a window the next one asks for the address.
+            guard running?.origin != before, window != nil else { return }
             await openLocal(nextRequest(), standsInFor ?? .local, insteadOf: profile(standsInFor), announced: false)
         }
     }
@@ -633,6 +668,12 @@ final class Shell {
                 return .failure(.invalidData)
             }
             guard keep(next) else { return .failure(.saveFailed) }
+            // What is asked whether it is back is the address it has now.
+            if repoll != nil, standsInFor == .profile(known), let changed = profiles.find(known) {
+                if case .serverBack = state.toast { hideToast() }
+                state.connection?.fallbackFrom = changed.name
+                startRepoll(changed)
+            }
             push()
             return profiles.find(known).map { .success($0) } ?? .failure(.notFound)
         }
@@ -722,15 +763,20 @@ final class Shell {
     /// Moves what the server on this Mac has to the Trash and starts from the welcome page.
     func reset(deleteDownloads: Bool, forgetServers: Bool, over owner: NSWindow?) async -> (ok: Bool, cancelled: Bool, downloadsKept: Bool) {
         let folder = downloadFolder
-        let trash = deleteDownloads ? await DownloadFolder.mayTrashReal(folder, stored: settings.downloadDir, ownership: ownership, places: places) : false
+        // The desktop app may have been given the same folder by hand.
+        let shared = Parts.desktopData.flatMap { LocalSettings.read($0).downloadDir }.map { URL(filePath: $0).resolvingSymlinksInPath().path == URL(filePath: folder).resolvingSymlinksInPath().path } == true
+        let trash = deleteDownloads && !shared ? await DownloadFolder.mayTrashReal(folder, stored: settings.downloadDir, ownership: ownership, places: places) : false
         var detail = [DeskWords.text("reset.detail"), trash ? DeskWords.text("reset.detailDownloads", ["dir": folder]) : DeskWords.text("reset.detailKeepsFilms")]
         if forgetServers { detail.append(DeskWords.text("reset.detailServers")) }
         let answer = await Dialogs.ask(DeskWords.text("reset.title"), detail: detail.joined(separator: "\n\n"), style: .warning,
                                        buttons: [DeskWords.text("reset.confirm"), DeskWords.text("reset.cancel")], over: owner)
         guard answer == .alertFirstButtonReturn else { return (false, true, true) }
         let previous = state.connection?.target
+        var leftovers: [String] = []
         let done: (ok: Bool, touched: Bool, kept: Bool) = await gate.fromSettings(turns) { [self] in
-            guard downloadFolder == folder else { return (false, false, true) }
+            guard downloadFolder == folder, !quitting else { return (false, false, true) }
+            resetting = true
+            defer { resetting = false }
             _ = nextRequest()
             stopRepoll()
             hideToast()
@@ -749,25 +795,27 @@ final class Shell {
                 do { try FileManager.default.trashItem(at: URL(fileURLWithPath: folder), resultingItemURL: nil) } catch { kept = true }
             }
             await PlainPage.forgetThisMac()
-            var clean = ["local-settings.json", "startup.json", LocalServer.portFile, DownloadFolder.ownershipFile].map(discard).allSatisfy { $0 }
+            leftovers = ["local-settings.json", "startup.json", LocalServer.portFile, DownloadFolder.ownershipFile].filter { !discard($0) }
             if forgetServers {
-                SessionKeys().forgetAll()
+                // An answer still on its way would write its sign-in down again.
+                RemoteServer.forgetClients()
+                if let why = SessionKeys().forgetAll() { leftovers.append(why) }
                 ServerChoices.forgetAll()
                 await PlainPage.forgetOthers()
-                if !(await profileTurns.run { [self] in keep(ProfileStore()) }) { clean = false }
+                if !(await profileTurns.run { [self] in keep(ProfileStore()) }) { leftovers.append("connection.json") }
             }
             (settings, ownership, preparedFolders) = (.defaults, nil, [:])
-            (state.chosen, state.connection) = (nil, nil)
+            (state.chosen, state.connection, standsInFor) = (nil, nil, nil)
             refreshInitialized()
             set(.welcome)
-            // The settings say that something stayed.
-            if clean { settingsWindow.close() }
-            return (clean, false, kept)
+            settingsWindow.close()
+            return (true, true, kept)
         }
         if !done.ok, done.touched, let previous { Task { await connect(previous) } }
-        if done.ok, deleteDownloads, done.kept {
-            Task { await Dialogs.say(DeskWords.text("reset.downloadsKept", ["dir": folder]), close: DeskWords.system("OK"), over: window?.window) }
-        }
+        var said: [String] = []
+        if done.ok, deleteDownloads, done.kept { said.append(DeskWords.text("reset.downloadsKept", ["dir": folder])) }
+        if !leftovers.isEmpty { said.append(DeskWords.text("reset.leftovers", ["reason": leftovers.joined(separator: ", ")])) }
+        if !said.isEmpty { Task { for text in said { await Dialogs.say(text, close: DeskWords.system("OK"), over: window?.window) } } }
         return (done.ok, false, done.kept)
     }
 
@@ -793,8 +841,15 @@ final class Shell {
 
     func reload() { window?.reload() }
 
+    /// The child is where the page is now.
+    private func stay() {
+        childAt = state.connection?.target ?? shownTarget ?? childAt
+        guard let connection = state.connection, case .profile(let id) = connection.target else { return }
+        childServer = ServerProfile(id: id, name: connection.name, origin: connection.origin)
+    }
+
     func child(_ now: Bool) {
-        childAt = now ? state.connection?.target ?? childAt : nil
+        if now { stay() } else { (childAt, childServer) = (nil, nil) }
         guard child != now else { return }
         child = now
         if childLocked { settingsWindow.close() }

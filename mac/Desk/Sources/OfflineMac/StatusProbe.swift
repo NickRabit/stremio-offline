@@ -61,8 +61,10 @@ public enum StatusProbe {
         let asking = Task { [request] in
             let (bytes, response) = try await session.bytes(for: request, delegate: NoRedirectDelegate())
             var data = Data()
+            // Another answer says enough without its body.
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return (data, response) }
             for try await byte in bytes {
-                guard data.count < bodyLimit else { throw URLError(.dataLengthExceedsMaximum) }
+                guard data.count < bodyLimit else { return (Data(), response) }
                 data.append(byte)
             }
             return (data, response)

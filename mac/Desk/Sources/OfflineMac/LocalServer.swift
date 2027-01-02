@@ -308,6 +308,14 @@ public final class LocalServer {
             launchedWith = nil
             throw interrupted
         }
+        // The server of an app that was killed is still finishing its writing.
+        for _ in 0..<80 where instanceLock == nil && !context.isInterrupted && InstanceLock.isServerLeft(options.userData) {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        if let interrupted = context.interrupted {
+            launchedWith = nil
+            throw interrupted
+        }
         try ensureInstanceLock()
         if let interrupted = context.interrupted {
             launchedWith = nil
@@ -321,6 +329,7 @@ public final class LocalServer {
             launchedWith = nil
             throw Failure.launch(error.localizedDescription)
         }
+        if let pid = child.pid { instanceLock?.belongs(to: pid) }
         let tracked = TrackedChild(child: child)
         tracked.port = port
         context.tracked = tracked
@@ -378,6 +387,8 @@ public final class LocalServer {
             published: settings.publish,
             addresses: addresses
         )
+        // It can end between its answer and now.
+        guard self.tracked === tracked else { throw context.interrupted ?? Failure.refused }
         connection = connected
         if !settings.publish {
             do {
@@ -385,9 +396,6 @@ public final class LocalServer {
             } catch {
                 options.log?("The local port could not be remembered: \(error.localizedDescription)")
             }
-        }
-        if self.tracked !== tracked || connection == nil {
-            throw context.interrupted ?? Failure.refused
         }
         return connected
     }
