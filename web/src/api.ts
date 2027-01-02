@@ -9,6 +9,7 @@ import type { HomeLayoutResponse, HomeResponse, HomeRowId } from "../../server/s
 import { deviceName } from "./device-name";
 import { markSignedOut } from "./signed-out-notice";
 import { noteNetwork } from "./network-place";
+import { TELEVISION_CAPABILITIES, type TelevisionSession } from "./safari-airplay";
 import { browserDevice, browserDrm, offerOnline, variantFor } from "./online-playback";
 import { tellApp, type CatalogueKeepRequest, type KeepRemote, type KeepSource } from "./embedded";
 import { catalogueKeepRequest, keepInPocket, pocketTitles } from "./pocket";
@@ -701,6 +702,9 @@ export const api = {
       subtitleIds: {},
     };
   },
+  /** A playback a television reads by itself over AirPlay. */
+  startForTelevision: (sourceId: string, body: { time: number; audioTrack: number; ordinaryPicture: boolean; texts?: object }) =>
+    request<TelevisionSession>("/api/playback", { method: "POST", body: JSON.stringify({ sourceId, capabilities: TELEVISION_CAPABILITIES, subtitleTrack: null, ...body }), timeoutMs: PLAYBACK_START_MS }),
   setTrack: (id: string, changes: { audio?: number; subtitle?: number | null; quality?: number | null; maxAudioChannels?: number | null; note?: true; time: number }) => request<PlaybackSession>(`/api/playback/${id}/track`, { method: "POST", body: JSON.stringify(changes), timeoutMs: PLAYBACK_RESTART_MS }),
   understoodSound: (id: string, audioTrack: number, understood: boolean) =>
     request<unknown>(`/api/playback/${id}/understood`, { method: "POST", body: JSON.stringify({ audioTrack, understood }) }),

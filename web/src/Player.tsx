@@ -51,7 +51,9 @@ import { pickReplaySubtitle, replayAfterSkip, replayAtPosition, replayShowing, t
 import { readSound, soundEligible, writeSound, type SoundPrefs } from "./player-sound";
 import { elementCaptured, usePlayerSound } from "./use-player-sound";
 import { closeDeviceFile, deviceFilesOn, deviceFileSkills, openDeviceFile, watchStanding, type DeviceFile } from "./device-files";
-import { handOver as sendToAirPlay, useAirPlay, type AirPlayFilm } from "./airplay";
+import { handOver as sendToAirPlay, useAirPlay, type AirPlayFilm, type AirPlayReturn } from "./airplay";
+import { safariAirPlay } from "./safari-airplay";
+import { SafariTelevision } from "./SafariTelevision";
 
 /** A start with more is refused whole; the rest keep playing under the ids they were listed with. */
 const SUBTITLE_IDS_LIMIT = 100;
@@ -353,6 +355,9 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const sleepRef = useRef<Sleep>(null);
   sleepRef.current = sleep;
   const handedOverRef = useRef(false);
+  /** The television plays what this page sent it, so the place is still saved from here. */
+  const savesHereRef = useRef(false);
+  const [television, setTelevision] = useState<{ film: AirPlayFilm; sounds: Track[]; done: (answer: AirPlayReturn) => void } | null>(null);
   const airPlayGenerationRef = useRef(0);
   const airPlayErrorRef = useRef(false);
   const remoteReportRef = useRef<{ stop: () => void; start: () => void } | null>(null);
@@ -2599,7 +2604,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       playId,
     });
     const report = (event: "start" | "progress" | "stop") => {
-      if (handedOverRef.current || remotePlayIdRef.current !== playId) return;
+      if ((handedOverRef.current && !savesHereRef.current) || remotePlayIdRef.current !== playId) return;
       void api.reportRemotePlayback(remoteItem.libraryId, remoteItem.itemId, body(event)).catch(() => undefined);
     };
     lastRemoteReportAt.current = Date.now();
@@ -2627,7 +2632,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       report("progress");
     }, 10_000);
     const leaving = () => {
-      if (!handedOverRef.current && remotePlayIdRef.current === playId) api.reportRemotePlaybackOnUnload(remoteItem.libraryId, remoteItem.itemId, body("stop"));
+      if ((!handedOverRef.current || savesHereRef.current) && remotePlayIdRef.current === playId) api.reportRemotePlaybackOnUnload(remoteItem.libraryId, remoteItem.itemId, body("stop"));
     };
     window.addEventListener("pagehide", leaving);
     return () => {
@@ -2646,7 +2651,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       return;
     }
     if (!open || !remoteItem) return;
-    if (handedOverRef.current) return;
+    if (handedOverRef.current && !savesHereRef.current) return;
     const playId = remotePlayIdRef.current;
     if (!playId) return;
     lastRemoteReportAt.current = Date.now();
@@ -2661,7 +2666,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
 
   const reportSeek = () => {
     if (!open || !remoteItem) return;
-    if (handedOverRef.current) return;
+    if (handedOverRef.current && !savesHereRef.current) return;
     const playId = remotePlayIdRef.current;
     if (!playId) return;
     lastRemoteReportAt.current = Date.now();
@@ -2694,7 +2699,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     });
     let lastSent: { position: number; duration: number } | undefined;
     const send = (final = false) => {
-      if (handedOverRef.current) return;
+      if (handedOverRef.current && !savesHereRef.current) return;
       const body = payload();
       if (body) {
         if (!final && lastSent && Math.abs(body.position - lastSent.position) < 1 && body.duration === lastSent.duration) return;
@@ -2706,7 +2711,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       }
     };
     const leaving = () => {
-      if (handedOverRef.current) return;
+      if (handedOverRef.current && !savesHereRef.current) return;
       const body = payload();
       if (body) api.saveProgressOnUnload({ ...body, final: true });
     };
@@ -2735,7 +2740,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     // The final write names the version it wrote, so the detail behind the player can read its own
     // store again the moment the write landed -- never before it, and never on another version's.
     const send = (final = false) => {
-      if (handedOverRef.current) return;
+      if (handedOverRef.current && !savesHereRef.current) return;
       const body = payload();
       if (!body) return;
       if (!final && lastSent && Math.abs(body.position - lastSent.position) < 1 && body.duration === lastSent.duration) return;
@@ -2747,7 +2752,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
         .catch(() => undefined);
     };
     const leaving = () => {
-      if (handedOverRef.current) return;
+      if (handedOverRef.current && !savesHereRef.current) return;
       const body = payload();
       if (body) api.saveRemoteStateOnUnload(remoteItem.libraryId, remoteItem.itemId, { ...body, final: true });
     };
@@ -2764,7 +2769,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
 
   useEffect(() => {
     handedOverRef.current = false;
-    return () => { airPlayGenerationRef.current += 1; };
+    savesHereRef.current = false;
+    return () => { airPlayGenerationRef.current += 1; setTelevision(null); };
   }, [open, stream]);
 
   useEffect(() => {
@@ -3207,7 +3213,9 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
 
 
   const tv = useLiveTv();
-  const airPlay = useAirPlay();
+  const airPlayInApp = useAirPlay();
+  const airPlayHere = useMemo(() => safariAirPlay(), []);
+  const airPlay = airPlayInApp || airPlayHere;
   const onTv = tvRequest(stream, tvTitle);
 
   const pauseForTv = () => {
@@ -3254,13 +3262,15 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     const current = () => airPlayGenerationRef.current === generation
       && playerStreamRef.current === sourceStream
       && openRef.current;
-    remoteReportRef.current?.stop();
+    savesHereRef.current = !airPlayInApp;
+    if (airPlayInApp) remoteReportRef.current?.stop();
     handedOverRef.current = true;
     /** The film is this page's again. A timer that ran out meanwhile has nothing left to stop. */
     const takeBack = () => {
       const timer = sleepRef.current;
       if (timer !== null && timer !== "end" && Date.now() >= timer.at) { sleepRef.current = null; setSleep(null); }
       handedOverRef.current = false;
+      savesHereRef.current = false;
       remoteReportRef.current?.start();
     };
     try {
@@ -3323,7 +3333,9 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
         poster: progressPoster ?? null,
         progress,
       };
-      const answer = await sendToAirPlay(film);
+      const answer = airPlayInApp ? await sendToAirPlay(film)
+        : await new Promise<AirPlayReturn>((done) => setTelevision({ film, sounds: sourceSession.audioTracks, done }));
+      setTelevision(null);
       if (!current()) return;
       const savedKey = progressKey ?? (sourceStream.remoteItem ? remoteVersionKey(sourceStream.remoteItem) : undefined);
       if (savedKey) onProgressSavedRef.current?.(savedKey);
@@ -4015,6 +4027,12 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
         </div>
       </div>
     </div>
+    {television && <SafariTelevision film={television.film} sounds={television.sounds} soundLabel={trackLabel} onDone={television.done}
+      onPlace={(position, standing) => {
+        timeRef.current = position;
+        reportRef.current = { ...reportRef.current, position };
+        setPaused(standing);
+      }}/>}
     {partySays && !error && <div className="player-party-says" role="status"><Users/> {partySays}</div>}
     {party && seat.apart && <div className="player-party-says"><span>{t("party.alone")}</span><button type="button" onClick={seat.toggle}>{t("party.rejoin")}</button></div>}
     {party && seat.touchNeeded && <button type="button" className="player-party-touch primary" onClick={seat.touched}><Play/> {t("party.touch")}</button>}

@@ -4623,3 +4623,9 @@ body:has(.player-party-says) .toast{top:calc(132px + env(safe-area-inset-top,0px
 .open-in-app{display:inline-flex;align-items:center;justify-self:start;gap:8px;min-height:44px;color:var(--accent2);font-size:13px;font-weight:700;text-decoration:none}
 .open-in-app:hover{text-decoration:underline}
 .open-in-app svg{width:17px;height:17px;flex-shrink:0}
+.safari-tv-card{width:min(480px,100%)}.safari-tv{display:flex;flex-direction:column;gap:16px;text-align:center}.safari-tv .identify-hint,.safari-tv-says{margin:0}.safari-tv-says{font-weight:700}
+.safari-tv-film{position:absolute;width:160px;height:90px;opacity:0;pointer-events:none}
+.safari-tv-pick{align-self:center;display:inline-flex;align-items:center;gap:8px;min-height:44px}
+.safari-tv-time input{width:100%}.safari-tv-time>div{display:flex;justify-content:space-between;color:var(--muted);font-variant-numeric:tabular-nums}
+.safari-tv-keys{display:flex;align-items:center;justify-content:center;gap:18px}.safari-tv-keys button{display:grid;place-items:center;width:44px;height:44px;padding:0}.safari-tv-keys .primary{width:60px;height:60px;border-radius:50%}
+.safari-tv-choices{display:grid;gap:12px;text-align:left}.safari-tv-choices label{display:grid;gap:6px}
