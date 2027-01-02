@@ -109,9 +109,14 @@ final class MainWindow: NSObject, NSWindowDelegate {
             server: server, changeServer: { [weak shell] in shell?.openSettings() },
             shows: { [weak self, weak shell] browser in
                 shown.browser = browser
+                guard let browser, let self, case .remote(let current, _, _) = page, current === server else { return }
+                shell?.child(browser.session.account.isChild)
+            },
+            asks: { [weak self, weak shell] in
                 guard let self, case .remote(let current, _, _) = page, current === server else { return }
-                shell?.child(browser?.session.account.isChild == true)
-            })
+                shell?.child(false)
+            },
+            locked: { [weak shell] in shell?.childLocked == true })
             // The shared pages draw their own fields; the Mac would put its frame inside them.
             .textFieldStyle(.plain))
         view.sizingOptions = []
@@ -122,7 +127,11 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
     func closePage() {
         pageView?.removeFromSuperview()
-        if case .plain(let plain) = page { plain.close() }
+        switch page {
+        case .plain(let plain): plain.close()
+        case .remote(let server, _, _): server.entrance.abandon()
+        case nil: break
+        }
         page = nil
     }
 

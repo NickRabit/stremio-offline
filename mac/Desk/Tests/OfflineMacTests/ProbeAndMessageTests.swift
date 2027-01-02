@@ -92,6 +92,20 @@ final class ProbeAndMessageTests: XCTestCase {
         XCTAssertEqual(unreachable, .failure(.unreachable))
     }
 
+    func testAServerThatDripsOrTalksWithoutEndIsGivenUp() async throws {
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n"
+        let dripping = try TinyHTTPServer(response: head, drips: true)
+        let port = try await dripping.start(), started = Date()
+        let dripped = await StatusProbe.probe("http://127.0.0.1:\(port)", session: .shared, timeout: 0.5)
+        XCTAssertEqual(dripped, .failure(.unreachable))
+        XCTAssertLessThan(Date().timeIntervalSince(started), 2)
+
+        let endless = try TinyHTTPServer(response: head + String(repeating: " ", count: 70_000) + #"{"status":"ok","version":"1","restricted":false,"secure":false}"#)
+        let endlessPort = try await endless.start()
+        let refused = await StatusProbe.probe("http://127.0.0.1:\(endlessPort)", session: .shared, timeout: 2)
+        XCTAssertEqual(refused, .failure(.unreachable))
+    }
+
     func testServerMessageReaders() throws {
         XCTAssertEqual(
             ServerMessages.readReadyMessage(["type": "ready", "port": 51234, "address": "127.0.0.1"]),
@@ -170,8 +184,18 @@ private final class TinyHTTPServer: @unchecked Sendable {
     private var startContinuation: CheckedContinuation<UInt16, Error>?
     private var connections: [NWConnection] = []
 
-    init(response: String?) throws {
-        self.response = response
+    private let drips: Bool
+
+    /// A byte of the body every 50 ms, without an end.
+    private func drip(_ connection: NWConnection) {
+        connection.send(content: Data(" ".utf8), completion: .contentProcessed { [weak self] error in
+            guard let self, error == nil else { return }
+            queue.asyncAfter(deadline: .now() + 0.05) { self.drip(connection) }
+        })
+    }
+
+    init(response: String?, drips: Bool = false) throws {
+        (self.response, self.drips) = (response, drips)
         listener = try NWListener(using: .tcp, on: .any)
         listener.newConnectionHandler = { [weak self] connection in
             guard let self else {
@@ -183,6 +207,7 @@ private final class TinyHTTPServer: @unchecked Sendable {
             guard let response = self.response else { return }
             connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak connection] _, _, _, _ in
                 connection?.send(content: Data(response.utf8), completion: .contentProcessed { _ in
+                    if drips, let connection { return self.drip(connection) }
                     connection?.cancel()
                 })
             }

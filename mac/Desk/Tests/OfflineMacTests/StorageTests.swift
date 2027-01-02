@@ -218,6 +218,10 @@ final class StorageTests: XCTestCase {
             DownloadFolder.suggested(home: "/Users/someone", videos: "/Users/someone/Movies"),
             "/Users/someone/Movies/Stremio Offline"
         )
+        XCTAssertEqual(
+            DownloadFolder.suggested(home: "/Users/someone", videos: "/Users/someone/Movies", app: "Another App"),
+            "/Users/someone/Movies/Another App"
+        )
 
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

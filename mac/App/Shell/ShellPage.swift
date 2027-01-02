@@ -84,6 +84,8 @@ final class ShellPage: NSObject {
               let shell, let body = message.body as? [String: Any], let name = body["name"] as? String else { throw Refused(why: "unexpected sender") }
         let input = (body["input"] as? String).flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8), options: .fragmentsAllowed) }
         let fields = input as? [String: Any] ?? [:]
+        // A child may only go on where it is.
+        guard !shell.childLocked || Self.openToChild.contains(name) else { throw Refused(why: "a child account cannot change the app") }
         switch name {
         case "getState":
             ready = true
@@ -92,7 +94,7 @@ final class ShellPage: NSObject {
             return Self.json(shell.state)
         case "connect":
             guard let target = Self.target(fields) else { throw Refused(why: "invalid target") }
-            guard !shell.childLocked else { throw Refused(why: "a child account cannot change the server") }
+            guard shell.mayConnect(target) else { throw Refused(why: "a child account cannot change the server") }
             await shell.connect(target)
         case "cancelSetup": await shell.cancelSetup()
         case "saveProfile":
@@ -141,6 +143,8 @@ final class ShellPage: NSObject {
         }
         return nil
     }
+
+    private static let openToChild: Set<String> = ["getState", "connect", "toastAction", "dismissToast", "copyText"]
 
     private struct Prepared: Encodable { let ok: Bool; var dir: String?; var reason: String? }
 

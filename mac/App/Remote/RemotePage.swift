@@ -10,6 +10,10 @@ struct RemotePage: View {
     let changeServer: () -> Void
     /// Whose page is on screen has changed.
     let shows: (WebBrowser?) -> Void
+    /// Nobody is signed in, so the page asks who it is.
+    let asks: () -> Void
+    /// A child was here last, and only an adult leads it away.
+    let locked: () -> Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var network = NetworkWatch()
     @StateObject private var coordinator: FrameCoordinator
@@ -17,8 +21,9 @@ struct RemotePage: View {
 
     private var entrance: Entrance { server.entrance }
 
-    init(server: RemoteServer, changeServer: @escaping () -> Void, shows: @escaping (WebBrowser?) -> Void) {
-        (self.server, self.changeServer, self.shows) = (server, changeServer, shows)
+    init(server: RemoteServer, changeServer: @escaping () -> Void, shows: @escaping (WebBrowser?) -> Void, asks: @escaping () -> Void,
+         locked: @escaping () -> Bool) {
+        (self.server, self.changeServer, self.shows, self.asks, self.locked) = (server, changeServer, shows, asks, locked)
         _coordinator = StateObject(wrappedValue: FrameCoordinator(entrance: server.entrance))
     }
 
@@ -42,6 +47,7 @@ struct RemotePage: View {
             Task { await entrance.open() }
         }
         .onDisappear { shows(nil) }
+        .onChange(of: asksWho, initial: true) { _, now in if now { asks() } }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in entrance.active(false) }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
             entrance.active(true)
@@ -64,6 +70,13 @@ struct RemotePage: View {
         }
     }
 
+    private var asksWho: Bool {
+        switch entrance.place {
+        case .signIn, .firstRun, .password, .secondFactor, .chooser: true
+        case .opening, .offline, .inside: false
+        }
+    }
+
     @ViewBuilder private var placeView: some View {
         switch entrance.place {
         case .opening:
@@ -72,7 +85,7 @@ struct RemotePage: View {
                 LookSpinner()
             }
         case .offline(let address):
-            OfflinePage(address: address, texts: entrance.texts, retry: { Task { await entrance.open() } }, changeServer: changeServer)
+            OfflinePage(address: address, texts: entrance.texts, retry: { Task { await entrance.open() } }, changeServer: locked() ? nil : changeServer)
         case .signIn(let model):
             SignInPage(model: model, texts: entrance.texts, fixedServer: true)
         case .firstRun(let model):

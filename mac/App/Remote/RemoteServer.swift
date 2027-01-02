@@ -9,26 +9,38 @@ final class RemoteServer {
     let entrance: Entrance
     let choices: ServerChoices
 
+    /// One for all: each would hold on to its connections for as long as the app runs.
+    private static let web = Web(agent: "StremioOfflineMac/\(Parts.version)")
+
     init(_ origin: String, language: String) {
         self.origin = origin
-        let choices = ServerChoices(origin), store = SessionKeys()
+        let choices = ServerChoices(origin)
         choices["server"] = origin
         self.choices = choices
-        let device = DeviceChoices(
-            model: "Mac",
-            read: { choices[$0] },
-            write: { choices[$0] = $1 })
         entrance = Entrance(
-            store: store, choices: choices, language: language,
+            store: SessionKeys(), choices: choices, language: language,
             pockets: { Pockets.shared.keeper($0, $1) },
-            make: { Client($0, transport: Web(agent: "StremioOfflineMac/\(Parts.version)"), store: store, device: device) })
+            make: { Self.client($0, choices) })
+    }
+
+    private static func client(_ address: Address, _ choices: ServerChoices) -> Client {
+        let device = DeviceChoices(model: "Mac", read: { choices[$0] }, write: { choices[$0] = $1 })
+        return Client(address, transport: web, store: SessionKeys(), device: device)
+    }
+
+    private static func store(_ origin: String) -> (store: PocketStore, account: String)? {
+        ServerChoices(origin)["pocket"].map { (PocketStore.shared(Parts.data.appending(path: "Pocket"), server: origin, account: $0), $0) }
     }
 
     /// Whether anything kept from here plays without the server.
-    static func keeps(_ origin: String) -> Bool {
-        guard let account = ServerChoices(origin)["pocket"] else { return false }
-        let store = PocketStore.shared(Parts.data.appending(path: "Pocket"), server: origin, account: account)
-        return store.opens || store.titles.contains { $0.state == .loading || $0.state == .checking }
+    static func keeps(_ origin: String) -> Bool { store(origin)?.store.opens == true }
+
+    /// The same once the films that came while the app was closed are taken in.
+    static func keepsAfterAll(_ origin: String) async -> Bool {
+        guard let (store, account) = store(origin), let address = Address(origin),
+              store.titles.contains(where: { $0.state == .loading || $0.state == .checking }) else { return false }
+        await Pockets.shared.keeper(client(address, ServerChoices(origin)), account).takeIn()
+        return store.opens
     }
 }
 
@@ -45,7 +57,10 @@ struct ServerChoices: OfflinePhone.Choices {
         }
     }
 
-    func forget() {
-        for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix(prefix) { UserDefaults.standard.removeObject(forKey: key) }
+    /// Of every server there ever was, also at an address that was changed since. With it goes whose data the web views hold.
+    static func forgetAll() {
+        for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix("server ") || key.hasPrefix("web-owner ") {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
     }
 }

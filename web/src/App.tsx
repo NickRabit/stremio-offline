@@ -2223,7 +2223,7 @@ export function App() {
   /** The account menu and the child switcher sign out through the same call. */
   const signOut = async () => {
     if (pocketPage) {
-      tellApp({ type: "session", account: null });
+      tellApp({ type: "signOut" });
       return;
     }
     const endpoint = await currentSubscription().then((subscription) => subscription?.endpoint).catch(() => undefined);

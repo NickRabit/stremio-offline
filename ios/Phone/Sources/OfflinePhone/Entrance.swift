@@ -415,6 +415,12 @@ public protocol Choices {
         ask(server: server, adding: true)
     }
 
+    /// Its page is gone for good. What still waits for an answer must not write down any more whose films open here.
+    public func abandon() {
+        place = .opening
+        _ = step()
+    }
+
     public func signOut() async {
         dropArrival()
         choices["offline-by-hand"] = nil

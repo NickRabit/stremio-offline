@@ -104,7 +104,12 @@ final class WebBrowser: NSObject, ObservableObject {
         activePage = start
         bars = BarState(selected: start, collapsed: collapsed)
         base = session.pocket ? PocketScheme.base : session.client.address.base
-        let identifier = Self.identifier(session.pocket ? session.client.address.base + "\n" + session.account.name : session.client.address.base)
+        #if canImport(UIKit)
+        let whose = session.account.name
+        #else
+        let whose = session.account.raw["id"].text ?? session.account.name
+        #endif
+        let identifier = Self.identifier(session.pocket ? session.client.address.base + "\n" + whose : session.client.address.base)
         let dataStore = WKWebsiteDataStore(forIdentifier: identifier)
         store = dataStore
         let configuration = WKWebViewConfiguration()
@@ -281,15 +286,17 @@ final class WebBrowser: NSObject, ObservableObject {
     private func prepare(initialQuery: String? = nil) async {
         if prepared { return }
         guard belongs else { return }
-        let defaults = UserDefaults.standard
+        let defaults = UserDefaults.standard, before = defaults.string(forKey: ownerKey)
+        // By its id: an account can be deleted and another one made with the same name. Older versions wrote down the name.
+        let owner = session.account.raw["id"].text ?? session.account.name
         if session.pocket {
             // The store is the account's own, so there is nobody else's data to clear and no cookie to give.
-        } else if defaults.string(forKey: ownerKey) == session.account.name {
+        } else if before == owner || before == session.account.name {
             await removeCookies()
         } else {
             await clearStore()
-            defaults.set(session.account.name, forKey: ownerKey)
         }
+        if !session.pocket, before != owner { defaults.set(owner, forKey: ownerKey) }
         guard belongs else { return }
         if !session.pocket { await putCookies() }
         prepared = true
@@ -418,6 +425,12 @@ final class WebBrowser: NSObject, ObservableObject {
             (reported, loaded, slow) = (true, true, false)
             sessionHandled = true
             finishArrivalIfReady()
+        case "signOut" where session.pocket:
+            guard isShown, belongs else { return }
+            Task {
+                await clear()
+                await entrance.signOut()
+            }
         case "pocket":
             tellPocket()
         case "drop":
@@ -691,6 +704,14 @@ final class WebBrowser: NSObject, ObservableObject {
     }
     #endif
 
+    private func receive(_ download: WKDownload) {
+        #if canImport(UIKit)
+        download.delegate = self
+        #else
+        SavedFiles.shared.take(download, over: webView.window)
+        #endif
+    }
+
     func failDownload(_ download: WKDownload) {
         if let found = downloads.removeValue(forKey: ObjectIdentifier(download)) {
             try? FileManager.default.removeItem(at: found.folder)
@@ -744,11 +765,11 @@ extension WebBrowser: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
-        download.delegate = self
+        receive(download)
     }
 
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
-        download.delegate = self
+        receive(download)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

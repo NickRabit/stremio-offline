@@ -24,8 +24,7 @@ final class PlainPage: NSObject {
     private var waiting: CheckedContinuation<Bool, Never>?
     private var result: Bool?
     private var left: CheckedContinuation<Void, Never>?
-    private var leaving = false
-    private var files: [ObjectIdentifier: String] = [:]
+    private var leaving: Task<Void, Never>?
 
     init(_ place: Place, shell: Shell, arrived: @escaping () -> Void = {}) {
         (self.place, self.shell, self.arrived) = (place, shell, arrived)
@@ -81,15 +80,19 @@ final class PlainPage: NSObject {
     /// An empty page in its place makes the page end its session properly.
     func retire() async {
         guard let blank = URL(string: "about:blank"), result == true else { return }
-        leaving = true
-        await withCheckedContinuation { continuation in
-            left = continuation
-            webView.load(URLRequest(url: blank))
-            Task {
-                try? await Task.sleep(for: .seconds(2))
-                gone()
+        // Asked for twice when the window is closed in the middle of a change of server.
+        let leaving = leaving ?? Task {
+            await withCheckedContinuation { continuation in
+                left = continuation
+                webView.load(URLRequest(url: blank))
+                Task {
+                    try? await Task.sleep(for: .seconds(2))
+                    gone()
+                }
             }
         }
+        self.leaving = leaving
+        await leaving.value
     }
 
     private func gone() {
@@ -106,6 +109,13 @@ final class PlainPage: NSObject {
     static func forgetThisMac() async {
         let store = WKWebsiteDataStore(forIdentifier: thisMac)
         await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+    }
+
+    /// The sign-ins and everything else the pages of other servers left here.
+    static func forgetOthers() async {
+        for one in await WKWebsiteDataStore.allDataStoreIdentifiers where one != thisMac {
+            await WKWebsiteDataStore(forIdentifier: one).removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+        }
     }
 
     private static func identifier(_ origin: String) -> UUID {
@@ -156,7 +166,7 @@ extension PlainPage: WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         if action.shouldPerformDownload { return .download }
         guard action.targetFrame?.isMainFrame != false, let url = action.request.url else { return .allow }
-        if leaving || stays(url) { return .allow }
+        if leaving != nil || stays(url) { return .allow }
         if !place.isThisMac, ServerAddress.isAccessSignInUrl(url.absoluteString) { return .allow }
         external(url)
         return .cancel
@@ -167,11 +177,11 @@ extension PlainPage: WKNavigationDelegate {
         return attached || !response.canShowMIMEType ? .download : .allow
     }
 
-    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { download.delegate = self }
-    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { download.delegate = self }
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { SavedFiles.shared.take(download, over: webView.window) }
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { SavedFiles.shared.take(download, over: webView.window) }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        if leaving { return gone() }
+        if leaving != nil { return gone() }
         settle(true)
         guard stays(webView.url), webView.url?.path().hasPrefix("/cdn-cgi/") != true else { return }
         arrived()
@@ -184,7 +194,7 @@ extension PlainPage: WKNavigationDelegate {
     private func failed(_ error: Error) {
         let code = (error as NSError).code
         // Called off for another page, or turned into a download.
-        guard !leaving, code != NSURLErrorCancelled, code != 102 else { return }
+        guard leaving == nil, code != NSURLErrorCancelled, code != 102 else { return }
         if result == nil { settle(false) } else { shell?.pageFailed() }
     }
 }
@@ -210,24 +220,6 @@ extension PlainPage: WKUIDelegate {
 
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo) async -> [URL]? {
         await Dialogs.files(parameters, over: webView.window)
-    }
-}
-
-extension PlainPage: WKDownloadDelegate {
-    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async -> URL? {
-        guard let place = await Dialogs.destination(suggestedFilename, over: webView.window) else { return nil }
-        files[ObjectIdentifier(download)] = place.lastPathComponent
-        shell?.saving(1)
-        return place
-    }
-
-    func downloadDidFinish(_ download: WKDownload) { ended(download, ok: true) }
-    func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) { ended(download, ok: false) }
-
-    private func ended(_ download: WKDownload, ok: Bool) {
-        guard let name = files.removeValue(forKey: ObjectIdentifier(download)) else { return }
-        shell?.saving(-1)
-        shell?.saved(name, ok: ok)
     }
 }
 

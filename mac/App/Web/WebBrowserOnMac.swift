@@ -28,17 +28,6 @@ extension WebBrowser {
     }
 }
 
-extension WebBrowser: WKDownloadDelegate {
-    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async -> URL? {
-        await Dialogs.destination(suggestedFilename, over: webView.window)
-    }
-
-    func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {
-        // Not choosing a place for the file is no failure.
-        if (error as NSError).code != NSURLErrorCancelled { failDownload(download) }
-    }
-}
-
 struct WebSurface: NSViewRepresentable {
     let browser: WebBrowser
     let shown: Bool

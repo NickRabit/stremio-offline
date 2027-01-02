@@ -51,10 +51,7 @@ enum Dialogs {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = (name as NSString).lastPathComponent
         panel.directoryURL = URL.downloadsDirectory
-        guard await run(panel, over: window) == .OK, let url = panel.url else { return nil }
-        // The person has just agreed to replace it, and a download does not write over a file.
-        try? FileManager.default.removeItem(at: url)
-        return url
+        return await run(panel, over: window) == .OK ? panel.url : nil
     }
 
     private static func run(_ panel: NSSavePanel, over window: NSWindow?) async -> NSApplication.ModalResponse {

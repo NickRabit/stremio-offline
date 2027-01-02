@@ -465,6 +465,8 @@ public final class LocalServer {
             options.onPlannedRestart?()
             return
         }
+        instanceLock?.release()
+        instanceLock = nil
         options.log?("The local server exited (code \(code)).")
         options.onUnexpectedExit?()
     }

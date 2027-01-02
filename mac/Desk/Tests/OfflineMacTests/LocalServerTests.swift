@@ -446,6 +446,18 @@ final class LocalServerTests: XCTestCase {
         XCTAssertEqual(unavailable, AccountRecoveryCheckResult(outcome: .unavailable))
     }
 
+    func testACrashLetsAnotherCopyOfTheAppRunTheServer() async throws {
+        let harness = try ServerHarness()
+        defer { harness.cleanUp() }
+        let start = Task { try await harness.server.start() }
+        let child = await harness.queue.child(0)
+        child.message(["type": "ready", "port": 51234, "address": "127.0.0.1"])
+        _ = try await start.value
+        XCTAssertNil(try InstanceLock(harness.directory))
+        child.emitExit(9)
+        XCTAssertNotNil(try InstanceLock(harness.directory))
+    }
+
     func testTheOtherInstanceLockBlocksALaunchUntilStop() async throws {
         let harness = try ServerHarness()
         defer { harness.cleanUp() }

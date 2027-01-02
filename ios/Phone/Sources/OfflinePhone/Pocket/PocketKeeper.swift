@@ -2029,7 +2029,7 @@ public enum PocketNews: Sendable {
     }
 
     private func check(_ id: String) async {
-        guard let title = store.title(id), looking.insert(id).inserted else { return }
+        guard let title = store.title(id), title.state == .checking, looking.insert(id).inserted else { return }
         work += 1
         defer { (_, work) = (looking.remove(id), work - 1) }
         let file = store.file(title), converted = title["converted"].isTrue
@@ -2104,7 +2104,16 @@ public enum PocketNews: Sendable {
     public func takeIn() async {
         guard !retired, store.titles.contains(where: { $0.state == .loading || $0.state == .checking }) else { return }
         // Being asked what it carries, the system hands over what it has finished, a moment after it answers.
-        _ = await carrier.carried()
+        let running = await carrier.carried()
+        guard !retired else { return }
+        // Known here too, or a permission taken back before the server answers would not reach them.
+        for (id, mobile) in running {
+            guard var title = store.title(id), title.state == .loading else { continue }
+            active.insert(id)
+            guard title["mobile"].bool != mobile else { continue }
+            title["mobile"] = .bool(mobile)
+            put(title)
+        }
         for _ in 0..<10 where !store.titles.contains(where: { $0.state == .checking }) { try? await Task.sleep(for: .milliseconds(50)) }
         for title in store.titles where title.state == .checking && !looking.contains(title.id) { await check(title.id) }
         while !looking.isEmpty, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) }

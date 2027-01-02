@@ -2,7 +2,7 @@
 # Makes the Mac app with everything inside it: the web, the server, Node and FFmpeg.
 #   mac/build.sh            the app to try, in mac/build/Build/Products/Release
 #   SIGN="Apple Development" mac/build.sh   signed, so that macOS remembers what it was allowed
-# Parts that are there already are not made again: remove mac/parts to start over.
+# Node and FFmpeg are not made again when the right ones are there.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; root="$here/.."
 
@@ -17,10 +17,9 @@ if [ "$("$here/parts/node" --version 2>/dev/null || true)" != "v$node_version" ]
   tar -xzf "$work/node.tar.gz" -C "$work"
   mkdir -p "$here/parts"; cp "$work/$name/bin/node" "$here/parts/node"
 fi
-if [ ! -x "$here/parts/ffmpeg/ffmpeg" ]; then
-  npm run build:ffmpeg --prefix "$root/desktop"
-  mkdir -p "$here/parts"; cp -R "$root/desktop/ffmpeg" "$here/parts/ffmpeg"
-fi
+# Does nothing when the one that is there was made the same way.
+npm run build:ffmpeg --prefix "$root/desktop"
+mkdir -p "$here/parts"; rsync -a --delete "$root/desktop/ffmpeg/" "$here/parts/ffmpeg/"
 npm run build --prefix "$root"
 npm run build --prefix "$root/desktop"
 npm run build:renderer --prefix "$root/desktop"

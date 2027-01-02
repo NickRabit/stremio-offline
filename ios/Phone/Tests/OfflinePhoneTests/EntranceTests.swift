@@ -981,6 +981,35 @@ import XCTest
         }
     }
 
+    func testAnEntranceLeftBehindDoesNotSayWhoseFilmsOpenHere() async {
+        final class Idle: PocketCarrier {
+            var told: ((String, PocketNews) -> Void)?
+            func carry(_ id: String, _ request: URLRequest, resume: Bool) {}
+            func stop(_ id: String) {}
+            func carried() async -> [String: Bool] { [:] }
+        }
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let choices = MemoryChoices(["server": base, "pocket": "2"])
+        let made = Entrance(store: store, choices: choices, language: "en", pockets: { client, account in
+            PocketKeeper(client, PocketStore(folder, server: client.address.base, account: account),
+                         carrier: Idle(), look: { _ in nil }, room: { 0 })
+        }) { [self] address in Client(address, transport: server, store: self.store) }
+        saved("a")
+        server.on("GET /api/auth/me", answerAccount("Ada", ["id": "1"]))
+        server.on("GET /api/settings", ["uiLanguage": "en"])
+        server.hold("GET /api/settings")
+
+        let opening = Task { await made.open() }
+        await until("the settings are asked for") { self.server.lines.contains("GET /api/settings") }
+        made.abandon()
+        server.release("GET /api/settings")
+        await opening.value
+
+        XCTAssertEqual(choices["pocket"], "2")
+        if case .inside = made.place { XCTFail("went in although nobody is there") }
+    }
+
     func testAFilmThatCameWhileTheAppWasClosedJoinsTheOthersWithoutTheServer() async throws {
         final class Finished: PocketCarrier {
             var told: ((String, PocketNews) -> Void)?

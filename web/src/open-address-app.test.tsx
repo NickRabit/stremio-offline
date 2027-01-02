@@ -1132,7 +1132,7 @@ describe("the sidebar without a server", () => {
     expect([...document.querySelectorAll<HTMLButtonElement>('.account-menu [role="menuitem"]')]
       .map((button) => button.textContent)).toEqual([en["app.signOut"]]);
     await act(async () => { document.querySelector<HTMLButtonElement>('.account-menu [role="menuitem"]')!.click(); });
-    expect(postMessage).toHaveBeenLastCalledWith({ type: "session", account: null });
+    expect(postMessage).toHaveBeenLastCalledWith({ type: "signOut" });
     expect(state.requests.some((request) => request.path === "/api/auth/logout")).toBe(false);
   });
 

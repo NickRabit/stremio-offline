@@ -22,6 +22,8 @@ public enum StatusProbe {
         case accessRequired = "access-required"
     }
 
+    private static let bodyLimit = 64 * 1024
+
     public static func readStatus(_ body: Any) -> StatusInfo? {
         guard let record = body as? [String: Any],
               record["status"] as? String == "ok",
@@ -55,11 +57,25 @@ public enum StatusProbe {
         guard let url = URL(string: server.origin + "/api/status") else { return .failure(.invalid) }
         var request = URLRequest(url: url)
         request.timeoutInterval = timeout
-        let delegate = NoRedirectDelegate()
+        // The request's own limit starts anew with every byte, so a server that drips would never be given up.
+        let asking = Task { [request] in
+            let (bytes, response) = try await session.bytes(for: request, delegate: NoRedirectDelegate())
+            var data = Data()
+            for try await byte in bytes {
+                guard data.count < bodyLimit else { throw URLError(.dataLengthExceedsMaximum) }
+                data.append(byte)
+            }
+            return (data, response)
+        }
+        let limit = Task {
+            try await Task.sleep(for: .seconds(timeout))
+            asking.cancel()
+        }
+        defer { limit.cancel() }
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await session.data(for: request, delegate: delegate)
+            (data, response) = try await withTaskCancellationHandler { try await asking.value } onCancel: { asking.cancel() }
         } catch {
             return .failure(.unreachable)
         }

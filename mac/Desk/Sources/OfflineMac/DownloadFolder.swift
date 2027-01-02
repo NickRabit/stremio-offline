@@ -127,8 +127,9 @@ public enum DownloadFolder {
         return false
     }
 
-    public static func suggested(home: String, videos: String) -> String {
-        URL(fileURLWithPath: resolve(videos)).appendingPathComponent("Stremio Offline").path
+    /// An app of its own needs a folder of its own: two that share one would both take it for theirs, and a reset deletes it.
+    public static func suggested(home: String, videos: String, app: String = "Stremio Offline") -> String {
+        URL(fileURLWithPath: resolve(videos)).appendingPathComponent(app).path
     }
 
     public static func prepare(
