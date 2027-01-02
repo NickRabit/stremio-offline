@@ -205,6 +205,8 @@ export function useSystemBack({ view, root, enabled, account, goRoot }: {
     const observer = new MutationObserver(later);
     observer.observe(document.body, { childList: true, subtree: true });
     for (const type of ["keydown", "click"]) document.addEventListener(type, onTap, true);
+    // A tap on the phone app's own bars, which lie over the page. Captured: asked before the page changes.
+    window.addEventListener("stremio-offline-open", onTap, true);
     window.addEventListener("popstate", onPop);
     window.addEventListener("pageshow", onShow);
     return () => {
@@ -214,6 +216,7 @@ export function useSystemBack({ view, root, enabled, account, goRoot }: {
       history.scrollRestoration = restoration;
       observer.disconnect();
       for (const type of ["keydown", "click"]) document.removeEventListener(type, onTap, true);
+      window.removeEventListener("stremio-offline-open", onTap, true);
       window.removeEventListener("popstate", onPop);
       window.removeEventListener("pageshow", onShow);
       check.current = () => {};

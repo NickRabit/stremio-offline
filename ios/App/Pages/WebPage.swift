@@ -35,7 +35,7 @@ struct PageLeave: Sendable {
 
 @MainActor
 final class WebBrowser: NSObject, ObservableObject {
-    let webView: WKWebView
+    let webView: PageView
     @Published var offline = false
     @Published var downloadError: String?
     @Published private(set) var bars: BarState
@@ -123,7 +123,7 @@ final class WebBrowser: NSObject, ObservableObject {
             configuration.setURLSchemeHandler(scheme, forURLScheme: PocketScheme.name)
             self.scheme = scheme
         }
-        webView = WKWebView(frame: .zero, configuration: configuration)
+        webView = PageView(frame: .zero, configuration: configuration)
         super.init()
 
         messageBridge = MessageBridge(owner: self)
@@ -1008,21 +1008,57 @@ private final class CookieBridge: NSObject, WKHTTPCookieStoreObserver {
     }
 }
 
+/// The web view reports a swipe Back only when it starts on the view itself, and on an iPad the app's side bar
+/// lies over that edge. So the gesture is held by the view around both of them. WebKit turns its gestures on and
+/// off by itself, so here they only move.
+final class PageView: WKWebView {
+    /// False while something of the app covers the page, which then has to stop the gesture as it stops a tap.
+    var takesEdge = false {
+        didSet { if takesEdge != oldValue { swipes.forEach(place) } }
+    }
+    private var swipes: [UIScreenEdgePanGestureRecognizer] = []
+
+    /// WebKit adds its gestures here.
+    override func addGestureRecognizer(_ recognizer: UIGestureRecognizer) {
+        super.addGestureRecognizer(recognizer)
+        guard let swipe = recognizer as? UIScreenEdgePanGestureRecognizer, swipe.edges == .left else { return }
+        swipes.removeAll { $0 === swipe }
+        swipes.append(swipe)
+        place(swipe)
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        swipes.forEach(place)
+    }
+
+    private func place(_ swipe: UIScreenEdgePanGestureRecognizer) {
+        guard takesEdge, window != nil, let around else { return super.addGestureRecognizer(swipe) }
+        around.addGestureRecognizer(swipe)
+    }
+
+    private var around: UIView? {
+        sequence(first: self as UIResponder, next: \.next).lazy.compactMap { $0 as? UIViewController }.first?.view
+    }
+}
+
 struct WebSurface: UIViewRepresentable {
     let browser: WebBrowser
     let shown: Bool
+    let takesEdge: Bool
 
-    func makeUIView(context: Context) -> WKWebView {
+    func makeUIView(context: Context) -> PageView {
         update(browser.webView)
         return browser.webView
     }
 
-    func updateUIView(_ webView: WKWebView, context: Context) {
+    func updateUIView(_ webView: PageView, context: Context) {
         update(webView)
     }
 
-    private func update(_ webView: WKWebView) {
+    private func update(_ webView: PageView) {
         webView.isUserInteractionEnabled = shown
+        webView.takesEdge = takesEdge
         webView.accessibilityElementsHidden = !shown
     }
 }

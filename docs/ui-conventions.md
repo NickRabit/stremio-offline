@@ -64,6 +64,8 @@ from the page, so a back control that has several steps ahead says how many
 
 Entries are added by a tap only. Browsers skip those a page adds by itself, and
 Playwright's `goBack` does not, so it cannot show that mistake.
+A tap on the bars of the iPhone and iPad app counts as well: it reaches the page as the
+`stremio-offline-open` event.
 
 The device's Forward shows again what Back or the page's own control closed: the section,
 the folder or title in it, and every detail, person or row over it, scrolled as it was left.
