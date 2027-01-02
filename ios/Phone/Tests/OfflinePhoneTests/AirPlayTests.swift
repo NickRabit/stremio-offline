@@ -547,8 +547,7 @@ final class AirPlayTests: XCTestCase {
         play.player.resume()
         play.externalChanged(false)
         XCTAssertFalse(play.player.isMeantToPlay, "without an output it stops at once")
-        try await Task.sleep(for: .seconds(2.3))
-        XCTAssertEqual(play.stage, .choosing)
+        await until("the television is given up", 10) { play.stage == .choosing }
         XCTAssertFalse(play.player.isMeantToPlay, "nothing sounds from the phone by itself")
         play.externalChanged(true)
         XCTAssertTrue(play.player.isMeantToPlay)
@@ -604,8 +603,8 @@ final class AirPlayTests: XCTestCase {
         let finishing = Task { await play.finish() }
         try await Task.sleep(for: .seconds(0.01))
         route.name = "TV"
-        try await Task.sleep(for: .seconds(0.4))
-        XCTAssertEqual(play.stage, .sound, "the page would play its picture here and its sound on the television")
+        // The page would play its picture here and its sound on the television.
+        await until("asks for the phone", 10) { play.stage == .sound }
         XCTAssertFalse(play.leaving)
         route.name = nil
         play.refreshRoute()
@@ -643,8 +642,7 @@ final class AirPlayTests: XCTestCase {
         let route = Route()
         let play = try await onTelevision(route)
         let first = Task { await play.finish() }
-        try await Task.sleep(for: .seconds(0.4))
-        XCTAssertEqual(play.stage, .sound)
+        await until("asks for the phone", 10) { play.stage == .sound }
         let answer = await play.finish()
         let same = await first.value
         XCTAssertEqual(answer, same)
@@ -665,8 +663,7 @@ final class AirPlayTests: XCTestCase {
         route.name = "HomePod C"
         let (play, fake) = try await routed(route)
         fake.emit(.time(44))
-        try await Task.sleep(for: .seconds(0.4))
-        XCTAssertEqual(play.speakers, "HomePod C")
+        await until("the speakers are known", 10) { play.speakers == "HomePod C" }
         XCTAssertEqual(play.stage, .choosing)
         XCTAssertFalse(play.player.isMeantToPlay)
         XCTAssertFalse(play.failed)
@@ -683,9 +680,8 @@ final class AirPlayTests: XCTestCase {
         XCTAssertTrue(play.screen.isMuted)
         XCTAssertNil(play.connecting, "nobody chose it here")
         fake.emit(.time(44))
-        try await Task.sleep(for: .seconds(0.4))
+        await until("the speakers are known", 10) { play.speakers == "HomePod F" }
         XCTAssertFalse(play.screen.isMuted)
-        XCTAssertEqual(play.speakers, "HomePod F")
         route.name = nil
         play.refreshRoute()
         route.name = "Television F"
@@ -706,8 +702,7 @@ final class AirPlayTests: XCTestCase {
         play.refreshRoute()
         play.externalChanged(true)
         play.externalChanged(false)
-        try await Task.sleep(for: .seconds(2.1))
-        XCTAssertEqual(play.stage, .choosing)
+        await until("the television is given up", 10) { play.stage == .choosing }
         XCTAssertTrue(play.player.isMeantToPlay, "still chosen, so nobody has to choose it again")
         play.externalChanged(true)
         XCTAssertEqual(play.stage, .playing)
@@ -780,8 +775,7 @@ final class AirPlayTests: XCTestCase {
         let (play, _) = try await routed(route)
         route.name = "Television D"
         play.refreshRoute()
-        try await Task.sleep(for: .seconds(0.5))
-        XCTAssertTrue(play.failed)
+        await until("the output is given up", 10) { play.failed }
         XCTAssertNil(play.speakers)
     }
 
@@ -948,8 +942,7 @@ final class AirPlayTests: XCTestCase {
         server.on("POST /api/playback", ["error": "gone"], status: 410)
         let play = serverPlay(serverFilm(["sourceId": "s1", "kind": "remote"]), server)
         let starting = Task { await play.start() }
-        try await Task.sleep(for: .seconds(0.5))
-        XCTAssertTrue(play.failed)
+        await until("the failure shows", 10) { play.failed }
         let answer = await play.finish()
         XCTAssertTrue(answer["playing"].isTrue, "the page finds the source again and goes on")
         starting.cancel()
@@ -961,7 +954,7 @@ final class AirPlayTests: XCTestCase {
         server.on("POST /api/library/source", ["sourceId": "s2", "kind": "library", "playable": true])
         let play = serverPlay(serverFilm(["sourceId": "s1", "kind": "library", "localPath": "Films/One.mkv"]), server)
         let starting = Task { await play.start() }
-        try await Task.sleep(for: .seconds(0.5))
+        await until("asked for again", 10) { server.bodies("POST /api/playback").count >= 2 }
         XCTAssertEqual(server.bodies("POST /api/library/source").first?["path"], "Films/One.mkv")
         XCTAssertEqual(server.bodies("POST /api/playback").last?["sourceId"], "s2")
         XCTAssertFalse(play.failed)
