@@ -1,8 +1,10 @@
 import OfflineCore
 import OfflinePhone
 import SwiftUI
-import UIKit
 import UniformTypeIdentifiers
+#if canImport(UIKit)
+import UIKit
+#endif
 
 struct SecondFactorPage: View {
     @Bindable var model: SecondFactorSetup

@@ -1,11 +1,15 @@
 import OfflineCore
 import OfflinePhone
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#endif
 
 struct SignInPage: View {
     @Bindable var model: SignInModel
     let texts: Texts
+    /// The app opens one saved server here, and another one is chosen elsewhere.
+    var fixedServer = false
     private enum Spot: Hashable { case address, username, password, signIn, phone, code, cancel, retry }
     @FocusState private var focus: Spot?
     @Environment(\.scenePhase) private var phase
@@ -74,6 +78,7 @@ struct SignInPage: View {
                       submit: {
                 if model.isReady { focus = .username } else { Task { await model.look() } }
             })
+            .disabled(fixedServer)
             switch model.check {
             case .idle:
                 EmptyView()

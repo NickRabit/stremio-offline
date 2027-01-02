@@ -1,7 +1,9 @@
 import OfflineCore
 import OfflinePhone
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#endif
 
 enum LookButtonKind {
     case plain, primary, danger

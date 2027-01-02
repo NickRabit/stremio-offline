@@ -4,8 +4,10 @@ import OfflineCore
 import OfflineDirect
 import OfflinePhone
 import SwiftUI
-import UIKit
 import WebKit
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// What the web wants its bars to show. The app draws them, the web decides.
 struct BarState: Equatable {
@@ -56,7 +58,7 @@ final class WebBrowser: NSObject, ObservableObject {
 
     /// The address the pages come from: the server's, or this device's own.
     private let base: String
-    private let session: Session
+    let session: Session
     private let start: Page
     private let entrance: Entrance
     private weak var coordinator: FrameCoordinator?
@@ -87,6 +89,8 @@ final class WebBrowser: NSObject, ObservableObject {
     @Published private(set) var isShown: Bool
     /// A menu or a sheet of the app is open over the page, so the page cannot be changed under it.
     var menuOpen = false
+    /// Set where the app chooses servers in a place of its own.
+    var choosesServer: (() -> Void)?
     private var pocketWaits = false
     private var downloads: [ObjectIdentifier: (file: URL, folder: URL)] = [:]
 
@@ -106,11 +110,15 @@ final class WebBrowser: NSObject, ObservableObject {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = dataStore
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+        #if canImport(UIKit)
         let model = UIDevice.current.userInterfaceIdiom == .pad ? "Pad" : "Phone"
         configuration.applicationNameForUserAgent = "Mobile/15E148 StremioOffline\(model)/\(version)"
         configuration.allowsInlineMediaPlayback = true
-        configuration.mediaTypesRequiringUserActionForPlayback = []
         configuration.allowsPictureInPictureMediaPlayback = true
+        #else
+        configuration.applicationNameForUserAgent = "StremioOfflineMac/\(version)"
+        #endif
+        configuration.mediaTypesRequiringUserActionForPlayback = []
         configuration.allowsAirPlayForMediaPlayback = true
         configuration.preferences.isElementFullscreenEnabled = true
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
@@ -155,10 +163,14 @@ final class WebBrowser: NSObject, ObservableObject {
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
+        #if canImport(UIKit)
         webView.isOpaque = false
         webView.backgroundColor = .clear
         webView.scrollView.backgroundColor = UIColor(red: 11 / 255, green: 14 / 255, blue: 19 / 255, alpha: 1)
         webView.underPageBackgroundColor = webView.scrollView.backgroundColor
+        #else
+        webView.underPageBackgroundColor = NSColor(srgbRed: 11 / 255, green: 14 / 255, blue: 19 / 255, alpha: 1)
+        #endif
         #if DEBUG
         webView.isInspectable = true
         #endif
@@ -180,7 +192,7 @@ final class WebBrowser: NSObject, ObservableObject {
         Task { @MainActor in if let bridge { store.httpCookieStore.remove(bridge) } }
     }
 
-    private var belongs: Bool { entrance.contains(session) }
+    var belongs: Bool { entrance.contains(session) }
 
     func setShown(_ value: Bool) {
         guard isShown != value else { return }
@@ -421,7 +433,7 @@ final class WebBrowser: NSObject, ObservableObject {
                 }
             } else { keeper.drop(ids, unfinished: body["unfinished"] as? Bool == true) }
         case "changeServer":
-            if isShown, !foreign, !session.pocket { entrance.changeServer() }
+            if isShown, !foreign, !session.pocket { if let choosesServer { choosesServer() } else { entrance.changeServer() } }
         case "unreachable":
             Task { await session.pageFoundNoServer() }
         case "mobile":
@@ -627,9 +639,14 @@ final class WebBrowser: NSObject, ObservableObject {
         guard belongs else { return }
         let allowed = ["http", "https", "mailto", "youtube", "webcal"]
         guard let scheme = url.scheme?.lowercased(), allowed.contains(scheme) else { return }
+        #if canImport(UIKit)
         UIApplication.shared.open(url)
+        #else
+        NSWorkspace.shared.open(url)
+        #endif
     }
 
+    #if canImport(UIKit)
     private func presenter() -> UIViewController? {
         var top = webView.window?.rootViewController
         while let next = top?.presentedViewController { top = next }
@@ -672,8 +689,9 @@ final class WebBrowser: NSObject, ObservableObject {
         }
         top.present(sheet, animated: true)
     }
+    #endif
 
-    private func failDownload(_ download: WKDownload) {
+    func failDownload(_ download: WKDownload) {
         if let found = downloads.removeValue(forKey: ObjectIdentifier(download)) {
             try? FileManager.default.removeItem(at: found.folder)
         }
@@ -797,6 +815,7 @@ extension WebBrowser: WKUIDelegate {
         return nil
     }
 
+    #if canImport(UIKit)
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
         guard isShown else { completionHandler(); return }
@@ -826,8 +845,10 @@ extension WebBrowser: WKUIDelegate {
         })
         present(alert) { completionHandler(nil) }
     }
+    #endif
 }
 
+#if canImport(UIKit)
 extension WebBrowser: WKDownloadDelegate {
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
                   suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
@@ -853,6 +874,7 @@ extension WebBrowser: WKDownloadDelegate {
         failDownload(download)
     }
 }
+#endif
 
 private final class MessageBridge: NSObject, WKScriptMessageHandler {
     weak var owner: WebBrowser?
@@ -947,6 +969,7 @@ private final class CookieBridge: NSObject, WKHTTPCookieStoreObserver {
     }
 }
 
+#if canImport(UIKit)
 struct WebSurface: UIViewRepresentable {
     let browser: WebBrowser
     let shown: Bool
@@ -965,3 +988,4 @@ struct WebSurface: UIViewRepresentable {
         webView.accessibilityElementsHidden = !shown
     }
 }
+#endif

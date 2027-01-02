@@ -4,7 +4,11 @@ import OfflinePhone
 import Security
 
 struct SessionKeys: SessionStore {
+    #if os(macOS)
+    private let service = (Bundle.main.bundleIdentifier ?? "cz.stremiooffline.mac") + ".session"
+    #else
     private let service = "cz.stremiooffline.phone.session"
+    #endif
 
     private func query(_ base: String) -> [CFString: Any] {
         [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: base]
@@ -14,6 +18,8 @@ struct SessionKeys: SessionStore {
     func forgetAll() {
         SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: service] as CFDictionary)
     }
+
+    func forget(_ base: String) { SecItemDelete(query(base) as CFDictionary) }
 
     func load(_ base: String) -> [String: String] {
         var found: CFTypeRef?

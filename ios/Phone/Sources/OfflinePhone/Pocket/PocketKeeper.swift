@@ -1260,11 +1260,13 @@ public enum PocketNews: Sendable {
     }
 
     private func request(for title: PocketTitle) -> URLRequest? {
-        guard !retired, client.cookiesTurn == turn, let address = title["ticket"]["url"].text else { return nil }
-        let full = address.hasPrefix("/") ? client.address.base + address : address
-        guard let url = URL(string: full) else { return nil }
+        // The cookies go along, so the address may be the server's only.
+        guard !retired, client.cookiesTurn == turn, let url = title["ticket"]["url"].text.flatMap(client.address.url) else { return nil }
         var request = URLRequest(url: url)
         request.allowsCellularAccess = mobileAllowed
+        #if os(macOS)
+        request.allowsExpensiveNetworkAccess = mobileAllowed
+        #endif
         for (name, value) in HTTPCookie.requestHeaderFields(with: client.playerCookies) {
             request.setValue(value, forHTTPHeaderField: name)
         }
@@ -2091,7 +2093,21 @@ public enum PocketNews: Sendable {
         await Self.wait(seconds: placePatience) { await self.readPlace(of: ready, timeout: 5) }
         received[id] = nil
         guard store.title(id) != nil else { return }
-        put(ready)
+        guard !put(ready) else { return }
+        // Said to be ready and not written down, it would be gone after the next start.
+        try? FileManager.default.removeItem(at: file)
+        fail(id, "err.noSpace")
+    }
+
+    /// A film that came while the app was not running is finished before anybody decides that there is nothing to open.
+    /// Asks nobody, so it works without a network too.
+    public func takeIn() async {
+        guard !retired, !store.opens, store.titles.contains(where: { $0.state == .loading || $0.state == .checking }) else { return }
+        // Being asked what it carries, the system hands over what it has finished, a moment after it answers.
+        _ = await carrier.carried()
+        for _ in 0..<10 where !store.titles.contains(where: { $0.state == .checking }) { try? await Task.sleep(for: .milliseconds(50)) }
+        for title in store.titles where title.state == .checking && !looking.contains(title.id) { await check(title.id) }
+        while !looking.isEmpty, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) }
     }
 
     private func waiting(_ id: String) async {
