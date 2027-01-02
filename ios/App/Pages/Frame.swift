@@ -118,7 +118,10 @@ struct InsideFrame: View {
         .onAppear { activate(); openScanned() }
         .onChange(of: shown) { _, _ in activate(); openScanned() }
         .onChange(of: scanned) { _, _ in openScanned() }
-        .onDisappear { coordinator.retire(browser) }
+        .onDisappear {
+            browser.closeTelevision()
+            coordinator.retire(browser)
+        }
         .sheet(item: Binding(
             get: { shown ? profileRequest : nil },
             set: { profileRequest = $0 }
@@ -134,6 +137,12 @@ struct InsideFrame: View {
                          })
                 .presentationBackground(.clear)
                 .presentationDetents([.large])
+        }
+        .fullScreenCover(item: Binding(
+            get: { shown ? browser.television : nil },
+            set: { _ in }
+        )) { play in
+            TelevisionPage(play: play, session: session)
         }
     }
 

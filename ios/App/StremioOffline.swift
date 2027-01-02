@@ -15,7 +15,11 @@ struct StremioOffline: App {
 
     init() {
         Words.use()
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        // The web player uses this policy too. With another one the app would see a different output than the one the page plays to.
+        let sound = AVAudioSession.sharedInstance()
+        do { try sound.setCategory(.playback, mode: .moviePlayback, policy: .longFormAudio) } catch {
+            try? sound.setCategory(.playback, mode: .moviePlayback)
+        }
 
         // A file the last run had not handed over yet, or was closed over, belongs to nobody any more.
         let leftovers = FileManager.default.temporaryDirectory

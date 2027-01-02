@@ -218,6 +218,22 @@ private actor Waits {
         XCTAssertEqual(server.bodies("POST /api/playback/p1/seek").map { $0["time"] }, [1200])
     }
 
+    func testAStreamWhoseListNamesTheWholeFilmMovesLikeAFile() async {
+        let model = await player(Self.stream(0).with("whole", true).with("streamStart", .null), start: 1200)
+        XCTAssertTrue(engine.log.contains { $0.hasPrefix("open") && $0.contains("1200") }, "\(engine.log)")
+        engine.happened(.playing(true))
+        engine.happened(.time(1201))
+        XCTAssertEqual(model.position, 1201)
+        model.seek(5000)
+        XCTAssertEqual(engine.log.last, "seek 5000")
+        // Moved on the television itself.
+        engine.happened(.time(300))
+        engine.happened(.time(301))
+        XCTAssertEqual(model.position, 301)
+        await settle()
+        XCTAssertTrue(server.bodies("POST /api/playback/p1/seek").isEmpty)
+    }
+
     func testAPausedFilmStaysPausedAfterAMove() async {
         let player = await player(Self.stream(0))
         server.on("POST /api/playback/p1/seek", Self.stream(1200, "/api/playback/p1/2/index.m3u8"))
@@ -714,6 +730,35 @@ private actor Waits {
         await until("closed") { left }
     }
 
+    func testAMoveBackRightAfterTheEndGoesOnWithTheFilm() async {
+        let player = await player(Self.stream(0).with("whole", true))
+        var left = false
+        player.leave = { left = true }
+        server.on("GET /api/playback/p1/status", ["conversion": "complete"])
+        engine.happened(.time(5990))
+        engine.happened(.ended)
+        player.seek(300)
+        await settle()
+        XCTAssertFalse(left)
+        XCTAssertEqual(engine.log.last, "seek 300")
+    }
+
+    func testAMoveWhileTheFilmIsPreparedAgainIsNotLostAndAPausedFilmStaysPaused() async {
+        let player = await player(Self.stream(0).with("whole", true))
+        engine.happened(.time(100))
+        player.pause()
+        server.hold("POST /api/playback")
+        let again = Task { await player.retry(sameFile: true, asIs: true) }
+        await settle()
+        player.seek(900)
+        XCTAssertEqual(player.position, 900)
+        server.release("POST /api/playback")
+        await again.value
+        await settle()
+        XCTAssertEqual(engine.log.last, "seek 900")
+        XCTAssertFalse(player.isMeantToPlay)
+    }
+
     func testOffersTheNextEpisodeBeforeTheEnd() async {
         let player = await player(preferences: ["upNextAt": "sec60"])
         var went = 0
@@ -1200,6 +1245,13 @@ private actor Waits {
         XCTAssertFalse(server.lines.contains("POST /api/playback/p1/seek"), "the new film is not refilled")
         XCTAssertEqual(engine.log, [])
         XCTAssertFalse(left)
+    }
+
+    func testAPlaybackThatComesAfterTheEndIsStopped() async {
+        let keeper = PlayKeeper(client(server), .item, server: nil)
+        await keeper.finish()
+        await keeper.begin("p1", at: 0, now: 0)
+        XCTAssertTrue(server.lines.contains("DELETE /api/playback/p1"))
     }
 
     func testALateRefusalOfAnOldPlaybackDoesNotLoseTheNewOne() async {

@@ -110,6 +110,16 @@ When enabled, FFmpeg is suspended with `SIGSTOP` once it is more than the high
 mark ahead, and resumed with `SIGCONT` when the lead falls below 60% of that
 mark. For example, `300` suspends above 300 seconds ahead and resumes below 180.
 
+A stream that carries subtitles for AirPlay has a cap of 120 seconds even when this is off, and from the
+first second. FFmpeg would otherwise run through a film with few lines of subtitles at full speed.
+It starts without `-readrate`, which with subtitles either does not brake at all or holds the film back to
+its own speed: the server lets 30 seconds through and then adds to them at the read rate. Past the cap it
+still lets a piece through before 0.75 of the target duration is over, also while the film is paused, because
+Apple's player gives up a list that stands still.
+
+A film sent over AirPlay as [one list of its whole length](airplay-spec.md#the-length-of-the-film-and-moving-in-it)
+has the same cap. Its list does not grow, so the conversion simply stops there and goes on below 60% of the cap.
+
 The produced position is checked on every FFmpeg progress update, not by a
 timer, so the burst `-readrate` makes after a resume is stopped again promptly.
 A generation is never suspended before the player fetches its first segment or
@@ -650,5 +660,8 @@ every device then plays on by itself.
 
 ## Remote playback
 
-AirPlay is currently disabled in the custom player following playback and seek
-regressions. There is no route picker; use the browser or desktop player.
+The app for iPhone and iPad can [send a film to a television over AirPlay](airplay-spec.md), once it is
+turned on in **Settings → Playback**. Apple's own player takes the film for that time.
+
+The web player itself has AirPlay switched off everywhere, following playback and seek
+regressions.

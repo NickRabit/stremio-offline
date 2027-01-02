@@ -109,6 +109,7 @@ const mount = async (remoteReadAhead = new RemoteReadAhead(), over: Partial<Play
       return { sidecarUrl: `/api/playback/${id}/sidecar.vtt?revision=r${seekId}&offset=0.000`, seekId };
     },
     directory: () => "/tmp/session-generation",
+    wholeFile: async () => undefined,
     pqPicture: () => false,
     preview: async () => undefined,
     sidecar: async () => undefined,

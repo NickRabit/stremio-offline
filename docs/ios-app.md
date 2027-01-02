@@ -168,6 +168,30 @@ server have to be 0.9.76 or newer.
 
 Saving into the device works as before.
 
+## Playing on a television
+
+The app can send a film to an Apple TV or another television with AirPlay. This is new and has been tried on
+one Apple TV, one Samsung television and HomePods, so it is off at first.
+
+1. Turn on **Settings → Playback → AirPlay to a television (trial)**.
+2. Start a film and tap the television in the bar of the player. If you also use our app on a
+   television, AirPlay is the last row of the list.
+3. Tap Apple's button and choose the television.
+
+The phone now works as the remote: pause, moving, sound and subtitles. You can lock it. **Continue here** brings the
+film back to the phone at the same place.
+
+- A HomePod or another speaker takes only the sound. Choose it in the same list and the film goes back to the phone by
+  itself, with the sound in the speaker.
+- A film saved in the device plays without the server. It brings along the subtitles that are inside it.
+- A film from the server brings its subtitles too, also those of addons. Subtitles that are pictures, as on a Blu-ray,
+  stay behind. On a television without HDR, an HDR film with subtitles comes in ordinary colours and at most 1080p, if
+  your server can convert it. The television has to reach the server.
+- Protected films, live television and watching together stay in the phone.
+- The next episode doesn't start by itself.
+
+If you have our app on the television, **Play on TV** there is the better way. It has every kind of subtitles and the next episode.
+
 ## Watching without the server
 
 What you saved is a library called **In this device**. It is the first one in **Library**, it
@@ -280,6 +304,7 @@ several in **In this device**. This leaves the originals on the server.
 | --- | --- |
 | The app no longer opens | Its signature has run out. Repeat step 4 |
 | The server cannot be reached | Enter the address with the port. In **Settings → Privacy & Security → Local Network** the app has to be allowed |
+| The television shows nothing | Tap **Continue here**, then send the film again. The first try right after connecting sometimes fails |
 | A film waits in Downloads | It waits for Wi-Fi, or for free space in the device |
 | Without the server the app shows no films | Only the account you used last opens offline. Check online that something is in **In this device** |
 

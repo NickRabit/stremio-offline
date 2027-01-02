@@ -94,6 +94,14 @@ public final class SystemEngine: Engine {
         return ["secure": true, "hevc": true, "hdr": .array(hdr)]
     }
 
+    /// Asked before the list with subtitles is left for the one without. True when somebody opens the film another way.
+    public var refusedTexts: () -> Bool = { false }
+
+    /// The list of the picture alone, for a list of the server that names subtitles too.
+    public nonisolated static func withoutTexts(_ url: URL) -> URL? {
+        url.lastPathComponent == "texts.m3u8" ? url.deletingLastPathComponent().appending(path: "index-0.m3u8") : nil
+    }
+
     /// The server announces a stream a moment before its list is written, so one that is not there yet is asked for again.
     private func open(_ url: URL, _ cookies: [HTTPCookie], _ at: Double, _ sound: Int?, _ playing: Bool, _ picture: Bool, tries: Int, _ licence: OnlineLicence? = nil) {
         clear()
@@ -113,7 +121,12 @@ public final class SystemEngine: Engine {
         watches.append(item.observe(\.status) { [weak self] item, _ in
             Task { @MainActor in
                 guard let self, mine == self.turn else { return }
-                if item.status == .failed {
+                if item.status == .failed, let bare = Self.withoutTexts(url), [-12927, -17223, -11868].contains(Self.code(item.error) ?? 0) {
+                    // The screen has no HDR, and a list that says the picture has it is refused there.
+                    self.tells("The list with subtitles was refused", ["code": String(Self.code(item.error) ?? 0)])
+                    if self.refusedTexts() { return }
+                    self.open(bare, cookies, self.place ?? self.aim ?? at, sound, self.wanted, picture, tries: tries)
+                } else if item.status == .failed {
                     if Self.code(item.error) == -12938, plain.pathExtension == "m3u8", tries > 0 {
                         try? await Task.sleep(for: .milliseconds(400))
                         if mine == self.turn { self.open(url, cookies, at, sound, self.wanted, picture, tries: tries - 1) }

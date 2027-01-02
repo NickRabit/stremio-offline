@@ -142,6 +142,8 @@ public final class PlayerModel {
     private var understanding: Set<String> = []
     /// Languages and quality a new start of the same film goes on with.
     private var carried: [String: JSON] = [:]
+    /// Said with every start of this film, also when it is prepared again.
+    @ObservationIgnored public var also: [String: JSON] = [:]
     private var addonIds: JSON = .null
     private var cues = Cues()
     /// Seconds the subtitles come later than written.
@@ -168,6 +170,8 @@ public final class PlayerModel {
     private var refills = 0
     private var refilledAt = 0.0
     private var starting = false
+    /// A place asked for while the film is being prepared again.
+    private var late: Double?
     private var renewing = false
     private var parked = false
     /// How many times the app left. What was reported before that no longer counts.
@@ -231,6 +235,8 @@ public final class PlayerModel {
 
     private var id: String { descriptor["id"].words }
     private var isStream: Bool { descriptor["playlist"].isTrue }
+    /// The server starts a stream anew for every move, except one whose list names the whole film.
+    private var movesOnServer: Bool { isStream && !descriptor["whole"].isTrue }
     private var hasPicture: Bool {
         descriptor["playing"]["videoCodec"].text != nil || descriptor["playing"]["resolution"].int != nil || descriptor["video"].text != nil
     }
@@ -247,7 +253,7 @@ public final class PlayerModel {
         let mine = turn
         moves?.cancel()
         (loading, trouble, position, moving, moves, starting, stranded, steppedFrom, forgotten) = (true, nil, place, place, nil, true, nil, nil, false)
-        (changes, coming) = (nil, nil)
+        (changes, coming, late) = (nil, nil, nil)
         await readAddonSubtitles()
         guard mine == turn, !closed else { return }
         var left = waits[...], made = prepared
@@ -270,6 +276,7 @@ public final class PlayerModel {
         // The place comes from a longer version. At the very end this one would only count as seen.
         let place = place < (made["duration"].double.flatMap { $0 > 0 ? $0 : nil } ?? .infinity) ? place : 0
         await order.keeper.describe(title: order.name, poster: order.poster, path: order.source.path, addonKey: order.source.addonKey)
+        guard mine == turn, !closed else { try? await client.stop(made["id"].words); return }
         await order.keeper.begin(made["id"].words, at: place, now: clock())
         guard mine == turn, !closed else { return }
         pinged = clock()
@@ -287,7 +294,7 @@ public final class PlayerModel {
 
     /// What a start says besides the source: tracks and quality to go on with, and the languages an addon can fill in.
     private func asked(_ addons: [JSON]) -> [String: JSON] {
-        var body = carried
+        var body = carried.merging(also) { $1 }
         if wantedSubtitles != nil { body["addonSubtitleLanguages"] = .array(Set(addons.compactMap { Words.code($0["lang"].text) }.filter { $0.count == 2 }).sorted().map { .string($0) }) }
         return body
     }
@@ -458,6 +465,7 @@ public final class PlayerModel {
         }
         readSubtitles()
         watchSoundOffer()
+        if let place = late { late = nil; seek(place) }
     }
 
     /// A protected film named its tracks. What was playing goes on; else the languages of the account decide.
@@ -483,9 +491,12 @@ public final class PlayerModel {
     }
 
     /// Once more from the place it stopped at. Ids of addon subtitles live only for a while, so they are read again.
-    public func retry() async {
+    /// `sameFile` keeps the sound by its number, which two sounds of one language need.
+    /// `asIs` leaves a paused film paused.
+    public func retry(sameFile: Bool = false, asIs: Bool = false) async {
         carry()
-        wants = true
+        if sameFile, descriptor.isObject { carried["audioTrack"] = .number(Double(sound)) }
+        if !asIs { wants = true }
         (converted, repacked, restartedAt, forced, refills, renewing) = (false, false, nil, false, 0, false)
         forgetAddons()
         let mine = turn
@@ -524,8 +535,8 @@ public final class PlayerModel {
         (loading, playing, starting, trouble) = (false, false, false, what)
     }
 
-    /// The film ends here for good; what was reached is stored.
-    public func close() async {
+    /// The film ends here for good; what was reached is stored, or the `place` the viewer is taken back to.
+    public func close(at place: Double? = nil) async {
         guard !closed else { return }
         closed = true
         turn += 1
@@ -535,7 +546,7 @@ public final class PlayerModel {
         // They hold the page and its models.
         (goOn, leave, renewed, engine.happened) = ({}, {}, { _, _, _ in nil }, { _ in })
         await ticks.wait()
-        await order.keeper.finish(last)
+        await order.keeper.finish(last.map { (place ?? $0.position, $0.duration) })
     }
 
     // What the engine says
@@ -562,8 +573,8 @@ public final class PlayerModel {
                 report()
             }
         case .ended:
-            let mine = turn
-            Task { await ended(mine) }
+            let mine = turn, wished = wishes
+            Task { await ended(mine, wished) }
         case .soundMissing(let index): Task { await askSound(index) }
         case .tracks(let film): name(film)
         case .refused(let key): fail(.online(key))
@@ -652,16 +663,16 @@ public final class PlayerModel {
         await begin(at: place, waits: Self.lostWaits)
     }
 
-    private func ended(_ mine: Int) async {
-        guard mine == turn, !closed, !hasEnded, moves == nil else { return }
+    private func ended(_ mine: Int, _ wished: Int) async {
+        guard mine == turn, wished == wishes, !closed, !hasEnded, moves == nil else { return }
         let url = descriptor["url"], said = isStream ? try? await client.conversion(id) : nil
         // Another film or another place may have come before the answer.
-        guard mine == turn, !closed, !hasEnded, moves == nil, url == descriptor["url"] else { return }
+        guard mine == turn, wished == wishes, !closed, !hasEnded, moves == nil, url == descriptor["url"] else { return }
         if let said, ["short", "failed"].contains(said) {
             // The conversion stopped before the film did.
             if refills == 3 { return fail(.stopped) }
             (refills, refilledAt) = (refills + 1, position)
-            return await refill()
+            return await refill(wished)
         }
         hasEnded = true
         playing = false
@@ -679,12 +690,12 @@ public final class PlayerModel {
         if next != nil { if !offersNext, !asksStillWatching { offerNext() } } else if seat?.waitsForHost != true { leave() }
     }
 
-    private func refill() async {
+    private func refill(_ wished: Int) async {
         let mine = turn, place = position
         do {
             let made = try await client.seek(id, place)
             guard mine == turn, !closed else { return }
-            made["seekRestored"].isTrue ? fail(.stopped) : apply(made, at: place)
+            made["seekRestored"].isTrue ? fail(.stopped) : apply(made, at: place, wished: wished)
         } catch let error as ApiError where error.status == 404 {
             if mine == turn { await recover() }
         } catch {
@@ -832,7 +843,7 @@ public final class PlayerModel {
     public func seek(_ place: Double) {
         if seat?.seek(within(place)) == true { return }
         steppedFrom = nil
-        go(to: place, after: isStream ? 0.4 : 0)
+        go(to: place, after: movesOnServer ? 0.4 : 0)
     }
     private func within(_ place: Double) -> Double { min(max(0, place), duration > 0 ? max(0, duration - 1) : place) }
 
@@ -857,7 +868,8 @@ public final class PlayerModel {
     }
 
     private func go(to place: Double, after: Double) {
-        guard trouble == nil, descriptor.isObject, !starting else { return }
+        guard trouble == nil, descriptor.isObject else { return }
+        if starting { (late, position, moving) = (within(place), within(place), within(place)); return }
         let place = within(place), from = moves == nil ? position : reached
         reached = from
         (position, moving) = (place, place)
@@ -870,7 +882,7 @@ public final class PlayerModel {
             await self?.changes?.value
             guard let self, !Task.isCancelled else { return }
             steppedFrom = nil
-            if !isStream { return land(at: place) }
+            if !movesOnServer { return land(at: place) }
             (loading, hasEnded) = (true, false)
             if seat?.party == nil { repeats(from: from, to: place) }
             await move(to: place)
@@ -1319,6 +1331,9 @@ public final class PlayerModel {
 
     /// The player did not take the sound, so the server prepares it. A file the second engine has open would only be named to it again.
     private func askSound(_ index: Int, unlessPlayed: Bool = false) async {
+        // The playback on the server is being replaced by another one.
+        while starting, !closed { try? await Task.sleep(for: .milliseconds(100)) }
+        guard !closed, trouble == nil else { return }
         if descriptor["engine"].isTrue {
             descriptor = descriptor.with("audioTrack", .number(Double(index)))
             return await convert(barring: false)
@@ -1523,7 +1538,7 @@ extension PlayerModel {
     func drive(_ on: Bool) { on ? go() : stand() }
     func drive(to place: Double) {
         steppedFrom = nil
-        go(to: place, after: isStream ? 0.01 : 0)
+        go(to: place, after: movesOnServer ? 0.01 : 0)
     }
     func drive(rate: Double) { engine.setSpeed(rate) }
 

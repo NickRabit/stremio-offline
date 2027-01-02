@@ -51,9 +51,12 @@ import { pickReplaySubtitle, replayAfterSkip, replayAtPosition, replayShowing, t
 import { readSound, soundEligible, writeSound, type SoundPrefs } from "./player-sound";
 import { elementCaptured, usePlayerSound } from "./use-player-sound";
 import { closeDeviceFile, deviceFilesOn, deviceFileSkills, openDeviceFile, watchStanding, type DeviceFile } from "./device-files";
+import { handOver as sendToAirPlay, useAirPlay, type AirPlayFilm } from "./airplay";
 
 /** A start with more is refused whole; the rest keep playing under the ids they were listed with. */
 const SUBTITLE_IDS_LIMIT = 100;
+/** The server puts no more subtitles than this into a stream for a television. */
+const AIRPLAY_TEXTS = 60;
 const SIDECAR_SEEK_DEBOUNCE_MS = 600;
 const SIDECAR_SEEK_RETRY_MS = [1_000, 2_000, 4_000, 8_000, 15_000];
 
@@ -185,6 +188,9 @@ const trackLanguage = (tag?: string) => {
 
 /** Files routinely tag several tracks with the same language, so a track has to be
  *  recognisable by something else as well. */
+/** A track by the number the server gives it. Picture subtitles are left out of the list, so that is not its place in it. */
+const numbered = <T extends { index: number }>(tracks: readonly T[], index: number) => tracks.find((track) => track.index === index);
+
 const trackLabel = (track: Track) => {
   const parts = [trackLanguage(track.language)];
   if (track.title && !(track.forced && /^forced$/i.test(track.title.trim()))) parts.push(track.title);
@@ -346,12 +352,18 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const [sleep, setSleep] = useState<Sleep>(null);
   const sleepRef = useRef<Sleep>(null);
   sleepRef.current = sleep;
+  const handedOverRef = useRef(false);
+  const airPlayGenerationRef = useRef(0);
+  const airPlayErrorRef = useRef(false);
+  const remoteReportRef = useRef<{ stop: () => void; start: () => void } | null>(null);
+  const playerStreamRef = useRef(stream);
+  playerStreamRef.current = stream;
   const [slept, setSlept] = useState(false);
   /** The timer has paused the film and nobody has touched anything since: a start, a seek or a
    *  recovery that was under way must not set it going again. */
   const sleepHeldRef = useRef(false);
   const autoPlay = (video: HTMLVideoElement) => {
-    if (sleepHeldRef.current) return;
+    if (sleepHeldRef.current || handedOverRef.current) return;
     void video.play().catch(() => { if (video === videoRef.current && video.paused && !seekInFlightRef.current) setPaused(true); });
   };
   const [ownSpeed, setSpeedState] = useState<Speed>(() => readSpeed());
@@ -423,7 +435,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const startNext = async (automatic = false) => {
     const advance = onNextRef.current;
     if (advancingRef.current || !advance) return;
-    if (automatic && (sleepHeldRef.current || sleepRef.current === "end")) return;
+    if (automatic && (handedOverRef.current || sleepHeldRef.current || sleepRef.current === "end")) return;
     advancingRef.current = true;
     setError("");
     setUpNext(false);
@@ -1599,7 +1611,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     const start = next.streamStart ?? next.offset;
     offsetRef.current = start; startInsideRef.current = next.mode === "direct" ? 0 : Math.max(0, next.offset - start);
     audioPreferenceRef.current = next.audioTracks[next.audioTrack]?.language ?? audioPreferenceRef.current;
-    const chosenSubtitleLanguage = next.subtitleTrack !== null ? next.subtitleTracks[next.subtitleTrack]?.language : undefined;
+    const chosenSubtitleLanguage = next.subtitleTrack !== null ? numbered(next.subtitleTracks, next.subtitleTrack)?.language : undefined;
     const chosenIsSecond = Boolean(secondSubtitleCode) && languageCode(chosenSubtitleLanguage) === secondSubtitleCode;
     if (chosenSubtitleLanguage !== undefined
       && (!chosenIsSecond || languageCode(subtitlePreferenceRef.current ?? undefined) === secondSubtitleCode)) {
@@ -2012,6 +2024,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   useEffect(() => () => window.clearTimeout(partyTargetRef.current?.timer), []);
   /** Where the viewer wants to be. Together it is the time line that moves, and this player with it. */
   const goTo = async (target: number) => {
+    if (handedOverRef.current) return;
     // The keyboard and the media keys may hold on to a render older than the last time line.
     const { party: now } = seatRef.current;
     if (!now) return seekTo(target);
@@ -2091,7 +2104,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const lostSessionFailed = () => t("player.playbackFailed", { details: t("err.playbackSessionGone"), type: "networkError" });
 
   const recoverLostSession = (reason: string, failed: string) => {
-    if (abandonedRef.current || seekInFlightRef.current || recoveryInFlightRef.current) return;
+    if (handedOverRef.current || abandonedRef.current || seekInFlightRef.current || recoveryInFlightRef.current) return;
     if (lostRecoveredRef.current) {
       abandon(failed);
       return;
@@ -2186,11 +2199,11 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const changeSubtitle = async (subtitle: number | null, picked: "viewer" | "itself" = "viewer") => {
     const id = sessionRef.current; if (!id) return;
     if (currentSessionRef.current?.online) {
-      const language = subtitle === null ? undefined : currentSessionRef.current.subtitleTracks[subtitle]?.language;
+      const language = subtitle === null ? undefined : numbered(currentSessionRef.current.subtitleTracks, subtitle)?.language;
       if (subtitle !== null) subtitlePreferenceRef.current = language ?? subtitlePreferenceRef.current;
       onPreferences?.({ audioLanguage: audioPreferenceRef.current, subtitleLanguage: subtitlePreferenceRef.current });
       protectedRef.current?.selectSubtitle(subtitle);
-      onlineChoiceRef.current = { ...onlineChoiceRef.current, subtitle: subtitle === null ? null : currentSessionRef.current.subtitleTracks[subtitle] };
+      onlineChoiceRef.current = { ...onlineChoiceRef.current, subtitle: subtitle === null ? null : numbered(currentSessionRef.current.subtitleTracks, subtitle) };
       setSession((current) => current?.id === id ? { ...current, subtitleTrack: subtitle } : current);
       return;
     }
@@ -2201,7 +2214,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       const next = await api.setTrack(id, { subtitle, time: timeRef.current });
       if (sessionRef.current !== next.id) return;
       if (picked === "viewer") {
-        if (next.subtitleTrack !== null) subtitlePreferenceRef.current = next.subtitleTracks[next.subtitleTrack]?.language ?? subtitlePreferenceRef.current;
+        if (next.subtitleTrack !== null) subtitlePreferenceRef.current = numbered(next.subtitleTracks, next.subtitleTrack)?.language ?? subtitlePreferenceRef.current;
         onPreferences?.({ audioLanguage: audioPreferenceRef.current, subtitleLanguage: subtitlePreferenceRef.current });
       }
       // An answer that names another stream than the one attached since it left is older: that
@@ -2244,7 +2257,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       : null;
     const preferredAddon = addonIn(preferred);
     const secondAddon = addonIn(second);
-    const embedded = session.subtitleTrack !== null ? session.subtitleTracks[session.subtitleTrack] : undefined;
+    const embedded = session.subtitleTrack !== null ? numbered(session.subtitleTracks, session.subtitleTrack) : undefined;
     const shownLanguage = embedded ? languageCode(embedded.language) : languageCode(addonSubtitle?.lang);
     const nothingShown = session.subtitleTrack === null && addonSubtitle === null;
     let target: Subtitle | null = null;
@@ -2436,6 +2449,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
    *  conversion's first two segments is the handover -- hls.js learns of the third only on its
    *  first playlist reload -- so it counts only when playback has not resumed a while later. */
   const noteStall = () => {
+    // Nobody waits for a paused film, and only `playing` would take the notice away.
+    if (userPausedRef.current) return;
     showBufferSoon();
     const video = videoRef.current;
     if (!video || video.seeking || seekingRef.current) return;
@@ -2574,7 +2589,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   // every twenty seconds while paused, immediately on a pause change or seek, and stopped on close.
   useEffect(() => {
     if (!open || !remoteItem) return;
-    const playId = newRemotePlayId();
+    let playId = newRemotePlayId();
     remotePlayIdRef.current = playId;
     const body = (event: "start" | "progress" | "stop") => ({
       mediaSourceId: remoteItem.mediaSourceId,
@@ -2584,10 +2599,26 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       playId,
     });
     const report = (event: "start" | "progress" | "stop") => {
+      if (handedOverRef.current || remotePlayIdRef.current !== playId) return;
       void api.reportRemotePlayback(remoteItem.libraryId, remoteItem.itemId, body(event)).catch(() => undefined);
     };
     lastRemoteReportAt.current = Date.now();
     report("start");
+    // The television reports a playback of its own.
+    remoteReportRef.current = {
+      stop: () => {
+        if (remotePlayIdRef.current !== playId) return;
+        report("stop");
+        remotePlayIdRef.current = null;
+      },
+      start: () => {
+        if (remotePlayIdRef.current) return;
+        playId = newRemotePlayId();
+        remotePlayIdRef.current = playId;
+        lastRemoteReportAt.current = Date.now();
+        report("start");
+      },
+    };
     const timer = setInterval(() => {
       // A wall clock set back makes the gap negative: report rather than stay silent until it catches up.
       const sinceLast = Date.now() - lastRemoteReportAt.current;
@@ -2595,13 +2626,16 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       lastRemoteReportAt.current = Date.now();
       report("progress");
     }, 10_000);
-    const leaving = () => api.reportRemotePlaybackOnUnload(remoteItem.libraryId, remoteItem.itemId, body("stop"));
+    const leaving = () => {
+      if (!handedOverRef.current && remotePlayIdRef.current === playId) api.reportRemotePlaybackOnUnload(remoteItem.libraryId, remoteItem.itemId, body("stop"));
+    };
     window.addEventListener("pagehide", leaving);
     return () => {
       clearInterval(timer);
       window.removeEventListener("pagehide", leaving);
       report("stop");
       if (remotePlayIdRef.current === playId) remotePlayIdRef.current = null;
+      remoteReportRef.current = null;
     };
   }, [open, remoteItem]);
 
@@ -2612,6 +2646,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       return;
     }
     if (!open || !remoteItem) return;
+    if (handedOverRef.current) return;
     const playId = remotePlayIdRef.current;
     if (!playId) return;
     lastRemoteReportAt.current = Date.now();
@@ -2626,6 +2661,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
 
   const reportSeek = () => {
     if (!open || !remoteItem) return;
+    if (handedOverRef.current) return;
     const playId = remotePlayIdRef.current;
     if (!playId) return;
     lastRemoteReportAt.current = Date.now();
@@ -2658,6 +2694,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     });
     let lastSent: { position: number; duration: number } | undefined;
     const send = (final = false) => {
+      if (handedOverRef.current) return;
       const body = payload();
       if (body) {
         if (!final && lastSent && Math.abs(body.position - lastSent.position) < 1 && body.duration === lastSent.duration) return;
@@ -2668,7 +2705,11 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
         }).catch(() => undefined);
       }
     };
-    const leaving = () => { const body = payload(); if (body) api.saveProgressOnUnload({ ...body, final: true }); };
+    const leaving = () => {
+      if (handedOverRef.current) return;
+      const body = payload();
+      if (body) api.saveProgressOnUnload({ ...body, final: true });
+    };
     const timer = setInterval(send, 10_000);
     saveNowRef.current = async () => { const body = payload(); if (body) await api.saveProgress({ ...body, final: true }); };
     window.addEventListener("pagehide", leaving);
@@ -2694,6 +2735,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     // The final write names the version it wrote, so the detail behind the player can read its own
     // store again the moment the write landed -- never before it, and never on another version's.
     const send = (final = false) => {
+      if (handedOverRef.current) return;
       const body = payload();
       if (!body) return;
       if (!final && lastSent && Math.abs(body.position - lastSent.position) < 1 && body.duration === lastSent.duration) return;
@@ -2704,7 +2746,11 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
         })
         .catch(() => undefined);
     };
-    const leaving = () => { const body = payload(); if (body) api.saveRemoteStateOnUnload(remoteItem.libraryId, remoteItem.itemId, { ...body, final: true }); };
+    const leaving = () => {
+      if (handedOverRef.current) return;
+      const body = payload();
+      if (body) api.saveRemoteStateOnUnload(remoteItem.libraryId, remoteItem.itemId, { ...body, final: true });
+    };
     const timer = setInterval(send, 10_000);
     saveNowRef.current = async () => { const body = payload(); if (body) await api.saveRemoteState(remoteItem.libraryId, remoteItem.itemId, { ...body, final: true }); };
     window.addEventListener("pagehide", leaving);
@@ -2717,10 +2763,15 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   }, [open, remoteItem, progressKey]);
 
   useEffect(() => {
+    handedOverRef.current = false;
+    return () => { airPlayGenerationRef.current += 1; };
+  }, [open, stream]);
+
+  useEffect(() => {
     if (!open) return;
     const checkSession = async () => {
       // An online film stays recovered for a while, and still has to be kept alive.
-      if (abandonedRef.current || (lostRecoveredRef.current && !currentSessionRef.current?.online) || lostWhilePausedRef.current || recoveryInFlightRef.current) return;
+      if (handedOverRef.current || abandonedRef.current || (lostRecoveredRef.current && !currentSessionRef.current?.online) || lostWhilePausedRef.current || recoveryInFlightRef.current) return;
       const id = sessionRef.current;
       if (!id) return;
       try {
@@ -2764,7 +2815,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   }, [open]);
 
   const resumeLostWhilePaused = () => {
-    if (!lostWhilePausedRef.current) return;
+    if (!lostWhilePausedRef.current || handedOverRef.current) return;
     lostWhilePausedRef.current = false;
     userPausedRef.current = false;
     sleepHeldRef.current = false;
@@ -2772,6 +2823,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   };
 
   const toggle = () => {
+    if (handedOverRef.current) return;
     const video = videoRef.current;
     if (!video) return;
     // Nothing is attached after a failed start, so playing the element would do nothing at all.
@@ -2790,6 +2842,10 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     if (seatRef.current.party) { seatRef.current.toggle(); return; }
     const moving = seekInFlightRef.current;
     if (moving ? !movePlaysRef.current : video.paused) {
+      if (airPlayErrorRef.current) {
+        airPlayErrorRef.current = false;
+        setError("");
+      }
       if (soundPrefsRef.current.dialogue || soundPrefsRef.current.level) sound.activate();
       sleepHeldRef.current = false;
       setUserPaused(false);
@@ -3151,18 +3207,196 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
 
 
   const tv = useLiveTv();
+  const airPlay = useAirPlay();
   const onTv = tvRequest(stream, tvTitle);
-  /** Hands the title over. The session ends before the television opens the source, as after a
-   *  long pause, so a hand-over that fails leaves a paused player whose Play starts a new one. */
-  const playOnTv = async () => {
-    if (!onTv) return;
+
+  const pauseForTv = () => {
+    const playing = !userPausedRef.current;
     const video = videoRef.current;
+    cancelNext();
     if (!userPausedRef.current) { setUserPaused(true); userPausedRef.current = true; }
     if (seekInFlightRef.current) { movePlaysRef.current = false; setPaused(true); }
     video?.pause();
+    clearBuffering();
     if (video && inPictureInPicture(video)) void exitPictureInPicture(video).catch(() => undefined);
     // The dialog is drawn beside the player, where a fullscreen element would cover it.
     if (playerIsFullscreen(overlayRef.current)) void exitPlayerFullscreen();
+    return playing;
+  };
+
+  const releaseForTv = async () => {
+    const id = sessionRef.current;
+    if (!id) return;
+    lostWhilePausedRef.current = true;
+    lostRecoveredRef.current = false;
+    hlsRef.current?.stopLoad();
+    await saveNowRef.current().catch(() => undefined);
+    await api.stopPlayback(id).catch((failure) => { if (!isSessionGone(failure)) throw failure; });
+  };
+
+  /** A move still waiting for the server would start a playback of its own beside the television. */
+  const dropMoves = () => {
+    seekEpochRef.current += 1;
+    catchupRef.current += 1;
+    pendingSeekRef.current = null;
+    seekInFlightRef.current = false; seekingRef.current = false; recoveryInFlightRef.current = false;
+    catchingUpRef.current = false;
+    setBuffering(false);
+  };
+
+  const airPlayFromHere = async (playing: boolean) => {
+    if (handedOverRef.current || !stream || !session) return;
+    // The dialog may have stayed open while another film took this one's place.
+    if (playerStreamRef.current !== stream || !openRef.current) return;
+    const sourceStream = stream;
+    const sourceSession = session;
+    const generation = ++airPlayGenerationRef.current;
+    const current = () => airPlayGenerationRef.current === generation
+      && playerStreamRef.current === sourceStream
+      && openRef.current;
+    remoteReportRef.current?.stop();
+    handedOverRef.current = true;
+    /** The film is this page's again. A timer that ran out meanwhile has nothing left to stop. */
+    const takeBack = () => {
+      const timer = sleepRef.current;
+      if (timer !== null && timer !== "end" && Date.now() >= timer.at) { sleepRef.current = null; setSleep(null); }
+      handedOverRef.current = false;
+      remoteReportRef.current?.start();
+    };
+    try {
+      const id = sourceSession.id;
+      const saved = inDevice(id) || id.startsWith("pocket-");
+      let sourceId = sourceStream.sourceId;
+      if (saved) await saveNowRef.current().catch(() => undefined);
+      else {
+        dropMoves();
+        await releaseForTv();
+        if (!current()) return;
+        if (sourceStream.localPath) sourceId = (await api.librarySource(sourceStream.localPath)).sourceId;
+      }
+      if (!current()) return;
+      const shownLanguage = shownAddonSubtitle
+        ? shownAddonSubtitle.lang
+        : sourceSession.subtitleTrack !== null ? numbered(sourceSession.subtitleTracks, sourceSession.subtitleTrack)?.language : undefined;
+      const subtitle = saved && !subtitlesHiddenRef.current ? shownLanguage ?? null : null;
+      const wantedText = subtitlesHiddenRef.current || subtitleValue === "off" ? null : subtitleValue;
+      const texts = saved ? undefined : {
+        wanted: wantedText,
+        delay: subtitleDelayRef.current,
+        list: [
+          ...embeddedSubtitleOptions.map((track) => ({
+            id: `embedded:${track.index}`, embedded: track.index, label: trackLabel(track), ...(track.language ? { language: track.language } : {}),
+          })),
+          ...addonSubtitleOptions.map(({ item, index }) => ({
+            id: `addon:${index}`, subtitleId: item.subtitleId, label: addonSubtitleNames[index]!, ...(item.lang ? { language: item.lang } : {}),
+            ...(subtitleCorrection && item === shownAddonSubtitle ? { sync: subtitleCorrection.sync, stretch: subtitleCorrection.stretch } : {}),
+          })),
+        ].filter(({ id }, place) => place < AIRPLAY_TEXTS - 1 || id === wantedText),
+      };
+      // Not through `progressToSave`: it keeps the first seconds to itself, and the television plays on from them.
+      const progress = shuffle || !progressKey ? null : {
+        key: progressKey,
+        ...(sourceStream.stableKey ? { stableKey: sourceStream.stableKey } : {}),
+        ...(sourceStream.localPath ? { path: sourceStream.localPath } : {}),
+        ...(progressPoster ? { poster: progressPoster } : {}),
+        ...(progressAddonKey ? { addonKey: progressAddonKey } : {}),
+        ...(sourceStream.remoteItem?.mediaSourceId ? { mediaSourceId: sourceStream.remoteItem.mediaSourceId } : {}),
+      };
+      const film: AirPlayFilm = {
+        saved: saved ? id : null,
+        source: saved ? null : {
+          sourceId,
+          kind: sourceStream.kind === "library" ? "library" : "remote",
+          ...(sourceStream.stableKey ? { stableKey: sourceStream.stableKey } : {}),
+          ...(sourceStream.localPath ? { localPath: sourceStream.localPath } : {}),
+          ...(sourceStream.addonKey ? { addonKey: sourceStream.addonKey } : {}),
+          ...(sourceStream.remoteItem ? { remoteItem: sourceStream.remoteItem } : {}),
+        },
+        position: timeRef.current,
+        duration,
+        playing,
+        sound: sourceSession.audioTrack,
+        subtitle,
+        ...(texts ? { texts } : {}),
+        title,
+        line: "",
+        poster: progressPoster ?? null,
+        progress,
+      };
+      const answer = await sendToAirPlay(film);
+      if (!current()) return;
+      const savedKey = progressKey ?? (sourceStream.remoteItem ? remoteVersionKey(sourceStream.remoteItem) : undefined);
+      if (savedKey) onProgressSavedRef.current?.(savedKey);
+      if (answer.ended) {
+        closePlayerRef.current();
+        return;
+      }
+      airPlayErrorRef.current = false;
+      setError("");
+      timeRef.current = answer.position;
+      showTime(answer.position);
+      if (directStartRef.current) directStartRef.current = answer.position;
+      reportRef.current = { ...reportRef.current, position: answer.position };
+      if (!saved) {
+        // The restart asks for the sound of the held session by its number.
+        const spoken = sourceSession.audioTracks[answer.sound];
+        const heard = { ...sourceSession, ...(spoken ? { audioTrack: answer.sound } : {}) };
+        if (answer.subtitle !== undefined && answer.subtitle !== wantedText) {
+          const chosen = answer.subtitle;
+          const track = chosen?.startsWith("embedded:") ? Number(chosen.slice(9)) : null;
+          const beside = chosen?.startsWith("addon:") ? addonSubtitles[Number(chosen.slice(6))] ?? null : null;
+          autoSubtitleRef.current = false;
+          heard.subtitleTrack = track !== null && numbered(heard.subtitleTracks, track) ? track : null;
+          heard.sidecarUrl = undefined;
+          setAddonSubtitle(beside);
+          setQuiet(false);
+          setSubtitlesHidden(false);
+          const language = heard.subtitleTrack !== null ? numbered(heard.subtitleTracks, heard.subtitleTrack)?.language : beside?.lang;
+          subtitlePreferenceRef.current = language ?? (chosen === null ? null : subtitlePreferenceRef.current);
+        }
+        if (currentSessionRef.current?.id === heard.id) {
+          audioPreferenceRef.current = spoken?.language ?? audioPreferenceRef.current;
+          currentSessionRef.current = heard;
+          setSession((now) => now?.id === heard.id ? heard : now);
+        }
+        takeBack();
+        if (answer.playing) {
+          setUserPaused(false);
+          userPausedRef.current = false;
+          sleepHeldRef.current = false;
+          resumeLostWhilePaused();
+        }
+        return;
+      }
+      setUserPaused(!answer.playing);
+      userPausedRef.current = !answer.playing;
+      if (answer.playing) sleepHeldRef.current = false;
+      if (answer.sound !== sourceSession.audioTrack) await changeTrack({ audio: answer.sound });
+      if (!current()) return;
+      await seekTo(answer.position, false, answer.playing);
+      if (!current()) return;
+      takeBack();
+      if (answer.playing) {
+        const video = videoRef.current;
+        if (video) autoPlay(video);
+      }
+    } catch {
+      if (!current()) return;
+      takeBack();
+      airPlayErrorRef.current = true;
+      setError(t("airplay.failed"));
+    }
+  };
+
+  /** Hands the title over. The session ends before the television opens the source, as after a
+   *  long pause, so a hand-over that fails leaves a paused player whose Play starts a new one. */
+  const playOnTv = async () => {
+    if (handedOverRef.current) return;
+    const playing = pauseForTv();
+    if (!tv.available || !onTv) {
+      await airPlayFromHere(playing);
+      return;
+    }
     const at = timeRef.current;
     const taken = await tv.play({
       ...onTv,
@@ -3172,17 +3406,10 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       // either, and says nothing about the ones the television finds.
       ...(subtitlesHidden || subtitlePreferenceRef.current === null ? { subtitle: null }
         : subtitleValue !== "off" ? { subtitle: subtitlePreferenceRef.current } : {}),
-      release: async () => {
-        const id = sessionRef.current;
-        if (!id) return;
-        lostWhilePausedRef.current = true;
-        lostRecoveredRef.current = false;
-        hlsRef.current?.stopLoad();
-        await saveNowRef.current().catch(() => undefined);
-        // The television cannot open a source that is still held here.
-        await api.stopPlayback(id).catch((failure) => { if (!isSessionGone(failure)) throw failure; });
-      },
-    });
+      release: releaseForTv,
+    }, airPlay && session && !session.online && duration > 0
+      ? () => { void airPlayFromHere(playing); }
+      : undefined);
     if (taken) closePlayerRef.current();
   };
 
@@ -3269,6 +3496,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
 
   const sleepNow = () => {
     setSleep(null);
+    if (handedOverRef.current) return;
     const video = videoRef.current;
     if (upNext) dismissNext();
     if (video?.ended && !advancingRef.current && !stillAsk) { closePlayer(); return; }
@@ -3295,7 +3523,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const sleepAt = sleep !== null && sleep !== "end" ? sleep.at : null;
   useEffect(() => {
     if (!open || sleepAt === null) return;
-    const check = () => { if (Date.now() >= sleepAt) sleepNowRef.current(); };
+    const check = () => { if (sleepRef.current !== null && Date.now() >= sleepAt) sleepNowRef.current(); };
     const timer = window.setInterval(check, 1_000);
     return () => window.clearInterval(timer);
   }, [open, sleepAt]);
@@ -3565,6 +3793,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     }}>
       <video key={elementKey} ref={bindVideo} playsInline disableRemotePlayback x-webkit-airplay="deny"
         onPlay={(event) => {
+          // The phone's own controls can still start the film that plays on the television.
+          if (handedOverRef.current) { event.currentTarget.pause(); return; }
           if (lostWhilePausedRef.current) {
             videoRef.current?.pause();
             setUserPaused(false);
@@ -3778,7 +4008,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
           {(party || (partyAccount.available && session && partyTitles.some(Boolean))) && <button className={`player-party-toggle${party ? " on" : ""}`} disabled={partyBusy}
             aria-label={t("party.title")} title={t("party.title")} {...(party ? { "aria-expanded": partyOpen, "aria-controls": "player-party" } : {})}
             onClick={() => { if (!party) void startParty(); else { setSettingsOpen(false); setSourcesOpen(false); setPartyOpen(!partyOpen); } }}><Users />{party && party.members.length > 1 && <b>{party.members.length}</b>}</button>}
-          {tv.available && onTv && session && !party && <button className="player-tv-toggle" aria-label={t("live.playOnTv")} title={t("live.playOnTv")} onClick={() => void playOnTv()}><Tv /></button>}
+          {((tv.available && onTv) || (airPlay && session && !session.online && duration > 0)) && session && !party
+            && <button className="player-tv-toggle" aria-label={t("live.playOnTv")} title={t("live.playOnTv")} onClick={() => void playOnTv()}><Tv /></button>}
           <button className="player-settings-toggle" aria-label={t("player.settings")} title={t("player.settings")} aria-expanded={settingsOpen} aria-controls="player-settings" onClick={() => { setSourcesOpen(false); setPartyOpen(false); setSettingsOpen(!settingsOpen); }}><Settings /></button>
           {fullscreenSupported && <button className="player-action fullscreen-action" onClick={() => void toggleFullscreen()} title={t(browserFullscreen ? "player.exitFullscreen" : "player.fullscreen")} aria-label={t(browserFullscreen ? "player.exitFullscreen" : "player.fullscreen")}>{browserFullscreen ? <Minimize/> : <Maximize/>} <span>{t(browserFullscreen ? "player.exitFullscreen" : "player.fullscreen")}</span></button>}
         </div>
