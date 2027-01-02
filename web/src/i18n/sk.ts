@@ -4077,6 +4077,7 @@ export const sk: Catalog = {
   "airplay.ordinary": "Táto televízia nevie HDR s titulkami, preto ide film v bežných farbách a najviac v 1080p. Bez titulkov sa pošle v HDR.",
   "airplay.soundStays": "Zvuk ide stále do televízie. Vrátite ho tak, že v zozname vyberiete toto zariadenie.",
   "airplay.bringBack": "Vrátiť zvuk sem",
+  "airplay.soundElsewhere": "Ak zvuk hrá inde, vyberte v zozname toto zariadenie. Inak pokračujte tu.",
   "airplay.failed": "Televízia film neprijala. Možno sa nedostane k serveru alebo tento formát nevie prehrať.",
   "airplay.preparing": "Pripravujem film pre televíziu…",
   "airplay.browserHint": "Film sa na televízii spustí sám. Túto stránku nechajte otvorenú, slúži ako ovládač.",

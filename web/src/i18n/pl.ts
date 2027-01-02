@@ -4080,6 +4080,7 @@ export const pl: Catalog = {
   "airplay.ordinary": "Ten telewizor nie obsługuje HDR z napisami, dlatego film jest wysyłany w zwykłych kolorach i najwyżej w 1080p. Bez napisów idzie w HDR.",
   "airplay.soundStays": "Dźwięk nadal idzie do telewizora. Wybierz na liście to urządzenie, aby go przywrócić.",
   "airplay.bringBack": "Przywróć dźwięk tutaj",
+  "airplay.soundElsewhere": "Jeśli dźwięk gra gdzie indziej, wybierz na liście to urządzenie. W przeciwnym razie kontynuuj tutaj.",
   "airplay.failed": "Telewizor nie przyjął filmu. Może nie ma połączenia z serwerem albo nie odtwarza tego formatu.",
   "airplay.preparing": "Przygotowuję film dla telewizora…",
   "airplay.browserHint": "Film sam ruszy na telewizorze. Zostaw tę stronę otwartą, służy jako pilot.",

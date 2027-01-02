@@ -152,6 +152,7 @@
 "airplay_preparing": "Preparazione del film per il televisore…",
 "airplay_setting": "AirPlay su un televisore",
 "airplay_setting_hint": "Aggiunge AirPlay al pulsante del televisore nel lettore. I film salvati su questo dispositivo si vedono anche senza il server.",
+"airplay_sound_elsewhere": "Se l’audio esce altrove, scegli questo dispositivo nell’elenco. Altrimenti continua qui.",
 "airplay_sound_stays": "L’audio esce ancora dal televisore. Scegli questo dispositivo nell’elenco per riportarlo qui.",
 "airplay_speakers": "A %1$s arriva solo l’audio",
 "airplay_speakers_hint": "Scegli un televisore o continua qui. L’audio resta dov’è.",

@@ -152,6 +152,7 @@
 "airplay_preparing": "Preparando o filme para a TV…",
 "airplay_setting": "AirPlay para uma TV",
 "airplay_setting_hint": "Adiciona o AirPlay ao botão da TV no player. Os filmes guardados neste dispositivo tocam mesmo sem o servidor.",
+"airplay_sound_elsewhere": "Se o som estiver saindo em outro lugar, escolha este dispositivo na lista. Senão, continue aqui.",
 "airplay_sound_stays": "O som ainda sai pela TV. Escolha este dispositivo na lista para trazê-lo de volta.",
 "airplay_speakers": "Só o som vai para %1$s",
 "airplay_speakers_hint": "Escolha uma TV ou continue aqui. O som fica onde está.",

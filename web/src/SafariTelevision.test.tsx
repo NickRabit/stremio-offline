@@ -30,7 +30,7 @@ const made = (over: object = {}) => ({
   texts: [{ id: "embedded:0", label: "Čeština" }, { id: "addon:0", label: "English" }], ...over,
 });
 
-let wireless = false, start: ReturnType<typeof vi.fn>, stop: ReturnType<typeof vi.fn>, place = 0, hdrScreen = true, standing = true, fetched: number | undefined = 20;
+let wireless = false, start: ReturnType<typeof vi.fn>, stop: ReturnType<typeof vi.fn>, place = 0, hdrScreen = true, standing = true, fetched: number | undefined = 20, reads = false;
 const plays = vi.fn(), pauses = vi.fn(), picker = vi.fn();
 const tracks = [{ mode: "disabled" }, { mode: "disabled" }];
 const proto = HTMLMediaElement.prototype as unknown as Record<string, unknown>;
@@ -38,7 +38,7 @@ const proto = HTMLMediaElement.prototype as unknown as Record<string, unknown>;
 beforeEach(() => {
   vi.useFakeTimers();
   forgetTelevision();
-  wireless = false; place = 0; hdrScreen = true; standing = true; fetched = 20;
+  wireless = false; place = 0; hdrScreen = true; standing = true; fetched = 20; reads = false;
   for (const track of tracks) track.mode = "disabled";
   for (const spy of [plays, pauses, picker]) spy.mockClear();
   vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(async () => { standing = false; plays(); });
@@ -52,7 +52,7 @@ beforeEach(() => {
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("dynamic-range") && hdrScreen, addEventListener() {}, removeEventListener() {} }));
   start = vi.spyOn(api, "startForTelevision").mockImplementation(async () => made() as never) as never;
   stop = vi.spyOn(api, "stopPlayback").mockResolvedValue(undefined as never) as never;
-  vi.spyOn(api, "playbackStatus").mockImplementation(async () => ({ generation: 1, conversion: "running", fetched }) as never);
+  vi.spyOn(api, "playbackStatus").mockImplementation(async () => ({ generation: 1, conversion: "running", fetched, television: reads }) as never);
   vi.spyOn(api, "pingPlayback").mockResolvedValue(undefined as never);
 });
 afterEach(() => { act(() => root?.unmount()); root = null; document.body.textContent = ""; vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); delete proto.webkitShowPlaybackTargetPicker; delete proto.webkitCurrentPlaybackTargetIsWireless; delete proto.textTracks; delete proto.currentTime; delete proto.paused; });
@@ -408,11 +408,55 @@ test("the way back asks for the list also from a black television, and a second 
   expect(onDone).toHaveBeenCalledOnce();
 });
 
-test("an iPhone where no television was chosen goes back at once", async () => {
+test("an iPhone where the list was never opened goes back at once, and after the list it asks about the sound", async () => {
   onPhone();
+  const first = await open();
+  await click("Continue here");
+  expect(first.onDone).toHaveBeenCalledOnce();
+  act(() => root!.unmount());
   const { onDone } = await open();
   await click("Choose a television");
   await moves(4);
   await click("Continue here");
+  expect(says("If the sound plays elsewhere")).toBe(true);
+  await click("Continue here");
   expect(onDone).toHaveBeenCalledOnce();
+});
+
+test("a television that WebKit says nothing of is known from the server, and the film goes on where it is", async () => {
+  onPhone();
+  const { onDone } = await open();
+  await click("Choose a television");
+  await moves(3);
+  reads = true;
+  await moves(3);
+  expect(says("Playing on the television")).toBe(false);
+  await moves(5);
+  expect(says("Playing on the television")).toBe(true);
+  expect(place).toBe(111);
+  await emit("timeupdate");
+  await click("Pause");
+  expect(standing).toBe(true);
+  await click("Continue here");
+  expect(says("The sound still goes to the television")).toBe(true);
+  await click("Continue here");
+  expect(onDone).toHaveBeenCalledWith(expect.objectContaining({ position: 111 }));
+});
+
+test("a slider that is let go moves the film once", async () => {
+  await open();
+  await television();
+  const slider = document.querySelector("input[type=range]") as HTMLInputElement;
+  const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+  for (const value of ["300", "400"]) act(() => { set.call(slider, value); slider.dispatchEvent(new Event("input", { bubbles: true })); });
+  expect(place).toBe(100);
+  act(() => { slider.dispatchEvent(new Event("change", { bubbles: true })); });
+  expect(place).toBe(400);
+});
+
+test("subtitles are found by their name when the browser orders them its own way", async () => {
+  Object.assign(tracks[0]!, { label: "English" }); Object.assign(tracks[1]!, { label: "Čeština" });
+  await open(wantsText());
+  expect(tracks.map(({ mode }) => mode)).toEqual(["disabled", "showing"]);
+  for (const track of tracks) delete (track as { label?: string }).label;
 });

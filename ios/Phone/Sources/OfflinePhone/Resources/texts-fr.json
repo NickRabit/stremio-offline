@@ -152,6 +152,7 @@
 "airplay_preparing": "Préparation du film pour le téléviseur…",
 "airplay_setting": "AirPlay vers un téléviseur",
 "airplay_setting_hint": "Ajoute AirPlay au bouton du téléviseur dans le lecteur. Les films gardés sur cet appareil se lisent même sans le serveur.",
+"airplay_sound_elsewhere": "Si le son sort ailleurs, choisissez cet appareil dans la liste. Sinon, continuez ici.",
 "airplay_sound_stays": "Le son sort encore du téléviseur. Choisissez cet appareil dans la liste pour le récupérer.",
 "airplay_speakers": "Seul le son va vers %1$s",
 "airplay_speakers_hint": "Choisissez un téléviseur ou continuez ici. Le son reste où il est.",

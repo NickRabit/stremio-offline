@@ -152,6 +152,7 @@
 "airplay_preparing": "Der Film wird für den Fernseher vorbereitet…",
 "airplay_setting": "AirPlay auf einen Fernseher",
 "airplay_setting_hint": "Fügt der Fernsehertaste im Player AirPlay hinzu. Filme auf diesem Gerät laufen auch ohne den Server.",
+"airplay_sound_elsewhere": "Wenn der Ton woanders läuft, wähle in der Liste dieses Gerät. Sonst mach hier weiter.",
 "airplay_sound_stays": "Der Ton geht noch an den Fernseher. Wähle in der Liste dieses Gerät, um ihn zurückzuholen.",
 "airplay_speakers": "An %1$s geht nur der Ton",
 "airplay_speakers_hint": "Wähle einen Fernseher oder mach hier weiter. Der Ton bleibt, wo er ist.",

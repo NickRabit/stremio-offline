@@ -4063,6 +4063,7 @@ export const ptBR: Catalog = {
   "airplay.ordinary": "Esta TV não aceita HDR com legendas, por isso o filme vai em cores normais e no máximo em 1080p. Sem legendas, ele vai em HDR.",
   "airplay.soundStays": "O som ainda sai pela TV. Escolha este dispositivo na lista para trazê-lo de volta.",
   "airplay.bringBack": "Trazer o som de volta",
+  "airplay.soundElsewhere": "Se o som estiver saindo em outro lugar, escolha este dispositivo na lista. Senão, continue aqui.",
   "airplay.failed": "A TV não aceitou o filme. Talvez ela não alcance o servidor ou não reproduza este formato.",
   "airplay.preparing": "Preparando o filme para a TV…",
   "airplay.browserHint": "O filme começa sozinho na TV. Deixe esta página aberta, ela serve de controle remoto.",

@@ -729,7 +729,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
   app.get("/api/playback/:id/status", asyncRoute(async (req, res) => {
     const id = String(req.params.id);
     guardOwned(id);
-    res.json(playback.status(id));
+    res.json({ ...playback.status(id), ...(airplayAccess.television(id) ? { television: true } : {}) });
   }));
   app.post("/api/playback/:id/seek", asyncRoute(async (req, res) => {
     const id = String(req.params.id);
@@ -940,7 +940,6 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     const file = asked === "master.m3u8" && appleMediaPlayer(req) && playback.pqPicture(sessionId) ? "index-0.m3u8" : asked;
     playback.fetched(sessionId, String(req.params.generation), file);
     const grant = airplayRequest(req);
-    if (grant) airplayAccess.read(sessionId, req.headers["user-agent"]);
     const receiverPlaylist = (text: string) => grant ? rewritePlaylist(text, (uri) => {
       if (!/^[A-Za-z0-9_-]{1,64}\.(m3u8|mp4|m4s|vtt)$/.test(uri)) throw new Error("Unsupported AirPlay playlist resource.");
       return airplayAccess.url(grant.playbackId, uri);

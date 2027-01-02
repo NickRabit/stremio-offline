@@ -4063,6 +4063,7 @@ export const es: Catalog = {
   "airplay.ordinary": "Este televisor no admite HDR con subtítulos, así que la película se envía en colores normales y como máximo en 1080p. Sin subtítulos va en HDR.",
   "airplay.soundStays": "El sonido sigue saliendo por el televisor. Elige este dispositivo en la lista para recuperarlo.",
   "airplay.bringBack": "Recuperar el sonido aquí",
+  "airplay.soundElsewhere": "Si el sonido sale por otro sitio, elige este dispositivo en la lista. Si no, continúa aquí.",
   "airplay.failed": "El televisor no aceptó la película. Puede que no llegue al servidor o que no reproduzca este formato.",
   "airplay.preparing": "Preparando la película para el televisor…",
   "airplay.browserHint": "La película empieza sola en el televisor. Deja esta página abierta: sirve de mando.",

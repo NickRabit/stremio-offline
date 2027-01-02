@@ -1135,6 +1135,7 @@ const airplayGrants = new WeakMap<express.Request, ReturnType<typeof airplayAcce
 const airplayRequest = (req: express.Request) => {
   if (airplayGrants.has(req)) return airplayGrants.get(req);
   const grant = airplayAccess.authorize(req.method, req.originalUrl.split("?")[0], req.query.airplay);
+  if (grant) airplayAccess.read(grant, req.headers["user-agent"], req.path);
   airplayGrants.set(req, grant);
   return grant;
 };

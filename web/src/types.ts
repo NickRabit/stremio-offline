@@ -913,6 +913,8 @@ export interface PlaybackStatus {
   reached?: number;
   /** Seconds of film the player took of this generation. */
   fetched?: number;
+  /** A television has asked for a film sent over AirPlay. */
+  television?: boolean;
 }
 
 export type UserRole = "admin" | "user";

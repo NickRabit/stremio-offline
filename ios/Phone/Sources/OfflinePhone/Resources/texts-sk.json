@@ -158,6 +158,7 @@
 "airplay_preparing": "Pripravujem film pre televíziu…",
 "airplay_setting": "AirPlay na televíziu",
 "airplay_setting_hint": "Pridá AirPlay k tlačidlu televízie v prehrávači. Filmy uložené v tomto zariadení hrajú aj bez servera.",
+"airplay_sound_elsewhere": "Ak zvuk hrá inde, vyberte v zozname toto zariadenie. Inak pokračujte tu.",
 "airplay_sound_stays": "Zvuk ide stále do televízie. Vrátite ho tak, že v zozname vyberiete toto zariadenie.",
 "airplay_speakers": "Do „%1$s“ ide len zvuk",
 "airplay_speakers_hint": "Vyberte televíziu, alebo pokračujte tu. Zvuk zostane, kde je.",

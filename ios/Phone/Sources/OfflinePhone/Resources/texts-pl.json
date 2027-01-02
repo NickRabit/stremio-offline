@@ -158,6 +158,7 @@
 "airplay_preparing": "Przygotowuję film dla telewizora…",
 "airplay_setting": "AirPlay na telewizor",
 "airplay_setting_hint": "Dodaje AirPlay do przycisku telewizora w odtwarzaczu. Filmy zapisane na tym urządzeniu działają także bez serwera.",
+"airplay_sound_elsewhere": "Jeśli dźwięk gra gdzie indziej, wybierz na liście to urządzenie. W przeciwnym razie kontynuuj tutaj.",
 "airplay_sound_stays": "Dźwięk nadal idzie do telewizora. Wybierz na liście to urządzenie, aby go przywrócić.",
 "airplay_speakers": "Do „%1$s” trafia tylko dźwięk",
 "airplay_speakers_hint": "Wybierz telewizor albo oglądaj dalej tutaj. Dźwięk zostanie tam, gdzie jest.",

@@ -7,7 +7,11 @@ interface Grant {
   playbackId: string; owner: ResourceOwner; resourceId: string; token: string; expiresAt: number;
   live?: () => boolean;
   readers?: Set<string>;
+  television?: boolean;
 }
+
+/** Apple's player anywhere but in the phone, tablet or computer that sends the film. */
+const fromTelevision = (agent: string) => /AppleCoreMedia/i.test(agent) && !/iPhone|iPad|iPod|Macintosh/i.test(agent);
 
 export class AirPlayAccess {
   private grants = new Map<string, Grant>();
@@ -73,13 +77,21 @@ export class AirPlayAccess {
     }
   }
 
-  /** Names each player that reads the film once, so that the log tells whether a television came at all. */
-  read(playbackId: string, agent: string | undefined) {
-    const grant = this.grants.get(this.sessions.get(playbackId) ?? "");
-    const reader = (agent ?? "unknown").slice(0, 120);
-    if (!grant || (grant.readers?.size ?? 0) >= 6 || grant.readers?.has(reader)) return;
-    (grant.readers ??= new Set()).add(reader);
-    log("INFO", "A player reads the film sent over AirPlay", { playback: playbackId, agent: reader });
+  /** Names each player that reads the film, and each list of subtitles it takes, once. The log then tells
+   *  whether a television came at all. */
+  read(grant: Grant, agent = "unknown", pathname = "") {
+    if (grant.playbackId.startsWith("addon-")) return;
+    if (fromTelevision(agent)) grant.television = true;
+    const text = /\/(text-\d+)\.m3u8$/.exec(pathname)?.[1];
+    const reader = agent.slice(0, 120), key = `${text ?? ""} ${reader}`;
+    if ((grant.readers?.size ?? 0) >= 12 || grant.readers?.has(key)) return;
+    (grant.readers ??= new Set()).add(key);
+    log("INFO", "A player reads the film sent over AirPlay", { playback: grant.playbackId, agent: reader, ...(text ? { text } : {}) });
+  }
+
+  /** Whether a television has asked for the film. A browser does not always say so itself. */
+  television(playbackId: string): boolean {
+    return this.grants.get(this.sessions.get(playbackId) ?? "")?.television === true;
   }
 
   url(playbackId: string, url: string): string {

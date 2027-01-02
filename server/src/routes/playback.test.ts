@@ -148,7 +148,7 @@ const mount = async (remoteReadAhead = new RemoteReadAhead(), over: Partial<Play
     stopUserSessions: async () => undefined,
     requireAccess: () => undefined,
     stopContentAccess: async () => undefined,
-    airplayAccess: { create: () => undefined, read: () => undefined, remove: () => undefined, url: (_id: string, url: string) => url } as unknown as AirPlayAccess,
+    airplayAccess: { create: () => undefined, television: () => false, remove: () => undefined, url: (_id: string, url: string) => url } as unknown as AirPlayAccess,
     airplayRequest: (req) => {
       if (req.query.airplay !== TOKEN) return undefined;
       return { playbackId: ID, owner: ADA, resourceId: RESOURCE, token: TOKEN, expiresAt: Date.now() + 60_000 };
@@ -1039,7 +1039,7 @@ test("Apple's player is given the media playlist of a PQ picture in place of the
   const media = '#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:2\n#EXT-X-MAP:URI="init.mp4"\n#EXTINF:2.000000,\nseg-0-000000.m4s\n';
   await writeFile(path.join(directory, "index-0.m3u8"), media);
   const harness = await mount(undefined, {
-    airplayAccess: { create: () => undefined, read: () => undefined, remove: () => undefined, url: (_id: string, url: string) => `${url}?airplay=${TOKEN}` } as unknown as AirPlayAccess,
+    airplayAccess: { create: () => undefined, television: () => false, remove: () => undefined, url: (_id: string, url: string) => `${url}?airplay=${TOKEN}` } as unknown as AirPlayAccess,
   });
   t.after(harness.close);
   harness.playback.directory = () => directory;

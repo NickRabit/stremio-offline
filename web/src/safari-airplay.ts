@@ -41,6 +41,14 @@ export const TELEVISION_CAPABILITIES: Partial<Capabilities> & Record<string, unk
 /** The list of the picture alone, without the subtitles an HDR film may be refused with. */
 export const withoutTexts = (url: string): string => url.replace(/\/texts\.m3u8(?=$|\?)/, "/index-0.m3u8");
 
+/** Where the browser keeps the chosen subtitles. It may order them by itself, so their name comes first. */
+export const textAt = (tracks: ArrayLike<{ label?: string }>, offers: Array<{ id: string; label: string }>, wanted: string | null): number => {
+  const place = offers.findIndex(({ id }) => id === wanted);
+  if (place < 0) return -1;
+  const named = Array.from(tracks).findIndex(({ label }) => label === offers[place]!.label);
+  return named < 0 ? place : named;
+};
+
 /** Counts how long a film that should play has stood at one place. */
 export class Standing {
   private at: number | null = null;

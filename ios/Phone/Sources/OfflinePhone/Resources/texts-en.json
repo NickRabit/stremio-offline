@@ -152,6 +152,7 @@
 "airplay_preparing": "Preparing the film for the television…",
 "airplay_setting": "AirPlay to a television",
 "airplay_setting_hint": "Adds AirPlay to the television button in the player. Films kept in this device play even without the server.",
+"airplay_sound_elsewhere": "If the sound plays elsewhere, pick this device in the list. Otherwise continue here.",
 "airplay_sound_stays": "The sound still goes to the television. Pick this device in the list to bring it back.",
 "airplay_speakers": "Only the sound goes to %1$s",
 "airplay_speakers_hint": "Choose a television, or continue here. The sound stays where it is.",
