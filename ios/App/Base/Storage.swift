@@ -4,16 +4,26 @@ import OfflinePhone
 import Security
 
 struct SessionKeys: SessionStore {
+    #if os(macOS)
+    private let service = (Bundle.main.bundleIdentifier ?? "cz.stremiooffline.mac") + ".session"
+    #else
     private let service = "cz.stremiooffline.phone.session"
+    #endif
 
     private func query(_ base: String) -> [CFString: Any] {
         [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: base]
     }
 
     /// The keychain outlives a deleted app; its accounts must not come back with a new one.
-    func forgetAll() {
-        SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: service] as CFDictionary)
+    /// What went wrong, in the words of the system, when something is left.
+    @discardableResult func forgetAll() -> String? {
+        // A Mac deletes one at a time.
+        var result = errSecSuccess
+        while result == errSecSuccess { result = SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: service] as CFDictionary) }
+        return result == errSecItemNotFound ? nil : SecCopyErrorMessageString(result, nil) as String? ?? "\(result)"
     }
+
+    func forget(_ base: String) { SecItemDelete(query(base) as CFDictionary) }
 
     func load(_ base: String) -> [String: String] {
         var found: CFTypeRef?

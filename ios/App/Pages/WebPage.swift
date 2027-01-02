@@ -4,8 +4,10 @@ import OfflineCore
 import OfflineDirect
 import OfflinePhone
 import SwiftUI
-import UIKit
 import WebKit
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// What the web wants its bars to show. The app draws them, the web decides.
 struct BarState: Equatable {
@@ -56,7 +58,7 @@ final class WebBrowser: NSObject, ObservableObject {
 
     /// The address the pages come from: the server's, or this device's own.
     private let base: String
-    fileprivate let session: Session
+    let session: Session
     private let start: Page
     private let entrance: Entrance
     private weak var coordinator: FrameCoordinator?
@@ -89,6 +91,8 @@ final class WebBrowser: NSObject, ObservableObject {
     @Published private(set) var television: AirPlayPlay?
     /// A menu or a sheet of the app is open over the page, so the page cannot be changed under it.
     var menuOpen = false
+    /// Set where the app chooses servers in a place of its own.
+    var choosesServer: (() -> Void)?
     private var pocketWaits = false
     private var downloads: [ObjectIdentifier: (file: URL, folder: URL)] = [:]
 
@@ -102,17 +106,26 @@ final class WebBrowser: NSObject, ObservableObject {
         activePage = start
         bars = BarState(selected: start, collapsed: collapsed)
         base = session.pocket ? PocketScheme.base : session.client.address.base
-        let identifier = Self.identifier(session.pocket ? session.client.address.base + "\n" + session.account.name : session.client.address.base)
+        #if canImport(UIKit)
+        let whose = session.account.name
+        #else
+        let whose = session.account.raw["id"].text ?? session.account.name
+        #endif
+        let identifier = Self.identifier(session.pocket ? session.client.address.base + "\n" + whose : session.client.address.base)
         let dataStore = WKWebsiteDataStore(forIdentifier: identifier)
         store = dataStore
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = dataStore
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+        #if canImport(UIKit)
         let model = UIDevice.current.userInterfaceIdiom == .pad ? "Pad" : "Phone"
         configuration.applicationNameForUserAgent = "Mobile/15E148 StremioOffline\(model)/\(version)"
         configuration.allowsInlineMediaPlayback = true
-        configuration.mediaTypesRequiringUserActionForPlayback = []
         configuration.allowsPictureInPictureMediaPlayback = true
+        #else
+        configuration.applicationNameForUserAgent = "StremioOfflineMac/\(version)"
+        #endif
+        configuration.mediaTypesRequiringUserActionForPlayback = []
         configuration.allowsAirPlayForMediaPlayback = true
         configuration.preferences.isElementFullscreenEnabled = true
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
@@ -133,15 +146,25 @@ final class WebBrowser: NSObject, ObservableObject {
             configuration.userContentController.addScriptMessageHandler(shelfBridge!, contentWorld: .page, name: "stremioPocket")
         }
         if !session.pocket {
-            filesBridge = FilesBridge(owner: self)
-            configuration.userContentController.addScriptMessageHandler(filesBridge!, contentWorld: .page, name: "stremioFiles")
+            filesBridge = FilesBridge(trusts: { [weak self] in self?.trusts($0) == true }, film: { [weak self] in self?.media($0) },
+                                      cookies: { [weak self] in self?.cookiesForMedia() ?? [] })
+            configuration.userContentController.addScriptMessageHandler(filesBridge!, contentWorld: .page, name: FilesBridge.name)
         }
-        airPlayBridge = AirPlayBridge(owner: self, pocketServer: device)
-        configuration.userContentController.addScriptMessageHandler(airPlayBridge!, contentWorld: .page, name: "stremioAirPlay")
+        airPlayBridge = AirPlayBridge(
+            trusts: { [weak self] in self?.trusts($0) == true },
+            busy: { [weak self] in self?.television != nil },
+            make: { [weak self] film in
+                guard let self else { return nil }
+                let session = self.session, keeper = session.keeper
+                return AirPlayPlay(film, client: session.client, store: keeper?.store, pocketServer: device, preferences: session.preferences,
+                                   texts: session.texts, report: { await keeper?.report() })
+            },
+            show: { [weak self] in self?.showTelevision($0) == true },
+            hide: { [weak self] in self?.hideTelevision($0) })
+        configuration.userContentController.addScriptMessageHandler(airPlayBridge!, contentWorld: .page, name: AirPlayBridge.name)
         // The page offers only what the app says it can do.
-        let skills = String(decoding: RoutedEngine.skills.data, as: UTF8.self)
         configuration.userContentController.addUserScript(
-            WKUserScript(source: "window.stremioOfflineApp = { changesServer: true, airPlay: true, files: \(skills) };", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            WKUserScript(source: "window.stremioOfflineApp = { changesServer: true, airPlay: true, files: \(FilesBridge.skills) };", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         if let left = session.recoveryLeft, left <= 3,
            let words = try? JSONEncoder().encode(session.texts.count("auth_recovery_low", left)) {
             // The web shows this once after its own sign-in; here the app has signed in.
@@ -159,10 +182,14 @@ final class WebBrowser: NSObject, ObservableObject {
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
+        #if canImport(UIKit)
         webView.isOpaque = false
         webView.backgroundColor = .clear
         webView.scrollView.backgroundColor = UIColor(red: 11 / 255, green: 14 / 255, blue: 19 / 255, alpha: 1)
         webView.underPageBackgroundColor = webView.scrollView.backgroundColor
+        #else
+        webView.underPageBackgroundColor = NSColor(srgbRed: 11 / 255, green: 14 / 255, blue: 19 / 255, alpha: 1)
+        #endif
         #if DEBUG
         webView.isInspectable = true
         #endif
@@ -184,7 +211,7 @@ final class WebBrowser: NSObject, ObservableObject {
         Task { @MainActor in if let bridge { store.httpCookieStore.remove(bridge) } }
     }
 
-    private var belongs: Bool { entrance.contains(session) }
+    var belongs: Bool { entrance.contains(session) }
 
     func setShown(_ value: Bool) {
         guard isShown != value else { return }
@@ -273,34 +300,38 @@ final class WebBrowser: NSObject, ObservableObject {
         await clearStore()
     }
 
-    fileprivate func showTelevision(_ play: AirPlayPlay) -> Bool {
+    private func showTelevision(_ play: AirPlayPlay) -> Bool {
         guard television == nil else { return false }
         television = play
         return true
     }
 
-    fileprivate func hideTelevision(_ play: AirPlayPlay) {
+    private func hideTelevision(_ play: AirPlayPlay) {
         if television?.id == play.id { television = nil }
     }
 
-    func closeTelevision() {
-        guard let play = television else { return }
+    /// The task ends once the server knows where the film stopped.
+    @discardableResult
+    func closeTelevision() -> Task<Void, Never>? {
+        guard let play = television else { return nil }
         television = nil
-        Task { await play.close() }
+        return Task { await play.close() }
     }
 
     private func prepare(initialQuery: String? = nil) async {
         if prepared { return }
         guard belongs else { return }
-        let defaults = UserDefaults.standard
+        let defaults = UserDefaults.standard, before = defaults.string(forKey: ownerKey)
+        // By its id: an account can be deleted and another one made with the same name. Older versions wrote down the name.
+        let owner = session.account.raw["id"].text ?? session.account.name
         if session.pocket {
             // The store is the account's own, so there is nobody else's data to clear and no cookie to give.
-        } else if defaults.string(forKey: ownerKey) == session.account.name {
+        } else if before == owner || before == session.account.name {
             await removeCookies()
         } else {
             await clearStore()
-            defaults.set(session.account.name, forKey: ownerKey)
         }
+        if !session.pocket, before != owner { defaults.set(owner, forKey: ownerKey) }
         guard belongs else { return }
         if !session.pocket { await putCookies() }
         prepared = true
@@ -429,6 +460,12 @@ final class WebBrowser: NSObject, ObservableObject {
             (reported, loaded, slow) = (true, true, false)
             sessionHandled = true
             finishArrivalIfReady()
+        case "signOut" where session.pocket:
+            guard isShown, belongs else { return }
+            Task {
+                await clear()
+                await entrance.signOut()
+            }
         case "pocket":
             tellPocket()
         case "drop":
@@ -446,7 +483,7 @@ final class WebBrowser: NSObject, ObservableObject {
         case "changeServer":
             if isShown, !foreign, !session.pocket {
                 closeTelevision()
-                entrance.changeServer()
+                if let choosesServer { choosesServer() } else { entrance.changeServer() }
             }
         case "unreachable":
             Task { await session.pageFoundNoServer() }
@@ -653,9 +690,14 @@ final class WebBrowser: NSObject, ObservableObject {
         guard belongs else { return }
         let allowed = ["http", "https", "mailto", "youtube", "webcal"]
         guard let scheme = url.scheme?.lowercased(), allowed.contains(scheme) else { return }
+        #if canImport(UIKit)
         UIApplication.shared.open(url)
+        #else
+        NSWorkspace.shared.open(url)
+        #endif
     }
 
+    #if canImport(UIKit)
     private func presenter() -> UIViewController? {
         var top = webView.window?.rootViewController
         while let next = top?.presentedViewController { top = next }
@@ -698,8 +740,17 @@ final class WebBrowser: NSObject, ObservableObject {
         }
         top.present(sheet, animated: true)
     }
+    #endif
 
-    private func failDownload(_ download: WKDownload) {
+    private func receive(_ download: WKDownload) {
+        #if canImport(UIKit)
+        download.delegate = self
+        #else
+        SavedFiles.shared.take(download, over: webView.window)
+        #endif
+    }
+
+    func failDownload(_ download: WKDownload) {
         if let found = downloads.removeValue(forKey: ObjectIdentifier(download)) {
             try? FileManager.default.removeItem(at: found.folder)
         }
@@ -752,11 +803,11 @@ extension WebBrowser: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
-        download.delegate = self
+        receive(download)
     }
 
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
-        download.delegate = self
+        receive(download)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -823,6 +874,7 @@ extension WebBrowser: WKUIDelegate {
         return nil
     }
 
+    #if canImport(UIKit)
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
         guard isShown else { completionHandler(); return }
@@ -852,8 +904,10 @@ extension WebBrowser: WKUIDelegate {
         })
         present(alert) { completionHandler(nil) }
     }
+    #endif
 }
 
+#if canImport(UIKit)
 extension WebBrowser: WKDownloadDelegate {
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
                   suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
@@ -879,6 +933,7 @@ extension WebBrowser: WKDownloadDelegate {
         failDownload(download)
     }
 }
+#endif
 
 private final class MessageBridge: NSObject, WKScriptMessageHandler {
     weak var owner: WebBrowser?
@@ -934,27 +989,37 @@ private final class ShelfBridge: NSObject, WKScriptMessageHandlerWithReply {
 }
 
 /// Opens files for the page's player that WebKit does not open itself.
-private final class FilesBridge: NSObject, WKScriptMessageHandlerWithReply {
-    private let relay = FileRelay()
-    weak var owner: WebBrowser?
+@MainActor
+final class FilesBridge: NSObject, WKScriptMessageHandlerWithReply {
+    nonisolated static let name = "stremioFiles"
+    /// For the page, as a literal of its script.
+    static var skills: String { String(decoding: RoutedEngine.skills.data, as: UTF8.self) }
 
-    init(owner: WebBrowser) { self.owner = owner }
+    private let relay = FileRelay()
+    private let trusts: (WKScriptMessage) -> Bool
+    private let film: (String) -> URL?
+    private let cookies: () async -> [HTTPCookie]
+
+    /// `film` gives the address of a film of the page's own server and nothing for any other, `cookies` what that server is asked with.
+    init(trusts: @escaping (WKScriptMessage) -> Bool, film: @escaping (String) -> URL?, cookies: @escaping () async -> [HTTPCookie]) {
+        (self.trusts, self.film, self.cookies) = (trusts, film, cookies)
+    }
     deinit { close() }
 
-    func close() {
+    nonisolated func close() {
         let relay = relay
         Task { await relay.close() }
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) async -> (Any?, String?) {
-        guard let owner, owner.trusts(message), let said = message.body as? [String: Any] else { return (nil, "refused") }
+        guard trusts(message), let said = message.body as? [String: Any] else { return (nil, "refused") }
         guard let file = said["open"] as? [String: Any] else {
             await relay.close()
             return ([String: Any](), nil)
         }
-        guard let address = (file["url"] as? String).flatMap(owner.media) else { return (nil, "not a film of this server") }
+        guard let address = (file["url"] as? String).flatMap(film) else { return (nil, "not a film of this server") }
         do {
-            let served = try await relay.open(address, cookies: owner.cookiesForMedia(), at: (file["at"] as? NSNumber)?.doubleValue ?? 0,
+            let served = try await relay.open(address, cookies: await cookies(), at: (file["at"] as? NSNumber)?.doubleValue ?? 0,
                                               sound: (file["sound"] as? NSNumber)?.intValue ?? 0, of: (file["sounds"] as? NSNumber)?.intValue ?? 1)
             return (["address": served.absoluteString], nil)
         } catch {
@@ -965,36 +1030,42 @@ private final class FilesBridge: NSObject, WKScriptMessageHandlerWithReply {
 }
 
 /// Answers the web's AirPlay questions and keeps one hand-over until the viewer comes back.
-private final class AirPlayBridge: NSObject, WKScriptMessageHandlerWithReply {
-    weak var owner: WebBrowser?
-    let pocketServer: PocketServer?
+@MainActor
+final class AirPlayBridge: NSObject, WKScriptMessageHandlerWithReply {
+    nonisolated static let name = "stremioAirPlay"
+    private static let key = "airplay"
 
-    init(owner: WebBrowser, pocketServer: PocketServer?) {
-        (self.owner, self.pocketServer) = (owner, pocketServer)
+    private let trusts: (WKScriptMessage) -> Bool
+    private let busy: () -> Bool
+    /// Asked before the film is made. An answer goes back to the page as it is, and nothing is handed over.
+    private let stops: (AirPlayFilm) async -> JSON?
+    private let make: (AirPlayFilm) async -> AirPlayPlay?
+    private let show: (AirPlayPlay) -> Bool
+    private let hide: (AirPlayPlay) -> Void
+
+    init(trusts: @escaping (WKScriptMessage) -> Bool, busy: @escaping () -> Bool, stops: @escaping (AirPlayFilm) async -> JSON? = { _ in nil },
+         make: @escaping (AirPlayFilm) async -> AirPlayPlay?, show: @escaping (AirPlayPlay) -> Bool, hide: @escaping (AirPlayPlay) -> Void) {
+        (self.trusts, self.busy, self.stops, self.make, self.show, self.hide) = (trusts, busy, stops, make, show, hide)
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) async -> (Any?, String?) {
-        guard let owner, owner.trusts(message) else { return (nil, "refused") }
+        guard trusts(message) else { return (nil, "refused") }
         let said = JSON(message.body)
         let defaults = UserDefaults.standard
-        if said["ask"].isTrue { return (["on": defaults.bool(forKey: "airplay")], nil) }
+        if said["ask"].isTrue { return (["on": defaults.bool(forKey: Self.key)], nil) }
         if let allow = said["allow"].bool {
-            defaults.set(allow, forKey: "airplay")
+            defaults.set(allow, forKey: Self.key)
             return (["on": allow], nil)
         }
-        guard defaults.bool(forKey: "airplay") else { return (nil, "off") }
+        guard defaults.bool(forKey: Self.key) else { return (nil, "off") }
         guard let film = AirPlayFilm(said["film"]) else { return (nil, "not a film of this app") }
-        guard owner.television == nil else { return (nil, "busy") }
-        let keeper = owner.session.keeper
-        let report: @MainActor () async -> Void = { await keeper?.report() }
-        guard let play = AirPlayPlay(film, client: owner.session.client, store: keeper?.store,
-                                     pocketServer: pocketServer, preferences: owner.session.preferences,
-                                     texts: owner.session.texts, report: report),
-              owner.showTelevision(play) else { return (nil, "not a film of this app") }
+        guard !busy() else { return (nil, "busy") }
+        if let answer = await stops(film) { return (answer.raw, nil) }
+        guard let play = await make(film), show(play) else { return (nil, "not a film of this app") }
         // The viewer may go back before the film is prepared.
         Task { await play.start() }
         let answer = await play.done()
-        owner.hideTelevision(play)
+        hide(play)
         return (answer.raw, nil)
     }
 }
@@ -1008,6 +1079,7 @@ private final class CookieBridge: NSObject, WKHTTPCookieStoreObserver {
     }
 }
 
+#if canImport(UIKit)
 struct WebSurface: UIViewRepresentable {
     let browser: WebBrowser
     let shown: Bool
@@ -1026,3 +1098,4 @@ struct WebSurface: UIViewRepresentable {
         webView.accessibilityElementsHidden = !shown
     }
 }
+#endif

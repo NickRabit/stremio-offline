@@ -388,6 +388,12 @@ it("the login item and the update check are switches that store both choices", a
   expect(bridge.setAppPrefs).toHaveBeenLastCalledWith({ openAtLogin: false, checkUpdates: false });
 });
 
+it("an app that does not look for new versions offers no switch for it", async () => {
+  await render(makeBridge("settings", baseState({ app: { ...baseState().app, updates: false } })));
+  expect(host.querySelector(".switch input")).not.toBeNull();
+  expect(host.textContent).not.toContain("GitHub");
+});
+
 it("a login item waiting for approval says where to allow it, and an unsupported one is off", async () => {
   const approval = makeBridge("settings", baseState({ app: { prefs: { openAtLogin: true, checkUpdates: true }, loginItem: "requires-approval", update: null } }));
   await render(approval);

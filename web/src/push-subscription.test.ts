@@ -112,6 +112,14 @@ describe("pushSupport", () => {
     expect(pushSupport()).toBe("desktopApp");
   });
 
+  it("treats this Mac's own server page as a desktop app", () => {
+    browser({
+      ua: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) StremioOfflineMacServer/0.9.18",
+      serviceWorker: {},
+    });
+    expect(pushSupport()).toBe("desktopApp");
+  });
+
   it("asks an iPhone Safari user to use the home-screen app", () => {
     browser({
       ua: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) Version/18.0 Mobile/15E148 Safari/604.1",

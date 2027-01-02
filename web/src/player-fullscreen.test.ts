@@ -51,3 +51,15 @@ test("the phone app offers no fullscreen of its own", () => {
   vi.stubGlobal("navigator", { userAgent: "Mobile/15E148 StremioOfflinePhone/1.0" });
   expect(supportsPlayerFullscreen({ requestFullscreen: vi.fn() } as unknown as HTMLElement)).toBe(false);
 });
+
+test("the Mac app uses element fullscreen where it is available", async () => {
+  const requestFullscreen = vi.fn().mockResolvedValue(undefined);
+  const overlay = { requestFullscreen } as unknown as HTMLElement;
+  vi.stubGlobal("document", { fullscreenEnabled: true, fullscreenElement: null });
+  vi.stubGlobal("navigator", {
+    userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 StremioOfflineMac/1.0",
+  });
+  expect(supportsPlayerFullscreen(overlay)).toBe(true);
+  expect(await enterPlayerFullscreen(overlay)).toBe(true);
+  expect(requestFullscreen).toHaveBeenCalledOnce();
+});

@@ -140,7 +140,7 @@ import { streamGroupLabel } from "./source-rows";
 import { playbackIdentity } from "./playback-identity";
 import { episodeWatched, useWatchedTitle } from "./watch-history";
 import { useTitleStatus } from "./title-status";
-import { insideApp, tellApp, useAppFrame, useAppPlace, useAppStand, type PagePlace, type PageStand } from "./embedded";
+import { appDrawsBars, insideApp, tellApp, useAppFrame, useAppPlace, useAppStand, type PagePlace, type PageStand } from "./embedded";
 import { readOpenAddress, withoutOpenAddress, type OpenAddress } from "./open-address";
 import { waitForProgressSaves } from "./progress-wait";
 import type { Addon, Avatar, BuildInfo, BrowseFile, BrowseItem, BrowseLibrary, BrowseSeries, CatalogueBulkRequest, DeviceTransfer, DownloadsViewPrefs, FavoriteCatalogItem, FavoriteFilter, FavoriteItem, FavoriteLibraryItem, FavoriteRemoteItem, FollowView, LibraryOp, LibraryOpsState, LibrarySort, LibraryRight, LibraryView, LibraryViewPrefs, LiveTitle, PartyTitle, MediaServerProvider, NewEpisode, PocketHere, ProfileSelection, ProfilesAnswer, ProgressEntry, RemoteLibrary, ResumeFilter, SeriesBulkRequest, TitleStatus, UserViews, WatchlistEntry, AddonDownloadSettings, Catalog, CatalogViewPrefs, Download as DownloadJob, DownloadSelection, Inspection, Meta, QueueHalt, ScanState, SearchableCatalog, Session, Settings as AppSettings, SettingsPatch, SiteLink, SourceProfile, Stream, Subtitle, TitleRow, Trailer, Video, SearchState } from "./types";
@@ -340,7 +340,8 @@ function PartyAddressBridge({ action }: { action: { current: (() => void) | null
 export function App() {
   const uiScale = useUiScale();
   const { t } = useI18n();
-  const embedded = insideApp();
+  const nativeApp = insideApp();
+  const phoneBars = appDrawsBars();
   const updateResumeRef = useRef<ReturnType<typeof takeUpdateResume> | null>(null);
   if (updateResumeRef.current === null) updateResumeRef.current = takeFirstRenderResume();
   const updateResume = updateResumeRef.current;
@@ -649,6 +650,7 @@ export function App() {
   const pocket = session?.pocket === true;
   const child = narrowSession(session);
   const accountChild = session?.child === true;
+  const pocketPage = pocket && !phoneBars;
   const childCatalogue = child && !pocket && session?.catalogue === true;
   const narrowViewAllowed = (target: View) => (pocket && target === "downloads")
     || (pocket && !accountChild && (target === "resume" || target === "favorites" || target === "lists"))
@@ -2201,7 +2203,7 @@ export function App() {
   requestViewRef.current = requestView;
   useEffect(() => {
     const serviceWorker = navigator.serviceWorker;
-    if (!serviceWorker || embedded) return;
+    if (!serviceWorker || nativeApp) return;
     const onMessage = (event: MessageEvent) => {
       const message: unknown = event.data;
       if (typeof message !== "object" || message === null) return;
@@ -2220,6 +2222,10 @@ export function App() {
   });
   /** The account menu and the child switcher sign out through the same call. */
   const signOut = async () => {
+    if (pocketPage) {
+      tellApp({ type: "signOut" });
+      return;
+    }
     const endpoint = await currentSubscription().then((subscription) => subscription?.endpoint).catch(() => undefined);
     try {
       clearHomeCache();
@@ -5623,7 +5629,7 @@ export function App() {
     ...(addonsShown ? { addons: addonsEnabled } : {}), collapsed: sidebarCollapsed, scale: uiScale.effective,
   } : null);
   useEffect(() => {
-    if (!embedded || !appShellMounted) return;
+    if (!nativeApp || !appShellMounted) return;
     const leave = async () => {
       await waitForProgressSaves();
       const busy = leaveBusy.current();
@@ -5635,7 +5641,7 @@ export function App() {
     return () => {
       if (window.stremioOfflineLeave === leave) delete window.stremioOfflineLeave;
     };
-  }, [embedded, appShellMounted]);
+  }, [nativeApp, appShellMounted]);
 
   if (session === undefined && unreachable) return <div className="login-screen"><div role="status"><Empty icon={<WifiOff/>} title={t("tv.offlineTitle")} onRetry={() => startRef.current()}/></div></div>;
   if (session === undefined) return <div className="login-screen"><div className="loading">{t("common.loading")}</div></div>;
@@ -5719,16 +5725,30 @@ export function App() {
   <PartyAddressBridge action={partyAddressRef}/>
   <TitleFollows.Provider value={{ known: titleFollows, learn: learnFollow, start: setFollowStart, manage: setFollowManaged }}>
   <TitleExtrasActions.Provider value={{ searchPerson, openTitle: openRelatedTitle, openRow, ...(bulkDialogAllowed ? { downloadFilmSeries: setFilmSeriesDownload } : {}) }}>
-  <div className={`app-shell${embedded ? " inside-app" : ""}${tilesKnown ? "" : " tiles-pending"} tile-size-${settings.tileSize} catalog-shape-${settings.catalogTileShape} library-shape-${settings.libraryTileShape} home-shape-${settings.homeTileShape}${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
-    <header className="topbar"><button className="brand brand-home" title={t(startLabel)} onClick={goToStart}><div className="brand-mark"><CirclePlay/></div><div><small>{t("auth.brandEyebrow")}</small><h1>Stremio <span>Offline</span></h1></div></button><div className="topbar-right">{restricted && <div className="restricted-chip">{t("restricted.chip")}</div>}{buildInfo?.searchEverywhere && <button className="topbar-search" aria-label={t("searchAll.open")} title={t("searchAll.open")} onClick={() => openSearch()}><Search/><span>{t("searchAll.open")}</span></button>}{serverAway
-        ? embedded ? null : <div className="online offline" role="status"><i/> {t("tv.offlineTitle")}</div>
+  <div className={`app-shell${phoneBars ? " inside-app" : ""}${tilesKnown ? "" : " tiles-pending"} tile-size-${settings.tileSize} catalog-shape-${settings.catalogTileShape} library-shape-${settings.libraryTileShape} home-shape-${settings.homeTileShape}${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
+    <header className="topbar"><button className="brand brand-home" title={t(startLabel)} onClick={goToStart}><div className="brand-mark"><CirclePlay/></div><div><small>{t("auth.brandEyebrow")}</small><h1>Stremio <span>Offline</span></h1></div></button><div className="topbar-right">{restricted && <div className="restricted-chip">{t("restricted.chip")}</div>}{buildInfo?.searchEverywhere && <button className="topbar-search" aria-label={t("searchAll.open")} title={t("searchAll.open")} onClick={() => openSearch()}><Search/><span>{t("searchAll.open")}</span></button>}{serverAway || pocketPage
+        ? phoneBars ? null : <div className="online offline" role="status"><i/> {t("tv.offlineTitle")}</div>
         : internet.status === "offline"
         ? <div className="online offline" title={t("app.serverNoInternetHint")} role="status"><i/> {t("app.serverNoInternet")}</div>
         : <div className="online"><i/> {t("app.serverOnline")}</div>}
-      <AccountMenu session={session!} onSwitchTo={(id) => { setSwitcherTarget(id); setSwitcherOpen(true); }} onAddAccount={() => setAddAccount({})} {...(!restricted ? { onChangeAvatar: () => setAvatarPickerOpen(true) } : {})} {...(child ? {} : { onSettings: () => { openSettingsSection("account"); requestView("settings"); } })} onSignOut={() => void signOut()}/>
+      <AccountMenu session={session!} {...(pocketPage ? {} : {
+        onSwitchTo: (id?: string) => { setSwitcherTarget(id); setSwitcherOpen(true); },
+        onAddAccount: () => setAddAccount({}),
+        ...(!restricted ? { onChangeAvatar: () => setAvatarPickerOpen(true) } : {}),
+        ...(child ? {} : { onSettings: () => { openSettingsSection("account"); requestView("settings"); } }),
+      })} onSignOut={() => void signOut()}/>
       </div></header>
     <aside className={`sidebar${child ? " sidebar-child" : ""}`}><nav>
-      {child ? <>
+      {pocketPage ? <>
+        <Nav icon={<HomeIcon/>} label={t("nav.home")} active={!personCoversNav && view === "home"} onClick={() => requestView("home")}/>
+        <Nav icon={<HardDrive/>} label={t("nav.library")} active={!personCoversNav && view === "library"} onClick={() => requestView("library")}/>
+        {!accountChild && <>
+          <Nav icon={<History/>} label={t("nav.resume")} active={!personCoversNav && view === "resume"} onClick={() => requestView("resume")}/>
+          <Nav icon={<Star/>} label={t("nav.favorites")} active={!personCoversNav && view === "favorites"} onClick={() => requestView("favorites")}/>
+          <Nav icon={<ListVideo/>} label={t("nav.lists")} active={!personCoversNav && view === "lists"} onClick={() => requestView("lists")}/>
+        </>}
+        <Nav icon={<Download/>} label={t("nav.downloads")} active={!personCoversNav && view === "downloads"} onClick={() => requestView("downloads")}/>
+      </> : child ? <>
         <Nav icon={<HomeIcon/>} label={t("nav.home")} active={view === "home"} onClick={() => requestView("home")}/>
         {childCatalogue && <Nav icon={<Library/>} label={t("nav.catalog")} active={view === "catalog"} onClick={() => requestView("catalog")}/>}
         <Nav icon={<HardDrive/>} label={t("nav.library")} active={view === "library"} onClick={() => requestView("library")}/>
@@ -6134,7 +6154,7 @@ export function App() {
             </span>}
           </nav>
           <div className="browse-tools">
-            <div className={`fold browse-fold${libraryCompact ? " closed" : ""}`}><div className="browse-fold-inner" data-phone-tools={insideApp() || undefined}>
+            <div className={`fold browse-fold${libraryCompact ? " closed" : ""}`}><div className="browse-fold-inner" data-phone-tools={phoneBars || undefined}>
             {!libraryList && !localDetail && !openLocalSeries && <div className="search-input"><Search/><input autoCorrect="off" value={browseQuery} aria-label={t("library.filter")} placeholder={t("library.filterPlaceholder")} onChange={(event) => setBrowseQuery(event.target.value)}/></div>}
             {!libraryList && !localDetail && !openLocalSeries && <select aria-label={t("common.sorting")} value={browseSort} onChange={(event) => {
               const next = event.target.value as LibrarySort;

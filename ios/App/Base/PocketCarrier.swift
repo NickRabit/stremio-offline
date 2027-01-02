@@ -7,8 +7,11 @@ import OfflinePhone
 /// Hands the files over to the system, which goes on carrying them while the app sleeps.
 @MainActor
 final class BackgroundCarrier: NSObject, PocketCarrier {
-    static let shared = BackgroundCarrier()
-    static let session = "cz.stremiooffline.phone.pocket"
+    #if !os(macOS)
+    static let shared = BackgroundCarrier("cz.stremiooffline.phone.pocket")
+    #endif
+
+    private let name: String
 
     var told: ((String, PocketNews) -> Void)?
     private var resumeData: [String: Data] = [:]
@@ -17,8 +20,11 @@ final class BackgroundCarrier: NSObject, PocketCarrier {
     /// The transfer that counts for a title. The system may still hold older ones.
     private var tasks: [String: URLSessionTask] = [:]
 
+    /// The system keeps the transfers under the name, also while the app is not running.
+    init(_ name: String) { self.name = name }
+
     private lazy var files: URLSession = {
-        let settings = URLSessionConfiguration.background(withIdentifier: Self.session)
+        let settings = URLSessionConfiguration.background(withIdentifier: name)
         settings.httpShouldSetCookies = false
         settings.httpCookieAcceptPolicy = .never
         settings.httpMaximumConnectionsPerHost = 2
@@ -41,7 +47,12 @@ final class BackgroundCarrier: NSObject, PocketCarrier {
         paths?.cancel()
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { path in
+            #if os(macOS)
+            // A Mac pays by the megabyte through somebody's phone, which is a Wi-Fi network to it.
+            let mobile = path.status == .satisfied && path.isExpensive
+            #else
             let mobile = path.status == .satisfied && path.usesInterfaceType(.cellular)
+            #endif
             Task { @MainActor in moved(mobile) }
         }
         monitor.start(queue: .main)

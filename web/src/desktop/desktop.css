@@ -1,6 +1,8 @@
 /* The desktop app's own pages. Everything builds on the web interface's tokens and controls;
    only the layouts these pages need are defined here. */
 html,body,#root{height:100%}
+/* The web keeps room here for its bar at the bottom of a narrow window. */
+body{padding:0}
 body{overflow:hidden;user-select:none;-webkit-user-select:none}
 input,code,.shell-origin{user-select:text;-webkit-user-select:text}
 

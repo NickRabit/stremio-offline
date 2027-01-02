@@ -32,13 +32,18 @@ const frameSrc = () => secureMode() ? undefined : "frame-src 'self' https://www.
 
 export const contentSecurityPolicy = (): string => [...POLICY, imgSrc(), frameSrc()].filter((value): value is string => Boolean(value)).join("; ");
 
-/** The iPhone and iPad app shows the films and pictures it keeps in itself, from an address only it answers. */
-const APP = /\bStremioOffline(Phone|Pad)\//;
+/** The native apps show the films and pictures they keep in themselves, from an address only they answer. */
+const APP = /\bStremioOffline(Phone|Pad|Mac)\//;
+/** The Mac app around the page of the server it runs itself. It opens films, but keeps none of this server. */
+const MAC_SERVER = /\bStremioOfflineMacServer\//;
 
 /** What the page may load, as asked for by this client. The app hands it films it keeps, and at an address of the device those it opens itself. */
 export const pagePolicy = (req: Request): string => {
-  const policy = contentSecurityPolicy();
-  return APP.test(req.get("user-agent") ?? "") ? policy.replace(/(^|; )(media-src|img-src) /g, "$1$2 pocket: ").replace(/media-src [^;]*/, "$& http://127.0.0.1:*") : policy;
+  const policy = contentSecurityPolicy(), agent = req.get("user-agent") ?? "";
+  const keeps = APP.test(agent);
+  if (!keeps && !MAC_SERVER.test(agent)) return policy;
+  const opens = policy.replace(/media-src [^;]*/, "$& http://127.0.0.1:*");
+  return keeps ? opens.replace(/(^|; )(media-src|img-src) /g, "$1$2 pocket: ") : opens;
 };
 
 /** The one script that may compile WebAssembly: the worker that draws ASS subtitles. A worker

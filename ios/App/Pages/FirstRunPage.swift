@@ -4,6 +4,8 @@ import SwiftUI
 
 struct FirstRunPage: View {
     @Bindable var model: FirstRun
+    /// Set where the app chooses servers in a place of its own.
+    var choosesServer: (() -> Void)?
     private enum Spot: Hashable { case username, password, repeated, tmdb }
     @FocusState private var focus: Spot?
 
@@ -46,7 +48,7 @@ struct FirstRunPage: View {
             if let error = model.error { LookNotice(text: error, kind: .error) }
             LookButton(title: model.texts("auth_create_account"), icon: .keyRound, kind: .primary,
                        busy: model.busy, action: { Task { await model.submit() } })
-            LookButton(title: model.texts("tv_change_server"), action: model.changeServer)
+            LookButton(title: model.texts("tv_change_server"), action: choosesServer ?? model.changeServer)
                 .disabled(model.busy)
         }
     }

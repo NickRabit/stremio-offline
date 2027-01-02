@@ -113,7 +113,10 @@ public protocol Choices {
 
     /// What is in this device for the account that was here last; nothing when there is nothing to play.
     private func pocketSession(_ client: Client) async -> Session? {
-        guard let account = choices["pocket"], let keeper = keeper(client, account), keeper.store.opens else { return nil }
+        guard let account = choices["pocket"], let keeper = keeper(client, account) else { return nil }
+        // Only a device with nothing else to open waits for what came while the app was not running.
+        if keeper.store.opens { Task { await keeper.takeIn() } } else { await keeper.takeIn() }
+        guard keeper.store.opens else { return nil }
         let saved = keeper.store.read("account")
         var fields = saved.fields ?? [:]
         if fields["id"]?.isNull != false { fields["id"] = .string(account) }
@@ -412,6 +415,20 @@ public protocol Choices {
         ask(server: server, adding: true)
     }
 
+    /// Nobody is signed in here any more, also when the server could not be told yet.
+    public var nobodyHere: Bool {
+        switch place {
+        case .opening, .inside: false
+        default: client?.signedIn != true || choices["leaving"] == client?.address.base
+        }
+    }
+
+    /// Its page is gone for good. What still waits for an answer must not write down any more whose films open here.
+    public func abandon() {
+        place = .opening
+        _ = step()
+    }
+
     public func signOut() async {
         dropArrival()
         choices["offline-by-hand"] = nil
@@ -436,6 +453,8 @@ public protocol Choices {
         forgetPlaces()
         retireKeeper()
         let base = client.address.base
+        // Before the server answers: if the app ends or the page goes meanwhile, the next start finishes it.
+        if client === self.client { choices["leaving"] = base }
         var remaining: Int?
         do {
             remaining = try await client.signOut()

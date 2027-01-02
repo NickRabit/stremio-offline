@@ -2,17 +2,19 @@ import AVKit
 import OfflineCore
 import OfflinePhone
 import SwiftUI
-import UIKit
 
 struct TelevisionPage: View {
     let play: AirPlayPlay
-    let session: Session
+    let texts: Texts
     @State private var system: PlayingNow?
+    #if os(iOS)
     @Environment(\.verticalSizeClass) private var height
 
     /// A phone on its side.
     private var low: Bool { height == .compact }
-    private var texts: Texts { session.texts }
+    #else
+    private let low = false
+    #endif
 
     var body: some View {
         GeometryReader { room in
@@ -83,10 +85,10 @@ struct TelevisionPage: View {
         } else {
             switch play.stage {
             case .choosing:
-                if let name = play.connecting {
+                if play.connecting != nil || play.isWaiting {
                     VStack(spacing: 14) {
                         ProgressView().controlSize(.large).tint(Shade.accent.color)
-                        Text(texts("airplay_connecting", name))
+                        Text(play.connecting.map { texts("airplay_connecting", $0) } ?? texts("airplay_waiting"))
                             .font(Look.font(21, .bold, relativeTo: .title3))
                             .multilineTextAlignment(.center)
                             .foregroundStyle(Shade.text.color)
@@ -98,11 +100,11 @@ struct TelevisionPage: View {
                     }
                 } else {
                     VStack(spacing: 12) {
-                        Text(play.speakers.map { texts("airplay_speakers", $0) } ?? texts("airplay_choose"))
+                        Text(play.speakers.map { texts("airplay_speakers", $0) } ?? texts(play.notTaken ? "airplay_not_taken" : "airplay_choose"))
                             .font(Look.font(21, .bold, relativeTo: .title3))
                             .multilineTextAlignment(.center)
                             .foregroundStyle(Shade.text.color)
-                        Text(texts(play.speakers == nil ? "airplay_choose_hint" : "airplay_speakers_hint"))
+                        Text(texts(!play.namesOutputs ? "airplay_choose_hint_mac" : play.speakers == nil ? "airplay_choose_hint" : "airplay_speakers_hint"))
                             .font(Look.font(15, relativeTo: .subheadline))
                             .multilineTextAlignment(.center)
                             .foregroundStyle(Shade.muted.color)
@@ -110,7 +112,7 @@ struct TelevisionPage: View {
                     }
                 }
             case .playing:
-                Text(play.television.map { texts("live_playing_on", $0) } ?? texts("live_play_on_tv"))
+                Text(play.television.map { texts("live_playing_on", $0) } ?? texts(play.namesOutputs ? "live_play_on_tv" : "airplay_on_tv"))
                     .font(Look.font(21, .bold, relativeTo: .title3))
                     .multilineTextAlignment(.center)
                     .foregroundStyle(Shade.text.color)
@@ -149,7 +151,7 @@ struct TelevisionPage: View {
     }
 
     private func picker(_ size: CGFloat) -> some View {
-        RoutePicker()
+        RoutePicker(play: play)
             .frame(width: size, height: size)
             .background(Shade.panel2.color)
             .clipShape(Circle())
@@ -198,7 +200,7 @@ private struct TelevisionMenus: View {
             let row = low ? AnyLayout(HStackLayout(spacing: 14)) : AnyLayout(VStackLayout(spacing: 14))
             row { menus }
             if play.lacksSubtitles || play.isOrdinary {
-                Text(texts(play.lacksSubtitles ? "airplay_no_subtitles" : "airplay_ordinary"))
+                Text(texts(play.lacksSubtitles ? "airplay_no_subtitles" : play.isFlatHere ? "airplay_ordinary_here" : "airplay_ordinary"))
                     .font(Look.font(13, relativeTo: .footnote))
                     .multilineTextAlignment(.center)
                     .foregroundStyle(Shade.muted.color)
@@ -249,7 +251,10 @@ private struct TelevisionMenus: View {
     }
 }
 
+#if os(iOS)
 private struct RoutePicker: UIViewRepresentable {
+    let play: AirPlayPlay
+
     func makeUIView(context: Context) -> AVRoutePickerView {
         let picker = AVRoutePickerView()
         picker.prioritizesVideoDevices = true
@@ -264,3 +269,47 @@ private struct RoutePicker: UIViewRepresentable {
         picker.activeTintColor = UIColor(Shade.accent.color)
     }
 }
+#else
+private struct RoutePicker: NSViewRepresentable {
+    let play: AirPlayPlay
+
+    func makeNSView(context: Context) -> AVRoutePickerView {
+        let picker = AVRoutePickerView()
+        picker.player = play.screen
+        picker.isRoutePickerButtonBordered = false
+        for state in [AVRoutePickerView.ButtonState.normal, .normalHighlighted, .active, .activeHighlighted] {
+            picker.setRoutePickerButtonColor(NSColor(Shade.accent.color), for: state)
+        }
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateNSView(_ picker: AVRoutePickerView, context: Context) {}
+
+    /// A button that goes away with its list open hears nothing of the end.
+    static func dismantleNSView(_ picker: AVRoutePickerView, coordinator: Listener) {
+        picker.delegate = nil
+        if coordinator.isOpen { coordinator.play.listClosed() }
+    }
+
+    func makeCoordinator() -> Listener { Listener(play) }
+
+    @MainActor
+    final class Listener: NSObject, @preconcurrency AVRoutePickerViewDelegate {
+        let play: AirPlayPlay
+        private(set) var isOpen = false
+
+        init(_ play: AirPlayPlay) { self.play = play }
+
+        func routePickerViewWillBeginPresentingRoutes(_ picker: AVRoutePickerView) {
+            isOpen = true
+            play.listOpened()
+        }
+
+        func routePickerViewDidEndPresentingRoutes(_ picker: AVRoutePickerView) {
+            isOpen = false
+            play.listClosed()
+        }
+    }
+}
+#endif

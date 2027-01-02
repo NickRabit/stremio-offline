@@ -29,7 +29,8 @@ The single set of rules for any coding agent working in this repository.
 The product has several clients: the web (`web/`), Android TV (`android-tv/`), Kodi
 (`kodi/`), Apple TV (`apple-tv/`, source only) and the app for iPhone and iPad (`ios/`, source
 only, its first part). The two Apple apps share the Swift package `apple-core/` and, for
-the engine that opens MKV, `apple-direct/`.
+the engine that opens MKV, `apple-direct/`. The desktop app (`desktop/`, Electron) shows the web. A native
+one for the Mac (`mac/`, source only, a preview) is made from the packages and some pages of `ios/`.
 
 - A change people can see, or one that alters behaviour, goes to every client it makes
   sense on, in the same pull request where possible. Otherwise the pull request says which
@@ -39,6 +40,8 @@ the engine that opens MKV, `apple-direct/`.
 - The iPhone and iPad app copies the web instead. Its pages are still the web's own, with the app's
   bars laid over the hidden ones, so a change of the web's bars, account menu, sign-in or
   profile chooser belongs in `ios/` too.
+- A change in `desktop/src` belongs in `mac/` too, and a change in the files of `ios/App` that the Mac
+  project names has to compile for both.
 - [docs/tv-clients.md](docs/tv-clients.md) lists every function and which client has it.
   Change its row in the pull request that changes the function. `python3 apple-tv/parity.py`
   fails when Android TV has a text Apple TV neither uses nor names in `apple-tv/left-out.txt`.
@@ -151,6 +154,7 @@ race by synchronising on events, never by adding a longer timeout or a retry.
 | Licences of what is distributed (FFmpeg, bundled packages) | [docs/licensing.md](docs/licensing.md) |
 | Android TV client: machine setup, build, emulator | [docs/android-tv-development.md](docs/android-tv-development.md) |
 | Which client has which function, and why not | [docs/tv-clients.md](docs/tv-clients.md) |
+| Native Mac app: building, what is where | [mac/README.md](mac/README.md), design [docs/mac-app-spec.md](docs/mac-app-spec.md) |
 | TestFlight for iPhone, iPad and Apple TV | [docs/apple-testflight.md](docs/apple-testflight.md) |
 | Apple TV client: scope, player, differences, tests | [docs/apple-tv-spec.md](docs/apple-tv-spec.md), for users [docs/apple-tv.md](docs/apple-tv.md) |
 | iPhone and iPad app: scope, parity with the web, offline, steps | [docs/ios-app-spec.md](docs/ios-app-spec.md), for users [docs/ios-app.md](docs/ios-app.md) |

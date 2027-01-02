@@ -1,6 +1,16 @@
 import { act, createElement, Fragment } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cs } from "./i18n/cs";
+import { de } from "./i18n/de";
+import { en } from "./i18n/en";
+import { es } from "./i18n/es";
+import { fr } from "./i18n/fr";
+import { it as it_ } from "./i18n/it";
+import { pl } from "./i18n/pl";
+import { ptBR } from "./i18n/ptBR";
+import { ru } from "./i18n/ru";
+import { sk } from "./i18n/sk";
 import { airPlaySkill, allowAirPlay, handOver, useAirPlay, type AirPlayFilm } from "./airplay";
 
 function UsesAirPlay() {
@@ -48,6 +58,18 @@ afterEach(() => {
   host.remove();
   delete window.stremioOfflineApp;
   vi.unstubAllGlobals();
+});
+
+it("offers a film of the Mac's own server too, whose page is not the app's", () => {
+  insideAirPlay(async () => ({ on: true }));
+  vi.stubGlobal("navigator", { userAgent: "StremioOfflineMacServer/1" });
+  expect(airPlaySkill()).toBe(true);
+});
+
+it("names the switch of the Mac app as its settings do", () => {
+  for (const catalogue of [cs, de, en, es, fr, it_, pl, ptBR, ru, sk]) {
+    expect(catalogue["airplay.shareNeededText"]).toContain(catalogue["desktop.share"]);
+  }
 });
 
 describe("AirPlay", () => {

@@ -38,6 +38,14 @@ describe("files the app opens itself", () => {
     expect(deviceFileSkills()).toBeNull();
   });
 
+  it("are offered on the page of the server the Mac app runs itself, and not in a browser", () => {
+    insideTheApp();
+    vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 AppleWebKit/605.1.15 StremioOfflineMacServer/1" });
+    expect(deviceFileSkills()).toEqual(skills);
+    vi.stubGlobal("webkit", undefined);
+    expect(deviceFileSkills()).toBeNull();
+  });
+
   it("play only from an address of the device", async () => {
     const file = { url: "/api/media/a", at: 12, sound: 1, sounds: 2 };
     const postMessage = insideTheApp({ address: "http://127.0.0.1:5000/x/master.m3u8" });

@@ -48,11 +48,18 @@ final class PlayingNow {
         if !player.order.line.isEmpty { info[MPMediaItemPropertyArtist] = player.order.line }
         if player.duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = player.duration }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        #if os(macOS)
+        // A Mac does not follow the rate.
+        MPNowPlayingInfoCenter.default().playbackState = player.isMeantToPlay ? .playing : .paused
+        #endif
     }
 
     func end() {
         held.forEach { $0.0.removeTarget($0.1) }
         held = []
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        #if os(macOS)
+        MPNowPlayingInfoCenter.default().playbackState = .stopped
+        #endif
     }
 }

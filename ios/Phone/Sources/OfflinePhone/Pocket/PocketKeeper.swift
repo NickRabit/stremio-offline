@@ -1260,11 +1260,13 @@ public enum PocketNews: Sendable {
     }
 
     private func request(for title: PocketTitle) -> URLRequest? {
-        guard !retired, client.cookiesTurn == turn, let address = title["ticket"]["url"].text else { return nil }
-        let full = address.hasPrefix("/") ? client.address.base + address : address
-        guard let url = URL(string: full) else { return nil }
+        // The cookies go along, so the address may be the server's only.
+        guard !retired, client.cookiesTurn == turn, let url = title["ticket"]["url"].text.flatMap(client.address.url) else { return nil }
         var request = URLRequest(url: url)
         request.allowsCellularAccess = mobileAllowed
+        #if os(macOS)
+        request.allowsExpensiveNetworkAccess = mobileAllowed
+        #endif
         for (name, value) in HTTPCookie.requestHeaderFields(with: client.playerCookies) {
             request.setValue(value, forHTTPHeaderField: name)
         }
@@ -2027,7 +2029,7 @@ public enum PocketNews: Sendable {
     }
 
     private func check(_ id: String) async {
-        guard let title = store.title(id), looking.insert(id).inserted else { return }
+        guard let title = store.title(id), title.state == .checking, looking.insert(id).inserted else { return }
         work += 1
         defer { (_, work) = (looking.remove(id), work - 1) }
         let file = store.file(title), converted = title["converted"].isTrue
@@ -2091,7 +2093,30 @@ public enum PocketNews: Sendable {
         await Self.wait(seconds: placePatience) { await self.readPlace(of: ready, timeout: 5) }
         received[id] = nil
         guard store.title(id) != nil else { return }
-        put(ready)
+        guard !put(ready) else { return }
+        // Said to be ready and not written down, it would be gone after the next start.
+        try? FileManager.default.removeItem(at: file)
+        fail(id, "err.noSpace")
+    }
+
+    /// Finishes what came while the app was not running; until it is asked, the system does not say that it has anything.
+    /// Asks no server, so it works without a network too.
+    public func takeIn() async {
+        guard !retired, store.titles.contains(where: { $0.state == .loading || $0.state == .checking }) else { return }
+        // Being asked what it carries, the system hands over what it has finished, a moment after it answers.
+        let running = await carrier.carried()
+        guard !retired else { return }
+        // Known here too, or a permission taken back before the server answers would not reach them.
+        for (id, mobile) in running {
+            guard var title = store.title(id), title.state == .loading else { continue }
+            active.insert(id)
+            guard title["mobile"].bool != mobile else { continue }
+            title["mobile"] = .bool(mobile)
+            put(title)
+        }
+        for _ in 0..<10 where !store.titles.contains(where: { $0.state == .checking }) { try? await Task.sleep(for: .milliseconds(50)) }
+        for title in store.titles where title.state == .checking && !looking.contains(title.id) { await check(title.id) }
+        while !looking.isEmpty, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) }
     }
 
     private func waiting(_ id: String) async {

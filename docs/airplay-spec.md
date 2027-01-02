@@ -1,8 +1,8 @@
-# AirPlay from the app for iPhone and iPad
+# AirPlay from the apps for iPhone, iPad and Mac
 
 The player in the app's pages can hand its film to a television over AirPlay and take it back at the
 same place. It is off until the viewer turns it on in **Settings → Playback**, because it has been
-tried on one Apple TV, one Samsung television and HomePods only.
+tried on one Apple TV, one Samsung television and HomePods only. The [Mac app](#the-mac-app) has not been tried on any.
 
 ## Two players, one job each
 
@@ -153,6 +153,29 @@ server puts them there.
   own brake stays and a film with few lines of subtitles is converted at once.
 
 Coming back to the phone keeps the subtitle chosen on the television.
+
+## The Mac app
+
+The native Mac app hands a film over the same way, with the same screen and the same player. macOS differs in one thing that matters:
+it tells an app neither which output was chosen nor what it is called. The only sign of a television is its picture
+(`isExternalPlaybackActive`).
+
+- **Nothing sounds from the Mac** before a television shows the film, because the Mac would play it itself.
+- A television takes only a film that plays. So the film starts without a sound when Apple's list opens, and goes back to
+  where it stood when a television takes it. Twelve seconds after the list was closed without one, the film goes back too, stops, and the
+  screen says that no television took it.
+- **Speakers are not recognised.** They are chosen in the sound settings of the Mac, and the film stays in the page.
+- A television that goes away is waited for in silence, then the screen says that it did not come back. There is no sound to
+  wait for on the way back, so **Continue here** answers at once.
+- On a screen without HDR macOS refuses an HDR film with subtitles at once. The app then asks for `ordinaryPicture` from the start.
+
+A film from the **server inside the app** is read by the television itself, so it needs **Share with the home network**. When it is off,
+the app says so and leads to the setting, and the film goes on in the page. The television is given an address of the home network, never
+one of a VPN. A film kept in the Mac needs neither sharing nor the server.
+
+The button is not offered on the page of a server behind Cloudflare Access, which no television can sign in to.
+
+In a debug build `ATV_TELEVISION=1` stands for a television that takes the film four seconds after the list was opened.
 
 ## Not done yet
 

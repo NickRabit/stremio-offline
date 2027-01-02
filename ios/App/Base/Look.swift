@@ -1,6 +1,8 @@
 import OfflinePhone
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#endif
 
 extension Shade {
     var color: Color { Color(rgb: rawValue) }

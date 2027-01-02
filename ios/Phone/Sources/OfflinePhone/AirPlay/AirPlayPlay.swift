@@ -21,13 +21,22 @@ public final class AirPlayPlay: Identifiable {
     public let player: PlayerModel
     public let screen: AVPlayer
     public private(set) var stage = Stage.choosing
-    public private(set) var television: String?
+    public var television: String? { namesOutputs ? route : nil }
+    private var route: String?
     public private(set) var subtitles: [Choice] = []
     public private(set) var subtitle: Int?
     /// The chosen output when it takes the sound and no picture, such as a HomePod.
     public private(set) var speakers: String?
     /// The output chosen here that has not shown the picture yet; a television takes seconds to do so.
     public private(set) var connecting: String?
+    /// The list was closed on a Mac, and whether a television was chosen in it shows only by the picture.
+    public var isWaiting: Bool { asked && !listIsOpen }
+    /// The list was closed on a Mac and no television took the film.
+    public private(set) var notTaken = false
+    /// A Mac does not tell an app where it plays, so nothing has a name there and speakers look the same as nothing chosen.
+    public var namesOutputs: Bool { output != nil }
+    /// This device plays no HDR with subtitles itself, so no television is asked about it.
+    public let isFlatHere: Bool
     public private(set) var failed = false
     /// The film is being closed, which may wait for the server.
     public private(set) var leaving = false
@@ -39,7 +48,11 @@ public final class AirPlayPlay: Identifiable {
     @ObservationIgnored private let steady: SteadyEngine
     @ObservationIgnored private let journal: Journal
     @ObservationIgnored private let report: @MainActor () async -> Void
-    @ObservationIgnored private let output: @MainActor () -> String?
+    @ObservationIgnored private let output: (@MainActor () -> String?)?
+    private static let unnamed = "television"
+    private var asked = false
+    private var listIsOpen = false
+    @ObservationIgnored private var isShownThere = false
     @ObservationIgnored private let second: Double
     @ObservationIgnored private var televisions: Set<String> = []
     /// The film is sent in ordinary colours, because this television takes no HDR with subtitles.
@@ -81,7 +94,7 @@ public final class AirPlayPlay: Identifiable {
     @ObservationIgnored private var picked = false
     /// What the phone knows about the texts inside the film, in their order.
     @ObservationIgnored private let described: [JSON]
-    @ObservationIgnored private let texts: Texts
+    public let texts: Texts
     @ObservationIgnored private var started = false
     @ObservationIgnored private var finishing = false
     @ObservationIgnored private var abandoned = false
@@ -109,7 +122,7 @@ public final class AirPlayPlay: Identifiable {
     init?(_ film: AirPlayFilm, client: Client, store: PocketStore?, pocketServer: PocketServer?,
           preferences: Preferences, texts: Texts, engine: @escaping @MainActor () -> any Engine,
           report: @escaping @MainActor () async -> Void = {},
-          output: @escaping @MainActor () -> String? = { AirPlayPlay.systemOutput }, second: Double = 1) {
+          output: (@MainActor () -> String?)? = AirPlayPlay.systemOutput, flatHere: Bool = AirPlayPlay.isFlatSystem, second: Double = 1) {
         let saved: PocketTitle?
         let playingClient: Client
         let source: Source
@@ -169,7 +182,7 @@ public final class AirPlayPlay: Identifiable {
         self.client = client
         journal = client.journal
         self.report = report
-        (self.output, self.second) = (output, second)
+        (self.output, self.second, isFlatHere) = (output, second, flatHere)
         steady.tells = { [weak self] what in
             self?.step(what)
             // The viewer may close the app over a film that stands.
@@ -227,6 +240,8 @@ public final class AirPlayPlay: Identifiable {
         guard !started, !finishing else { return }
         started = true
         found = airPlayName
+        // Until a television shows it, a Mac plays the film only to have it taken over.
+        if !namesOutputs { screen.isMuted = true }
         journal.note("INFO", "AirPlay hand-over started")
         player.pause()
         if wanted != nil, isFlat(airPlayName) {
@@ -244,6 +259,19 @@ public final class AirPlayPlay: Identifiable {
         // A television chosen while the server was preparing the film was not asked about its picture.
         if let name = airPlayName, name == receiver { fitReceiver(name) }
         refreshRoute()
+        #if DEBUG && os(macOS)
+        // Stands for a television that takes the film once the list was opened.
+        if ProcessInfo.processInfo.environment["ATV_TELEVISION"] == "1" {
+            simulator = Task { [weak self] in
+                while self?.asked == false { try? await Task.sleep(for: .seconds(0.5)) }
+                try? await Task.sleep(for: .seconds(4))
+                guard let self, !Task.isCancelled else { return }
+                externalChanged(true)
+                // It really plays here, where nobody asked for its sound.
+                screen.isMuted = true
+            }
+        }
+        #endif
         #if DEBUG && targetEnvironment(simulator)
         if ProcessInfo.processInfo.environment["ATV_TELEVISION"] == "speakers" {
             simulator = Task { [weak self] in
@@ -257,7 +285,7 @@ public final class AirPlayPlay: Identifiable {
             simulator = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(3))
                 guard let self, !Task.isCancelled, !finishing, stage == .choosing else { return }
-                television = "Simulator"
+                route = "Simulator"
                 stage = .playing
                 steady.isAway = true
                 if meant { player.resume() } else { player.pause() }
@@ -331,7 +359,8 @@ public final class AirPlayPlay: Identifiable {
     }
 
     private func isFlat(_ name: String?) -> Bool {
-        name.map { Self.isKnownFlat($0) || perhapsFlat.contains($0) } ?? false
+        guard namesOutputs else { return isFlatHere || perhapsFlat.contains(Self.unnamed) }
+        return name.map { Self.isKnownFlat($0) || perhapsFlat.contains($0) } ?? false
     }
 
     /// Another television may take what the last one refused, and the other way round.
@@ -345,7 +374,7 @@ public final class AirPlayPlay: Identifiable {
     @discardableResult
     func refusedWithSubtitles(sure: Bool = true) -> Bool {
         guard let name = airPlayName else { return false }
-        if sure { Self.rememberFlat(name) } else { perhapsFlat.insert(name) }
+        if sure, namesOutputs { Self.rememberFlat(name) } else { perhapsFlat.insert(name) }
         return fitPicture()
     }
 
@@ -410,7 +439,8 @@ public final class AirPlayPlay: Identifiable {
                 Task { await report() }
             }
             journal.note("INFO", "AirPlay hand-over ended")
-            if away || hasAirPlayOutput, !stays {
+            // On a Mac the output belongs to the player, and goes with it.
+            if namesOutputs, away || hasAirPlayOutput, !stays {
                 let free = await releaseOutput()
                 if !free, !abandoned {
                     stage = .sound
@@ -471,12 +501,26 @@ public final class AirPlayPlay: Identifiable {
         waiting.forEach { $0.resume(returning: value) }
     }
 
+    /// The viewer has opened the system's list on a Mac. A television takes only a film that plays, so it plays meanwhile without a sound.
+    public func listOpened() {
+        guard !namesOutputs, started, !finishing else { return }
+        listIsOpen = true
+        guard stage == .choosing else { return }
+        (asked, notTaken) = (true, false)
+        refreshRoute()
+    }
+
+    public func listClosed() { listIsOpen = false }
+
     func externalChanged(_ active: Bool) {
+        isShownThere = active
         guard started, !finishing else { return }
         step(active ? "picture" : "no picture")
         if active {
             failed = false
+            let before = namesOutputs ? nil : probedAt
             (probing, probedAt, speakers, connecting) = (nil, nil, nil, nil)
+            (asked, notTaken) = (false, false)
             screen.isMuted = false
             if let name = airPlayName { televisions.insert(name) }
             activation?.cancel()
@@ -492,13 +536,16 @@ public final class AirPlayPlay: Identifiable {
             stage = .playing
             steady.isAway = true
             refreshRoute()
+            // The film went on here while the television was being chosen.
+            if let before, player.position > before + 3 { player.seek(before) }
             if meant { player.resume() } else { player.pause() }
             journal.note("INFO", "AirPlay television is active")
         } else if stage == .playing {
             departure?.cancel()
             let mine = stage
             if !held { meant = player.isMeantToPlay }
-            if !hasAirPlayOutput { hold() }
+            // Paused, a Mac would never give the film to the television again.
+            if !namesOutputs { screen.isMuted = true } else if !hasAirPlayOutput { hold() }
             departure = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(2))
                 guard let self, !Task.isCancelled, stage == mine, stage == .playing, !screen.isExternalPlaybackActive, !finishing else { return }
@@ -508,6 +555,7 @@ public final class AirPlayPlay: Identifiable {
                 stage = .choosing
                 departure = nil
                 journal.note("INFO", "AirPlay television is no longer active")
+                asked = !namesOutputs
                 // Still chosen: the television was slow to come back, or was swapped for a HomePod.
                 refreshRoute()
             }
@@ -522,8 +570,8 @@ public final class AirPlayPlay: Identifiable {
 
     func refreshRoute() {
         let name = airPlayName
-        if name != television { step("output " + letter(name)) }
-        television = name
+        if name != route { step("output " + letter(name)) }
+        route = name
         if name == nil, stage == .playing, departure != nil, !held { return hold() }
         if name == nil, stage == .sound, answer == nil { return finalize() }
         if started, !finishing, stage == .playing, let name, name != receiver { fitReceiver(name) }
@@ -549,8 +597,8 @@ public final class AirPlayPlay: Identifiable {
         activation?.cancel()
         step("try")
         // Nobody asked here for the output the phone already had, so it is tried without a sound.
-        screen.isMuted = name == found
-        connecting = name == found ? nil : name
+        screen.isMuted = name == found || !namesOutputs
+        connecting = name == found || !namesOutputs ? nil : name
         fitReceiver(name)
         let from = player.position
         if probedAt == nil { probedAt = from }
@@ -561,10 +609,11 @@ public final class AirPlayPlay: Identifiable {
             while left > 0 {
                 try? await Task.sleep(for: .seconds(second))
                 guard let self, !Task.isCancelled, stage == .choosing, !screen.isExternalPlaybackActive, !finishing else { return }
-                if steady.isReady || player.trouble != nil { left -= 1 }
-                if left <= 8, player.trouble == nil, player.position >= from + 3, !televisions.contains(name) { return soundOnly(name) }
+                if listIsOpen { left = 12 } else if steady.isReady || player.trouble != nil { left -= 1 }
+                if namesOutputs, left <= 8, player.trouble == nil, player.position >= from + 3, !televisions.contains(name) { return soundOnly(name) }
             }
             guard let self else { return }
+            guard namesOutputs else { return leftHere() }
             (activation, connecting) = (nil, nil)
             player.pause()
             screen.isMuted = false
@@ -572,6 +621,13 @@ public final class AirPlayPlay: Identifiable {
             step("failed")
             journal.note("WARN", "AirPlay output did not accept playback")
         }
+    }
+
+    private func leftHere() {
+        (activation, probing, asked, notTaken, route) = (nil, nil, false, true, nil)
+        player.pause()
+        if let probedAt { player.seek(probedAt) }
+        step("not taken")
     }
 
     /// The picture stays in the phone. Speakers chosen here send the film back at once; those the phone
@@ -608,8 +664,8 @@ public final class AirPlayPlay: Identifiable {
             quiet = hasAirPlayOutput ? 0 : quiet + 1
             if quiet == 4 { break }
         }
-        if airPlayName != television { step("output " + letter(airPlayName)) }
-        television = airPlayName
+        if airPlayName != route { step("output " + letter(airPlayName)) }
+        route = airPlayName
         return quiet == 4
     }
 
@@ -633,13 +689,25 @@ public final class AirPlayPlay: Identifiable {
 
     private var hasAirPlayOutput: Bool { airPlayName != nil }
 
-    private var airPlayName: String? { pretended ?? output() }
+    private var airPlayName: String? {
+        if let pretended { return pretended }
+        guard let output else { return asked || isShownThere ? Self.unnamed : nil }
+        return output()
+    }
 
-    private static var systemOutput: String? {
+    private nonisolated static var systemOutput: (@MainActor () -> String?)? {
         #if os(iOS)
-        AVAudioSession.sharedInstance().currentRoute.outputs.first { $0.portType == .airPlay }?.portName
+        { AVAudioSession.sharedInstance().currentRoute.outputs.first { $0.portType == .airPlay }?.portName }
         #else
         nil
+        #endif
+    }
+
+    private nonisolated static var isFlatSystem: Bool {
+        #if os(macOS)
+        !AVPlayer.eligibleForHDRPlayback
+        #else
+        false
         #endif
     }
 

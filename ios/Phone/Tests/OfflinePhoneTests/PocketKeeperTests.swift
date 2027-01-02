@@ -29,7 +29,8 @@ final class PocketKeeperTests: XCTestCase {
             running[id] = nil
         }
 
-        func carried() async -> [String: Bool] { running }
+        var asked: (() -> Void)?
+        func carried() async -> [String: Bool] { asked?(); return running }
 
         func arrive(_ id: String, _ bytes: Data, status: Int = 200, length: Int? = nil) {
             let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -110,6 +111,125 @@ final class PocketKeeperTests: XCTestCase {
                                       "hardware": false, "acceleration": false, "audioTracks": [["index": 0]], "subtitleTracks": [],
                                       "audioTrack": 0, "subtitleTrack": .null, "quality": .null],
         ], status: 201)
+    }
+
+    private func loading(_ store: PocketStore) -> PocketTitle {
+        var title = PocketTitle(path: "Films/Film.mp4", addedAt: "2026-01-01T00:00:00.000Z")
+        title.state = .loading
+        store.put(title)
+        return title
+    }
+
+    func testAFilmThatCameWhileTheAppWasClosedIsReadyBeforeItIsDecidedWhetherThereIsAnythingToOpen() async {
+        let server = FakeServer(), carrier = Carrier(), store = store()
+        let title = loading(store)
+        let keeper = keeper(store, server, carrier)
+        carrier.asked = { [unowned carrier] in Task { @MainActor in carrier.arrive(title.id, Data(count: 10)) } }
+        XCTAssertFalse(store.opens)
+
+        await keeper.takeIn()
+
+        XCTAssertEqual(store.title(title.id)?.state, .ready)
+        XCTAssertTrue(store.opens)
+    }
+
+    func testAFilmWhoseRecordTheDiskDoesNotTakeIsNotCalledReady() async throws {
+        let server = FakeServer(), carrier = Carrier(), store = store()
+        let title = loading(store), folder = store.folder(of: title.id).path
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder) }
+        let keeper = keeper(store, server, carrier, look: { _ in
+            try? FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder)
+            return PocketLook(playable: true, duration: 100, texts: [])
+        })
+
+        carrier.arrive(title.id, Data(count: 10))
+        await until("the film is looked at") { ![.loading, .checking].contains(store.title(title.id)?.state) }
+
+        XCTAssertEqual(store.title(title.id)?.state, .failed)
+        XCTAssertEqual(store.title(title.id)?.reason, "err.noSpace")
+        _ = keeper
+    }
+
+    func testAPermissionTakenBackReachesATransferFoundBeforeTheServerAnswered() async {
+        let server = FakeServer(), carrier = Carrier(), store = store()
+        store.write("mobile", true)
+        var title = loading(store)
+        title["mobile"] = true
+        store.put(title)
+        carrier.running = [title.id: true]
+        let keeper = keeper(store, server, carrier)
+
+        await keeper.takeIn()
+        keeper.allowMobile(false)
+
+        XCTAssertEqual(carrier.stopped, [title.id])
+    }
+
+    func testAFilmSomebodyElseFinishedLookingAtIsNotLookedAtAgain() async throws {
+        let server = FakeServer(), store = store()
+        var titles: [PocketTitle] = []
+        for (number, name) in ["First", "Second"].enumerated() {
+            var title = PocketTitle(path: "Films/\(name).mp4", addedAt: "2026-01-0\(number + 1)T00:00:00.000Z")
+            title.state = .checking
+            title["texts"] = [["lang": "cs"]]
+            _ = try store.prepare(title.id)
+            try Data(count: 10).write(to: store.file(title))
+            store.put(title)
+            titles.append(title)
+        }
+        let ids = titles.map(\.id), looked = Box<[String]>([]), waits = Box(true)
+        let keeper = keeper(store, server, Carrier(), look: { file in
+            let id = ids.first { file.path.hasPrefix(store.folder(of: $0).path) } ?? ""
+            looked.value.append(id)
+            while id == looked.value.first, waits.value { try? await Task.sleep(for: .milliseconds(5)) }
+            return PocketLook(playable: true, duration: 100, texts: [[PocketCue(start: 0, end: 1, text: "Ahoj")]])
+        })
+        keeper.placePatience = 0.05
+
+        let taking = Task { await keeper.takeIn() }
+        await until("one is looked at") { !looked.value.isEmpty }
+        let first = looked.value[0], second = ids.first { $0 != first } ?? ""
+        await keeper.resume()
+        await until("the other one is ready") { store.title(second)?.state == .ready }
+        waits.value = false
+        await taking.value
+
+        XCTAssertEqual(looked.value.filter { $0 == second }.count, 1)
+        XCTAssertEqual(store.title(second)?["subtitles"].items.count, 1)
+        XCTAssertEqual(store.title(first)?.state, .ready)
+    }
+
+    func testSubtitlesOfAFilmThatIsBeingLookedAtAreNotSweptAway() throws {
+        let store = store()
+        var title = loading(store)
+        title.state = .checking
+        store.put(title)
+        let words = try store.prepare(title.id).appending(path: "text-0.vtt")
+        try Data(count: 5).write(to: words)
+
+        XCTAssertEqual(store.sweep(), 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: words.path))
+
+        title.state = .ready
+        store.put(title)
+        XCTAssertEqual(store.sweep(), 5)
+    }
+
+    func testAnAddressOfAnotherServerNeverGetsTheCookies() async {
+        let server = FakeServer(), carrier = Carrier(), store = store()
+        libraryHandlers(server, rows: ["Films": libraryFolder("Films"), "Films/Film.mp4": libraryVideo("Films/Film.mp4")])
+        server.on("POST /api/device-download", [
+            "url": "http://elsewhere.test/ticket", "filename": "film.mp4", "converted": false, "size": 100, "duration": 100, "texts": [],
+            "playback": ["mode": "direct", "playlist": false, "offset": 0, "duration": 100, "audioTracks": [], "subtitleTracks": [], "audioTrack": 0,
+                         "subtitleTrack": .null, "quality": .null, "hardware": false, "acceleration": false],
+        ], status: 201)
+        let keeper = keeper(store, server, carrier)
+
+        keeper.keep([["kind": "library", "path": "Films/Film.mp4"]])
+        await until("the ticket is asked for") { !server.bodies("POST /api/device-download").isEmpty }
+        try? await Task.sleep(for: .milliseconds(200))
+
+        XCTAssertTrue(carrier.handed.isEmpty)
     }
 
     func testKeepStoresEveryRequestWaitingAndRemembersItsWishBeforeThePumpRuns() {

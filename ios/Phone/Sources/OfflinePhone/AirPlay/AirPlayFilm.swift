@@ -48,6 +48,12 @@ public struct AirPlayFilm: Equatable, Sendable {
         self.progress = saved == nil ? progress : progress.map { PocketShelf.plain($0) }
     }
 
+    /// What the page is told when nothing was done with the film.
+    public var untouched: JSON {
+        let answer: JSON = ["position": .number(position), "playing": .bool(playing), "sound": .number(Double(sound)), "ended": false]
+        return texts.map { answer.with("subtitle", $0["wanted"]) } ?? answer
+    }
+
     var savedId: String? {
         guard let saved else { return nil }
         let value = saved.hasPrefix(PocketShelf.mark) ? String(saved.dropFirst(PocketShelf.mark.count)) : saved

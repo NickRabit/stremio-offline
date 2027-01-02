@@ -819,15 +819,110 @@ final class AirPlayTests: XCTestCase {
         XCTAssertNil(play.speakers)
     }
 
-    private func started(playing: Bool) async throws -> (AirPlayPlay, TestEngine) {
+    private func started(playing: Bool) async throws -> (AirPlayPlay, TestEngine) { try await routed(Route(), playing: playing) }
+
+    /// A Mac names no outputs: only the picture on a television tells that one was chosen.
+    private func onMac(playing: Bool = true, second: Double = 0.02) async throws -> (AirPlayPlay, TestEngine) {
         let title = try readyFilm(playing: true)
         let fake = TestEngine()
         let raw = savedHandOver(title.id, position: 40).with("playing", .bool(playing))
         let play = AirPlayPlay(AirPlayFilm(raw)!, client: makeClient(FakeServer()), store: store, pocketServer: pocket,
-                               preferences: Preferences(), texts: phoneTexts(), engine: { fake })!
+                               preferences: Preferences(), texts: phoneTexts(), engine: { fake }, output: nil, flatHere: false, second: second)!
         await play.start()
         await settle()
         return (play, fake)
+    }
+
+    func testAListClosedOnAMacWithoutATelevisionPutsTheFilmBack() async throws {
+        let (play, fake) = try await onMac()
+        XCTAssertFalse(play.player.isMeantToPlay)
+        XCTAssertTrue(play.screen.isMuted, "nothing sounds from the Mac before a television shows the film")
+        play.listOpened()
+        XCTAssertTrue(play.player.isMeantToPlay, "a television takes only a film that plays")
+        XCTAssertFalse(play.isWaiting, "the button with the open list must not go away")
+        try await Task.sleep(for: .seconds(0.5))
+        XCTAssertTrue(play.player.isMeantToPlay, "an open list is not counted")
+        fake.emit(.time(61))
+        play.listClosed()
+        XCTAssertTrue(play.isWaiting)
+        await until("nobody took it", 10) { play.notTaken }
+        XCTAssertFalse(play.isWaiting)
+        XCTAssertFalse(play.failed)
+        XCTAssertNil(play.speakers)
+        XCTAssertFalse(play.player.isMeantToPlay)
+        XCTAssertEqual(fake.seeks.last, 40)
+        XCTAssertTrue(play.screen.isMuted)
+        play.listOpened()
+        XCTAssertFalse(play.notTaken)
+        play.listClosed()
+        let answer = await play.finish()
+        XCTAssertEqual(answer["position"], 40)
+        XCTAssertTrue(answer["playing"].isTrue)
+    }
+
+    func testATelevisionChosenOnAMacStartsWhereTheFilmStoodAndWithItsSound() async throws {
+        let (play, fake) = try await onMac()
+        play.listOpened()
+        fake.emit(.time(58))
+        play.externalChanged(true)
+        play.listClosed()
+        XCTAssertEqual(play.stage, .playing)
+        XCTAssertEqual(fake.seeks.last, 40)
+        XCTAssertFalse(play.screen.isMuted)
+        XCTAssertTrue(play.player.isMeantToPlay)
+        XCTAssertNil(play.television, "the system does not tell its name")
+        fake.emit(.time(70))
+        let began = Date()
+        let answer = await play.finish()
+        XCTAssertLessThan(Date().timeIntervalSince(began), 1, "no output is left behind to wait for")
+        XCTAssertEqual(answer["position"], 70)
+        XCTAssertEqual(play.stage, .playing)
+    }
+
+    func testATelevisionThatGoesAwayFromAMacIsWaitedForInSilence() async throws {
+        let (play, fake) = try await onMac(second: 0.2)
+        play.listOpened()
+        play.externalChanged(true)
+        play.listClosed()
+        fake.emit(.time(50))
+        play.externalChanged(false)
+        XCTAssertTrue(play.screen.isMuted)
+        XCTAssertTrue(play.player.isMeantToPlay, "paused, it would never come back")
+        play.externalChanged(true)
+        XCTAssertFalse(play.screen.isMuted)
+        XCTAssertEqual(play.stage, .playing)
+        play.externalChanged(false)
+        await until("it is tried again", 10) { play.stage == .choosing && play.isWaiting }
+        XCTAssertTrue(play.screen.isMuted)
+        play.externalChanged(true)
+        XCTAssertEqual(play.stage, .playing)
+        XCTAssertTrue(play.player.isMeantToPlay)
+        play.externalChanged(false)
+        await until("nobody took it", 10) { play.notTaken }
+        XCTAssertFalse(play.player.isMeantToPlay)
+        _ = await play.finish()
+    }
+
+    func testAMacWithoutHDRAsksForAnOrdinaryPictureOnlyWithSubtitles() async throws {
+        for wanted in ["embedded:0", nil] {
+            let server = FakeServer()
+            serveFlat(server)
+            let raw: JSON = ["source": ["sourceId": "s", "kind": "remote"], "position": 20, "duration": 100, "playing": true, "sound": 0, "title": "Film", "line": "",
+                             "texts": ["wanted": wanted.map { .string($0) } ?? .null, "list": [["id": "embedded:0", "embedded": 0]]]]
+            let play = AirPlayPlay(AirPlayFilm(raw)!, client: makeClient(server), store: nil, pocketServer: nil, preferences: Preferences(), texts: phoneTexts(),
+                                   engine: { TestEngine() }, output: nil, flatHere: true, second: 0.01)!
+            await play.start()
+            XCTAssertEqual(asksForOrdinary(server), [wanted == nil ? .null : true])
+            XCTAssertEqual(play.isOrdinary, wanted != nil)
+            _ = await play.finish()
+        }
+    }
+
+    func testAFilmThatWasNotHandedOverComesBackAsItWas() {
+        let raw: JSON = ["source": ["sourceId": "s", "kind": "remote"], "position": 20, "duration": 100, "playing": true, "sound": 2, "title": "Film", "line": "",
+                         "texts": ["wanted": "addon:1", "list": []]]
+        XCTAssertEqual(AirPlayFilm(raw)?.untouched, ["position": 20, "playing": true, "sound": 2, "ended": false, "subtitle": "addon:1"])
+        XCTAssertEqual(AirPlayFilm(raw.with("texts", .null))?.untouched["subtitle"], .null)
     }
 
     func testAFilmThatSaysNothingAboutItsTextsIsNamedFromTheRecord() {

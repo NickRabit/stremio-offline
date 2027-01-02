@@ -155,6 +155,24 @@ final class PagesAndAddressTests: XCTestCase {
         }
     }
 
+    func testAFilmIsAskedForWithTheCookiesABrowserWouldSend() throws {
+        func cookie(_ name: String, _ domain: String, _ path: String = "/", secure: Bool = false, ends: Date? = nil) throws -> HTTPCookie {
+            var made: [HTTPCookiePropertyKey: Any] = [.name: name, .value: "v", .domain: domain, .path: path]
+            if secure { made[.secure] = "TRUE" }
+            if let ends { made[.expires] = ends }
+            return try XCTUnwrap(HTTPCookie(properties: made))
+        }
+        let all = [
+            try cookie("session", "a.example"), try cookie("device", "a.example", "/api"), try cookie("access", "a.example", secure: true),
+            try cookie("parent", ".example"), try cookie("other", "b.example"), try cookie("ending", "ample"), try cookie("below", "x.a.example"),
+            try cookie("profile", "a.example", "/api/auth"), try cookie("prefix", "a.example", "/ap"), try cookie("old", "a.example", ends: .now.addingTimeInterval(-60)),
+        ]
+        func names(_ address: String) throws -> [String] { WebAddress.cookies(all, for: try XCTUnwrap(URL(string: address))).map(\.name) }
+        XCTAssertEqual(try names("https://a.example/api/media/1"), ["session", "device", "access", "parent"])
+        XCTAssertEqual(try names("http://A.example/api/media/1"), ["session", "device", "parent"])
+        XCTAssertEqual(try names("http://127.0.0.1:8090/api/media/1"), [])
+    }
+
     func testProblemsUseKnownLocalizedKeysBeforeServerProseAndStatus() {
         let english = phoneTexts("en")
         let czech = phoneTexts("cs")

@@ -56,6 +56,9 @@ export type AppMessage = {
   /** Asks what the app keeps in itself; see pocket.ts. */
   type: "pocket";
 } | {
+  /** Out of the kept films. The page has no sign-in of its own there, so the app does it. */
+  type: "signOut";
+} | {
   type: "keep";
   titles: KeepRequest[];
 } | {
@@ -163,6 +166,13 @@ type WebKitWindow = Window & {
 
 export function insideApp(): boolean {
   const userAgent = typeof navigator === "undefined" ? "" : navigator.userAgent;
+  return userAgent.includes("StremioOfflinePhone/")
+    || userAgent.includes("StremioOfflinePad/")
+    || userAgent.includes("StremioOfflineMac/");
+}
+
+export function appDrawsBars(): boolean {
+  const userAgent = typeof navigator === "undefined" ? "" : navigator.userAgent;
   return userAgent.includes("StremioOfflinePhone/") || userAgent.includes("StremioOfflinePad/");
 }
 
@@ -199,7 +209,7 @@ export function coverInApp(kind: Cover): () => void {
 /** Keeps the app's bars showing what the web's own, hidden there, would show. */
 export function useAppFrame(frame: AppFrame | null): void {
   const said = useRef("");
-  const words = frame && insideApp() ? JSON.stringify(frame) : "";
+  const words = frame && appDrawsBars() ? JSON.stringify(frame) : "";
   useEffect(() => {
     if (!words || words === said.current) return;
     said.current = words;
@@ -398,7 +408,7 @@ export function useAppStand(options: AppStandOptions): void {
 /** The part of the window that no bar of the app covers. In a browser a menu may lie over the bars. */
 export function freeWindow(): { top: number; bottom: number } {
   const free = { top: 0, bottom: window.innerHeight };
-  if (!insideApp()) return free;
+  if (!appDrawsBars()) return free;
   const bar = document.querySelector(".topbar")?.getBoundingClientRect();
   const nav = document.querySelector(".sidebar")?.getBoundingClientRect();
   if (bar) free.top = Math.max(0, bar.bottom);

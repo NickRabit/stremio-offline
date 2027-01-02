@@ -1,11 +1,11 @@
-import { insideApp } from "./embedded";
+import { appDrawsBars } from "./embedded";
 
 type FullscreenDocument = Document & { webkitFullscreenElement?: Element; webkitExitFullscreen?: () => void };
 type FullscreenElement = HTMLElement & { webkitRequestFullscreen?: () => void | Promise<void> };
 
 /** The phone app gives the player the whole screen by itself. */
 export function supportsPlayerFullscreen(overlay: HTMLElement | null) {
-  return Boolean(overlay && !insideApp() && ((typeof overlay.requestFullscreen === "function" && document.fullscreenEnabled) || (overlay as FullscreenElement).webkitRequestFullscreen));
+  return Boolean(overlay && !appDrawsBars() && ((typeof overlay.requestFullscreen === "function" && document.fullscreenEnabled) || (overlay as FullscreenElement).webkitRequestFullscreen));
 }
 
 export function playerIsFullscreen(overlay: HTMLElement | null) {

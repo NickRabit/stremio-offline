@@ -162,6 +162,8 @@ public final class PocketStore: @unchecked Sendable {
                 named.formUnion(pictures(of: title).map(PocketServer.pictureFile))
                 for inside in (try? manager.contentsOfDirectory(at: entry, includingPropertiesForKeys: nil)) ?? []
                 where !named.contains(inside.lastPathComponent) {
+                    // Taken out of the film that is just being looked at; its record names them when that is done.
+                    if title.state == .checking, inside.pathExtension == "vtt" { continue }
                     freed += remove(inside)
                 }
             }
