@@ -194,6 +194,93 @@ final class AirPlayTests: XCTestCase {
         AirPlayPlay.rememberFlat(name, now: now + day * 2)
         XCTAssertTrue(AirPlayPlay.isKnownFlat(name, now: now + day * 20))
         XCTAssertFalse(AirPlayPlay.isKnownFlat(name, now: now + day * 40))
+        AirPlayPlay.forgetFlat(name)
+        AirPlayPlay.rememberFlat(name, now: now)
+        XCTAssertFalse(AirPlayPlay.isKnownFlat(name, now: now + day * 2), "it took the film in between, so the count starts again")
+    }
+
+    func testATelevisionThatTakesHDRWithSubtitlesIsNamedOnce() async {
+        let time = TestClock(), waiter = TestWaiter(time), inner = TestEngine()
+        let steady = SteadyEngine(inner, file: { _ in nil }, clock: { time.now }, wait: { await waiter.wait($0) })
+        var took = 0
+        steady.isHDR = { true }
+        steady.tookTexts = { took += 1 }
+        steady.open(URL(string: "http://home/p/1/texts.m3u8")!, cookies: [], at: 12, sound: nil, playing: true, picture: true)
+        steady.isAway = true
+        await settle()
+        for second in 1...6 {
+            (inner.place, _) = (12 + Double(second), inner.emit(.time(12 + Double(second))))
+            await waiter.advance(1)
+            await settle()
+        }
+        XCTAssertEqual(took, 1)
+        steady.close()
+    }
+
+    private func flatPlay(_ server: FakeServer, _ fake: TestEngine, second: Double = 0.01, output: @escaping () -> String?) -> AirPlayPlay {
+        let raw: JSON = ["source": ["sourceId": "s", "kind": "remote"], "position": 20, "duration": 100, "playing": true, "sound": 0, "title": "Film", "line": "",
+                         "texts": ["wanted": "embedded:0", "list": [["id": "embedded:0", "embedded": 0]]]]
+        return AirPlayPlay(AirPlayFilm(raw)!, client: makeClient(server), store: nil, pocketServer: nil, preferences: Preferences(), texts: phoneTexts(),
+                           engine: { fake }, output: output, second: second)!
+    }
+
+    private static let flatFilm: JSON = ["id": "play", "url": "/p/1/texts.m3u8", "mode": "remux", "duration": 100, "audioTracks": [["index": 0]], "audioTrack": 0,
+                                         "texts": [["id": "embedded:0", "label": "Cs", "language": "cs"]], "ordinaryPicture": true, "playing": ["hdr": "hdr10"]]
+
+    private func asksForOrdinary(_ server: FakeServer) -> [JSON] { server.bodies("POST /api/playback").map { $0["ordinaryPicture"] } }
+
+    func testAnOrdinaryPictureThatCannotEvenStartGivesWayToHDR() async throws {
+        let server = FakeServer(), name = "Flat \(UUID())"
+        AirPlayPlay.rememberFlat(name)
+        server.on("POST /api/playback", ["error": "no"], status: 500)
+        var output: String? = name
+        let play = flatPlay(server, TestEngine()) { output }
+        await play.start()
+        XCTAssertEqual(asksForOrdinary(server).first, true)
+        XCTAssertEqual(asksForOrdinary(server).last, false)
+        await play.retry()
+        XCTAssertEqual(asksForOrdinary(server).last, false)
+        output = nil
+        _ = await play.finish()
+    }
+
+    func testAKnownTelevisionChosenLaterNeverPlaysTheListItRefuses() async throws {
+        let server = FakeServer(), name = "Flat \(UUID())", fake = TestEngine()
+        AirPlayPlay.rememberFlat(name)
+        server.on("POST /api/playback", Self.flatFilm)
+        var output: String?
+        let play = flatPlay(server, fake) { output }
+        await play.start()
+        XCTAssertEqual(asksForOrdinary(server).last, .null)
+        let played = fake.calls.filter { $0 == "play" }.count, opened = fake.opens.count
+        output = name
+        play.refreshRoute()
+        XCTAssertTrue(play.isOrdinary)
+        XCTAssertEqual(fake.calls.filter { $0 == "play" }.count, played, "the refused list waits")
+        for _ in 0..<400 where fake.opens.count == opened { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertEqual(asksForOrdinary(server).last, true)
+        XCTAssertEqual(fake.opens.last?.playing, true)
+        output = nil
+        _ = await play.finish()
+    }
+
+    func testAKnownTelevisionChosenDuringThePreparationGetsItsSubtitles() async throws {
+        let server = FakeServer(), name = "Flat \(UUID())"
+        AirPlayPlay.rememberFlat(name)
+        server.on("POST /api/playback", Self.flatFilm)
+        var output: String?
+        let play = flatPlay(server, TestEngine(), second: 0.2) { output }
+        let starting = Task { await play.start() }
+        for _ in 0..<5 { await Task.yield() }
+        XCTAssertFalse(play.player.descriptor.isObject)
+        output = name
+        play.refreshRoute()
+        await starting.value
+        for _ in 0..<400 where asksForOrdinary(server).count < 2 { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertEqual(asksForOrdinary(server).last, true)
+        XCTAssertTrue(play.isOrdinary)
+        output = nil
+        _ = await play.finish()
     }
 
     /// The owner's Apple TV let go of AirPlay when subtitles were chosen again on a film it had refused with them.

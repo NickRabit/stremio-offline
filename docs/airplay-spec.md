@@ -141,7 +141,7 @@ server puts them there.
   nothing of it: the phone only sees that the film never starts to move. After 8 seconds (15 while it is not ready and
   fewer than 5 seconds of the film were taken from the server) the app asks the server to start again with
   `ordinaryPicture`: 1080p H.264 with its colours converted, which can have subtitles. The television is remembered
-  for a day, and for 30 days once it refuses again. Until then the refused list is not offered to it, because a second
+  for a day, and for 30 days once it refuses again. One that plays such a film in between starts anew. Until then the refused list is not offered to it, because a second
   try made the Apple TV let go of AirPlay. With subtitles off the film goes in HDR, as the list of the picture alone.
   That list is also used when the server cannot convert: it needs FFmpeg 9 and does not do it on full VAAPI. No way is
   known to show subtitles over the HDR picture itself on such a screen. A progressive MP4 with its own text track

@@ -30,6 +30,10 @@ public final class SteadyEngine: Engine {
     var textsRefused = false
     /// Another stream is being prepared, so what happens to this one does not matter any more.
     private var replaced = false
+    /// And it must not reach the television either.
+    private var held = false
+    /// The television plays HDR together with subtitles.
+    var tookTexts: () -> Void = {}
     private var stood: (place: Double, since: Double, ready: Double?)?
     /// What the player really got, where that is not the address itself.
     private var opened: URL?
@@ -95,7 +99,7 @@ public final class SteadyEngine: Engine {
         stuck = StuckWatch()
         move = nil
         stood = nil
-        replaced = false
+        (replaced, held) = (false, false)
         clearSoundReturn()
         let local = file(url)
         tells("open \(url.pathExtension == "m3u8" ? "list" : "file") \(Int(at))")
@@ -118,7 +122,7 @@ public final class SteadyEngine: Engine {
         guard !closed else { return }
         wanted = true
         actuallyPlaying = true
-        inner.play()
+        if !held { inner.play() }
     }
 
     public func pause() {
@@ -246,8 +250,9 @@ public final class SteadyEngine: Engine {
     }
 
     /// Nothing is opened again until the next film comes.
-    func willBeReplaced() {
-        replaced = true
+    func willBeReplaced(holding: Bool) {
+        (replaced, held) = (true, holding)
+        if holding { inner.pause() }
         recovery?.cancel()
         recovery = nil
     }
@@ -259,6 +264,7 @@ public final class SteadyEngine: Engine {
 
     /// Apple's player refused the list aloud. True when the film is opened another way.
     func heardRefusal() -> Bool {
+        if replaced { return true }
         guard isAway, isHDR(), let address, let bare = SystemEngine.withoutTexts(address) else { return false }
         tells("refused with subtitles, said so")
         if refusedTexts(true) { return true }
@@ -286,7 +292,10 @@ public final class SteadyEngine: Engine {
             return false
         }
         // The film may begin a little beside the place asked for, which is no movement yet.
-        if abs(place - known.place) > 1 { stood?.since = .infinity }
+        if abs(place - known.place) > 1 {
+            if known.since != .infinity, inner.isReady, opened != SystemEngine.withoutTexts(address) { tookTexts() }
+            stood?.since = .infinity
+        }
         if known.ready == nil, inner.isReady { stood?.ready = now }
         let waited = now - (stood?.since ?? now)
         if waited >= Self.unreadyFor || stood?.since != .infinity && now - (stood?.ready ?? now) >= Self.refusedFor { return true }

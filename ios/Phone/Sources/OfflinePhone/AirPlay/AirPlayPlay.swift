@@ -182,6 +182,10 @@ public final class AirPlayPlay: Identifiable {
             return (try? await client.json("/api/playback/\(id)/status", timeout: 3))?["fetched"].double ?? 0
         }
         steady.refusedTexts = { [weak self] sure in self?.refusedWithSubtitles(sure: sure) ?? false }
+        steady.tookTexts = { [weak self] in
+            guard let self, !isOrdinary, let name = airPlayName else { return }
+            Self.forgetFlat(name)
+        }
         (made as? SystemEngine)?.refusedTexts = { [weak steady] in steady?.heardRefusal() ?? false }
         // The server may have forgotten the source while the film stood. Only the page can look an addon's source up again.
         player.renewed = { [weak self] order, _, _ in
@@ -230,9 +234,15 @@ public final class AirPlayPlay: Identifiable {
             player.also["ordinaryPicture"] = true
         }
         await player.start()
+        if isOrdinary, player.trouble != nil, !finishing {
+            leaveOrdinary()
+            await player.retry(sameFile: true, asIs: true)
+        }
         isOrdinary = isOrdinary && player.descriptor["ordinaryPicture"].isTrue
         steady.duration = player.duration > 0 ? player.duration : film.duration
         itemChanged(screen.currentItem)
+        // A television chosen while the server was preparing the film was not asked about its picture.
+        if let name = airPlayName, name == receiver { fitReceiver(name) }
         refreshRoute()
         #if DEBUG && targetEnvironment(simulator)
         if ProcessInfo.processInfo.environment["ATV_TELEVISION"] == "speakers" {
@@ -287,8 +297,8 @@ public final class AirPlayPlay: Identifiable {
         prepareAgain()
     }
 
-    private func prepareAgain() {
-        steady.willBeReplaced()
+    private func prepareAgain(holding: Bool = false) {
+        steady.willBeReplaced(holding: holding)
         Task {
             await player.retry(sameFile: true, asIs: true)
             guard isOrdinary, player.trouble != nil, !finishing else { return }
@@ -311,6 +321,12 @@ public final class AirPlayPlay: Identifiable {
     static func rememberFlat(_ name: String, now: Date = Date()) {
         var all = UserDefaults.standard.dictionary(forKey: flatKey) ?? [:]
         all[name] = now.timeIntervalSince1970 + (all[name] == nil ? firstFlat : againFlat)
+        UserDefaults.standard.set(all, forKey: flatKey)
+    }
+
+    /// It was only slow, or it has another screen now.
+    static func forgetFlat(_ name: String) {
+        guard var all = UserDefaults.standard.dictionary(forKey: flatKey), all.removeValue(forKey: name) != nil else { return }
         UserDefaults.standard.set(all, forKey: flatKey)
     }
 
@@ -342,7 +358,7 @@ public final class AirPlayPlay: Identifiable {
         isOrdinary = ordinary
         player.also["ordinaryPicture"] = .bool(ordinary)
         step(ordinary ? "ordinary picture" : "HDR picture")
-        prepareAgain()
+        prepareAgain(holding: ordinary)
         return true
     }
 
