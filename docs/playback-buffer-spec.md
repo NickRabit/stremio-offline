@@ -46,7 +46,7 @@ buffer budget. Count their RAM separately when sizing the container.
 `docs/testing.md` retains an older description of keeping a closed player warm
 for 45 s. At this baseline DELETE calls `stop` and removes the session. Do not
 design new eviction around that historical paragraph; use the actual lifecycle.
-AirPlay is currently disabled in the custom player, although receiver routes
+AirPlay is currently disabled in the web player, although receiver routes
 remain. This work must not re-enable it.
 
 ## Prior regressions that constrain the design
@@ -417,7 +417,7 @@ claim of seamless eviction until the following acceptance evidence exists.
 | Missed private-playlist updates and long-running generation | Reconciles segment durations/order safely or stops before publishing incomplete coverage; writer playlist and index memory remain bounded |
 | Remote idle close, request refusal, interrupted response | Actual proxy recovery is bounded and preserves bytes; failures do not destroy a usable fallback |
 | Container restart and cleanup, suspended writer termination | Owned files/processes removed; mount root and unrelated data preserved; no EBUSY startup failure |
-| Client matrix | Chromium hls.js, macOS/iOS Safari in its actual selected HLS mode, desktop client against Linux, Android TV where enabled; native HLS separately; AirPlay remains disabled |
+| Client matrix | Chromium hls.js, macOS/iOS Safari in its actual selected HLS mode, desktop client against Linux, Android TV where enabled; native HLS separately; AirPlay remains disabled in the web player |
 
 Automate ownership, policy and budget invariants in server/client unit tests.
 Add real-server, real-FFmpeg integration coverage on constrained tmpfs with

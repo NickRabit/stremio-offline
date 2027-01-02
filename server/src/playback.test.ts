@@ -2778,6 +2778,7 @@ test("the lead cap suspends at the high mark, resumes at the low mark, and stops
   await produce(362);
   assert.equal(await suspended, "SIGSTOP");
   assert.equal(manager.status(session.id).conversion, "running");
+  assert.equal(manager.status(session.id).fetched, 2);
   assert.equal(await manager.usableFallback(session), true, "a suspended process is still a usable fallback");
   assert.equal(session.suspendedSince !== undefined, true);
 
@@ -2807,6 +2808,138 @@ test("the lead cap suspends at the high mark, resumes at the low mark, and stops
   await manager.stop(session.id);
   const summary = await conversionSummary(session.id);
   assert.equal(summary.suspendedSeconds, 12);
+});
+
+const streamText = (more: object = {}) => ({
+  offers: [{ id: "embedded:0", label: "In", embedded: 0, sync: 0, stretch: 1 }], wanted: "embedded:0", delay: 0, loaded: new Map(), ...more,
+});
+
+/** FFmpeg that makes a two-second piece every `everyMs`, as long as nobody stops it. */
+const steadyFfmpeg = async (t: TestContext, everyMs: number, lead = "0") => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "playback-steady-"));
+  const fake = path.join(root, "ffmpeg"), before = process.env.FFMPEG_PATH, cap = process.env.PLAYBACK_LEAD_CAP_SECONDS;
+  await writeFile(fake, `#!/usr/bin/env node
+const fs = require("fs");
+if (process.argv.includes("-encoders") || process.argv.includes("-version")) process.exit(0);
+fs.writeFileSync("args", process.argv.join(" "));
+for (const name of ["init.mp4", "master.m3u8"]) fs.writeFileSync(name, "x");
+let list = "#EXTM3U\\n#EXT-X-VERSION:7\\n#EXT-X-TARGETDURATION:2\\n#EXT-X-MAP:URI=\\"init.mp4\\"\\n", n = 0;
+const more = () => {
+  const name = "seg-0-" + String(n++).padStart(6, "0") + ".m4s";
+  fs.writeFileSync(name, "x"); list += "#EXTINF:2.0,\\n" + name + "\\n";
+  fs.writeFileSync("index.tmp", list); fs.renameSync("index.tmp", "index-0.m3u8");
+};
+setInterval(more, ${everyMs});
+`);
+  await chmod(fake, 0o755);
+  process.env.FFMPEG_PATH = fake;
+  process.env.PLAYBACK_LEAD_CAP_SECONDS = lead;
+  const manager = new PlaybackManager(path.join(root, "playback")) as any;
+  manager.softwareEncoder = true;
+  manager.initialBurst = true;
+  const session = remuxSession(manager, { id: `steady-${everyMs}-${lead}`, generation: 0 });
+  session.info.duration = 7200;
+  session.texts = streamText();
+  t.after(async () => {
+    await manager.stop(session.id);
+    if (before === undefined) delete process.env.FFMPEG_PATH; else process.env.FFMPEG_PATH = before;
+    if (cap === undefined) delete process.env.PLAYBACK_LEAD_CAP_SECONDS; else process.env.PLAYBACK_LEAD_CAP_SECONDS = cap;
+    await rm(root, { recursive: true, force: true });
+  });
+  await manager.spawnAt(session, 0);
+  const made = async () => (await readFile(path.join(session.directory, "index-0.m3u8"), "utf8")).match(/#EXTINF/g)!.length * 2;
+  return { manager, session, made };
+};
+
+test("a run with subtitles is held back by the server, and FFmpeg's own brake stays off", { timeout: 20_000, skip: FAKE_FFMPEG_SKIP }, async (t) => {
+  const { session, made } = await steadyFfmpeg(t, 20);
+  await new Promise((done) => setTimeout(done, 1500));
+  // Thirty seconds at once and then the read rate; unheld it would be at 150.
+  const so = await made();
+  assert.ok(so >= 30 && so <= 60, String(so));
+  assert.doesNotMatch(await readFile(path.join(session.directory, "args"), "utf8"), /-readrate/);
+});
+
+test("the list of a stream with subtitles never stands still, though nobody fetches", { timeout: 30_000, skip: FAKE_FFMPEG_SKIP }, async (t) => {
+  // A cap below the burst is reached at once and is never let go by the player.
+  const { manager, session, made } = await steadyFfmpeg(t, 20, "10");
+  let grownAt = Date.now(), longest = 0, last = await made();
+  const from = Date.now(), first = last;
+  while (Date.now() - from < 9000) {
+    await new Promise((done) => setTimeout(done, 50));
+    const now = await made();
+    longest = Math.max(longest, Date.now() - grownAt);
+    if (now > last) { last = now; grownAt = Date.now(); }
+  }
+  assert.ok(longest < 2700, `stood still for ${longest} ms`);
+  assert.ok(last - first <= 30, `grew by ${last - first} s in nine`);
+  // What the player fetched lets it go on at once.
+  const entry = session.ledger.generations.get(session.generation);
+  entry.furthestSegment = last / 2 - 1; entry.fetchedSeconds = last;
+  manager.evaluateLead(session);
+  assert.equal(session.suspendedSince, undefined);
+});
+
+test("subtitles one failed run went without are tried again by the next", { timeout: 20_000, skip: FAKE_FFMPEG_SKIP }, async (t) => {
+  const { manager, session } = await steadyFfmpeg(t, 20);
+  const next = async (at: number) => {
+    const before = session.process;
+    await manager.spawnAt(session, at);
+    await manager.killChild(before);
+  };
+  session.texts.withoutEmbedded = true;
+  session.texts.broke = 1;
+  await next(10);
+  assert.equal(session.texts.withoutEmbedded, false);
+  assert.equal(session.texts.broke, 0);
+  Object.assign(session.texts, { withoutEmbedded: true, broke: 2 });
+  await next(20);
+  assert.equal(session.texts.withoutEmbedded, true);
+});
+
+test("a conversion the subtitles of the file break goes on without them", { timeout: 20_000, skip: FAKE_FFMPEG_SKIP }, async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "playback-texts-"));
+  const fake = path.join(root, "ffmpeg"), before = process.env.FFMPEG_PATH;
+  await writeFile(fake, `#!/usr/bin/env node
+const fs = require("fs"), path = require("path");
+if (process.argv.includes("-encoders") || process.argv.includes("-version")) process.exit(0);
+if (process.argv.includes("webvtt")) { process.stderr.write("Subtitle encoding failed\\n"); process.exit(1); }
+let list = "#EXTM3U\\n#EXT-X-VERSION:7\\n#EXT-X-TARGETDURATION:2\\n#EXT-X-MAP:URI=\\"init.mp4\\"\\n";
+for (let n = 0; n < 9; n += 1) { const name = "seg-0-00000" + n + ".m4s"; fs.writeFileSync(name, "x"); list += "#EXTINF:2.0,\\n" + name + "\\n"; }
+for (const name of ["init.mp4", "master.m3u8"]) fs.writeFileSync(name, "x");
+fs.writeFileSync("index-0.m3u8", list);
+setInterval(() => {}, 1000);
+`);
+  await chmod(fake, 0o755);
+  process.env.FFMPEG_PATH = fake;
+  const manager = new PlaybackManager(path.join(root, "playback")) as any;
+  manager.softwareEncoder = true;
+  const session = remuxSession(manager, { id: "broken-texts", generation: 0 });
+  session.texts = streamText();
+  t.after(async () => {
+    await manager.stop(session.id);
+    if (before === undefined) delete process.env.FFMPEG_PATH; else process.env.FFMPEG_PATH = before;
+    await rm(root, { recursive: true, force: true });
+  });
+  const url = await manager.spawnAt(session, 0);
+  assert.equal(session.texts.withoutEmbedded, true);
+  const answer = manager.describe(session, url);
+  assert.match(answer.url, /\/texts\.m3u8$/);
+  assert.deepEqual(answer.texts, []);
+});
+
+test("a film is not played as it is while subtitles have to be in the stream", () => {
+  const manager = new PlaybackManager(os.tmpdir()) as any;
+  const reason = (mode: string, wanted: string | null, withTexts = true) => {
+    const session = remuxSession(manager, { id: "texts-direct", generation: 0 });
+    Object.assign(session, { mode, texts: withTexts ? streamText({ wanted }) : undefined });
+    return manager.directAllowed(session).reason;
+  };
+  const refusal = "subtitles have to be in the stream";
+  assert.equal(reason("direct", "embedded:0"), refusal);
+  assert.equal(reason("remux", null), refusal);
+  assert.notEqual(reason("direct", null), refusal);
+  assert.notEqual(reason("remux", null, false), refusal);
 });
 
 test("the lead cap never suspends before the first segment of the generation is fetched", { timeout: 20_000, skip: FAKE_FFMPEG_SKIP }, async (t) => {
@@ -5580,4 +5713,39 @@ test("a conversion of an HLS master maps the chosen rendition, not the first one
   const args: string[] = manager.args(session, 0, "/tmp/out", false);
   const maps = args.flatMap((value, index) => value === "-map" ? [args[index + 1]] : []);
   assert.deepEqual(maps.slice(0, 2), ["0:12", "0:13"]);
+});
+
+test("a television that refused HDR gets ordinary colours, and nobody else's conversion changes", () => {
+  const manager = new PlaybackManager(tmp("ordinary")) as any;
+  Object.assign(manager, { mapsColors: true, softwareEncoder: true });
+  const film = (capabilities: object, transfer?: string, more: object = { copyRejected: true }) => {
+    const session = { id: "s", mode: "transcode", ...more, quality: null, audioTrack: 0, subtitleTrack: null, offset: 0, capabilities: { h264: true, aac: true, ...capabilities }, stream: { url: "https://cdn.example/film" },
+      info: { container: "matroska", duration: 100, video: { codec: "hevc", width: 3840, height: 2160, pixelFormat: "yuv420p10le", transfer }, audio: { codec: "ac3" }, audioTracks: [{ index: 0, codec: "ac3" }], subtitleTracks: [] }, limit: null };
+    manager.sessions.set("s", session);
+    return session;
+  };
+  const args = (capabilities: object, transfer?: string) => {
+    const session = film(capabilities, transfer);
+    return { line: manager.args(session, 0, "/out", false).join(" ") as string, pq: manager.pqPicture("s") as boolean };
+  };
+  const colours = /-vf scale=-2:min\(1080\\,ih\),scale=out_primaries=bt709:out_transfer=bt709/;
+  const television = args({ wholeList: true }, "smpte2084");
+  assert.match(television.line, colours);
+  assert.equal(television.pq, false, "its list may name subtitles again");
+  assert.doesNotMatch(args({ wholeList: true }, "bt709").line, /-vf/);
+  const other = args({}, "smpte2084");
+  assert.doesNotMatch(other.line, /-vf/);
+  assert.equal(other.pq, true);
+  manager.ffmpegVersion = "9.1";
+  const asked = (more: object, transfer = "smpte2084", wholeList = true) => {
+    const session = film({ hevc: true, hevc10: true, deepColor: ["hevc"], audioDecode: ["ac3"], containers: ["matroska"], wholeList }, transfer, more);
+    return { copied: manager.plan(session).copyVideo as boolean, offered: manager.describe(session, "/master.m3u8").ordinaryPicture as boolean | undefined };
+  };
+  assert.deepEqual(asked({}), { copied: true, offered: true }, "only offered");
+  assert.deepEqual(asked({ ordinaryPicture: true }), { copied: false, offered: true });
+  assert.deepEqual(asked({ ordinaryPicture: true }, "bt709"), { copied: true, offered: undefined });
+  assert.deepEqual(asked({ ordinaryPicture: true }, "smpte2084", false), { copied: true, offered: undefined });
+  manager.mapsColors = false;
+  assert.deepEqual(asked({ ordinaryPicture: true }), { copied: true, offered: undefined }, "a server that cannot do it leaves the film in HDR");
+  assert.doesNotMatch(args({ wholeList: true }, "smpte2084").line, /-vf/);
 });

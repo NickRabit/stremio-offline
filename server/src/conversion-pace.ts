@@ -58,6 +58,17 @@ export class ProgressReader {
   private rest = "";
   private outTime?: number;
 
+  /** `picture` says how far the picture is, for a run whose own report means something else. */
+  constructor(private readonly picture?: () => number | undefined) {}
+
+  /** Looks at the picture now, without waiting for a report. */
+  look() {
+    const made = this.picture?.();
+    if (made === undefined) return;
+    this.outTime = made;
+    this.latest = { outTime: made, ended: this.latest?.ended ?? false };
+  }
+
   push(chunk: string) {
     const lines = `${this.rest}${chunk}`.split("\n");
     this.rest = lines.pop() ?? "";
@@ -66,7 +77,8 @@ export class ProgressReader {
       // out_time_us is N/A until the first packet is written, and briefly negative after a copied seek.
       // FFmpeg 7.1 to 8.1 names the least advanced output in its last report, which is the one-frame
       // output of `firstFrameArgs`: what has been produced never goes back.
-      if (key === "out_time_us" && /^-?\d+$/.test(value)) this.outTime = Math.max(this.outTime ?? 0, Number(value) / 1e6);
+      if (key === "out_time_us" && !this.picture && /^-?\d+$/.test(value)) this.outTime = Math.max(this.outTime ?? 0, Number(value) / 1e6);
+      if (key === "progress" && this.picture) this.outTime = this.picture() ?? this.outTime;
       if (key === "progress" && this.outTime !== undefined) this.latest = { outTime: this.outTime, ended: value === "end" };
     }
   }
@@ -125,11 +137,12 @@ export interface MonitorOptions {
   now?: () => number;
   cpu?: (pid: number | undefined) => Promise<number | undefined>;
   onProgress?: (outTime: number) => void;
+  picture?: () => number | undefined;
 }
 
 /** Watches one FFmpeg run and says in the log when, and probably why, it is slower than playback. */
 export class ConversionMonitor {
-  readonly progress = new ProgressReader();
+  readonly progress: ProgressReader;
   private first?: Reading;
   private last?: Reading;
   private window?: PaceSnapshot;
@@ -145,6 +158,7 @@ export class ConversionMonitor {
   private readonly cpu: (pid: number | undefined) => Promise<number | undefined>;
 
   constructor(private options: MonitorOptions) {
+    this.progress = new ProgressReader(options.picture);
     this.now = options.now ?? Date.now;
     this.cpu = options.cpu ?? processCpuSeconds;
     this.startedAt = this.now();
@@ -183,6 +197,8 @@ export class ConversionMonitor {
     if (seconds <= 0) return;
     this.window = this.describe(previous, reading);
     if ((this.window.pace ?? 1) >= BEHIND) return;
+    // A run with subtitles comes in leaps: it is braked after it has run ahead, and that is no trouble.
+    if (this.options.picture && reading.outTime >= (reading.at - this.startedAt) / 1000) return;
     this.slowChecks += 1;
     this.slowStreak += 1;
     const at = this.now();

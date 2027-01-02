@@ -15,6 +15,7 @@ public enum Shade: UInt32 {
 
 public enum Icon: CaseIterable, Sendable {
   case activity
+  case airplay
   case arrowDown
   case arrowDownToLine
   case arrowRight
@@ -154,6 +155,7 @@ public enum Icon: CaseIterable, Sendable {
   public var path: String {
     switch self {
     case .activity: return "M 22 12 L 19.52 12 C 18.6218 11.9981 17.8325 12.5952 17.59 13.46 L 15.24 21.82 C 15.2089 21.9267 15.1111 22 15 22 C 14.8889 22 14.7911 21.9267 14.76 21.82 L 9.24 2.18 C 9.2089 2.0733 9.1111 2 9 2 C 8.8889 2 8.7911 2.0733 8.76 2.18 L 6.41 10.54 C 6.1685 11.4013 5.3845 11.9974 4.49 12 L 2 12"
+    case .airplay: return "M 5 17 L 4 17 C 2.8954 17 2 16.1046 2 15 L 2 5 C 2 3.8954 2.8954 3 4 3 L 20 3 C 21.1046 3 22 3.8954 22 5 L 22 15 C 22 16.1046 21.1046 17 20 17 L 19 17 M 12 15 L 17 21 L 7 21 Z"
     case .arrowDown: return "M 12 5 L 12 19 M 19 12 L 12 19 L 5 12"
     case .arrowDownToLine: return "M 12 17 L 12 3 M 6 11 L 12 17 L 18 11 M 19 21 L 5 21"
     case .arrowRight: return "M 5 12 L 19 12 M 12 5 L 19 12 L 12 19"
