@@ -121,3 +121,21 @@ test("keep shares a live TV addon grant and only addon grants count as cross-ori
   advance(12 * 60 * 60_000);
   assert.equal(access.isAddonGrant(replaced), false);
 });
+
+test("each player that reads the film is named in the log once, without the token, and a television is known", async (t) => {
+  const { access, root, token } = fixture(), lines: string[] = [];
+  const grant = access.authorize("GET", `/api/media/${root}`, token)!;
+  const phone = "AppleCoreMedia/1.0.0 (iPhone; U; CPU OS 27_3 like Mac OS X; cs_cz)", television = "AppleCoreMedia/1.0.0 (Apple TV; U; CPU OS 27_2 like Mac OS X; cs_cz)";
+  t.mock.method(process.stdout, "write", (text: string | Uint8Array) => { lines.push(String(text)); return true; });
+  for (const agent of ["Mozilla/5.0 (iPhone)", phone, phone, undefined]) access.read(grant, agent, "/api/playback/playback-1/1/index-0.m3u8");
+  assert.equal(access.television("playback-1"), undefined);
+  for (const file of ["index-0.m3u8", "text-1.m3u8", "text-1.m3u8", "init.mp4", "segment_1.m4s"]) access.read(grant, television, `/api/playback/playback-1/1/${file}`);
+  assert.deepEqual(access.television("playback-1"), { asked: 5, took: 1 });
+  assert.equal(access.television("playback-2"), undefined);
+  await flushLog();
+  t.mock.restoreAll();
+  const named = lines.join("").split("\n").filter((line) => line.includes("A player reads the film"));
+  assert.equal(named.length, 5);
+  assert.match(named[4]!, /Apple TV.*"text":"text-1"/);
+  assert.ok(!named.join("").includes(token!));
+});

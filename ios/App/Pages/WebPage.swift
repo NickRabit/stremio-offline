@@ -977,12 +977,13 @@ private final class AirPlayBridge: NSObject, WKScriptMessageHandlerWithReply {
         guard let owner, owner.trusts(message) else { return (nil, "refused") }
         let said = JSON(message.body)
         let defaults = UserDefaults.standard
-        if said["ask"].isTrue { return (["on": defaults.bool(forKey: "airplay")], nil) }
+        let on = defaults.object(forKey: "airplay") as? Bool ?? true
+        if said["ask"].isTrue { return (["on": on], nil) }
         if let allow = said["allow"].bool {
             defaults.set(allow, forKey: "airplay")
             return (["on": allow], nil)
         }
-        guard defaults.bool(forKey: "airplay") else { return (nil, "off") }
+        guard on else { return (nil, "off") }
         guard let film = AirPlayFilm(said["film"]) else { return (nil, "not a film of this app") }
         guard owner.television == nil else { return (nil, "busy") }
         let keeper = owner.session.keeper

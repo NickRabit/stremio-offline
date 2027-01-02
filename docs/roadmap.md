@@ -433,8 +433,9 @@ Shipped in `main`; implementation details live in the linked guides.
   tallest rendition, and a conversion that falls behind playback says whether
   the source or FFmpeg is waiting. Conversion output can use a separate disk
   through `PLAYBACK_DIR` (#683); bounded conversion buffering remains separate
-  work, not a property of that setting. AirPlay is disabled in the web player;
-  the app for iPhone and iPad [hands the film to Apple's player](airplay-spec.md) instead.
+  work, not a property of that setting. The web player itself is
+  denied to AirPlay; the app for iPhone and iPad and the page in Safari
+  [hand the film over](airplay-spec.md) to another one.
   [Playback](playback.md), [Troubleshooting](troubleshooting.md).
 - **Play random**: shuffle a local library or folder, or a Jellyfin/Emby
   library, from the library toolbar on the web and from Menu or a long OK on

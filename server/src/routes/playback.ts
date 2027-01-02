@@ -729,7 +729,8 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
   app.get("/api/playback/:id/status", asyncRoute(async (req, res) => {
     const id = String(req.params.id);
     guardOwned(id);
-    res.json(playback.status(id));
+    const television = airplayAccess.television(id);
+    res.json({ ...playback.status(id), ...(television ? { television } : {}) });
   }));
   app.post("/api/playback/:id/seek", asyncRoute(async (req, res) => {
     const id = String(req.params.id);

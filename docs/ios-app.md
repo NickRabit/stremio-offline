@@ -170,13 +170,12 @@ Saving into the device works as before.
 
 ## Playing on a television
 
-The app can send a film to an Apple TV or another television with AirPlay. This is new and has been tried on
-one Apple TV, one Samsung television and HomePods, so it is off at first.
+The app can send a film to an Apple TV or another television with AirPlay. This is new and has been tried on one
+Apple TV, one Samsung television and HomePods. **Settings → Playback → AirPlay to a television** turns it off.
 
-1. Turn on **Settings → Playback → AirPlay to a television (trial)**.
-2. Start a film and tap the television in the bar of the player. If you also use our app on a
+1. Start a film and tap the television in the bar of the player. If you also use our app on a
    television, AirPlay is the last row of the list.
-3. Tap Apple's button and choose the television.
+2. Tap Apple's button and choose the television.
 
 The phone now works as the remote: pause, moving, sound and subtitles. You can lock it. **Continue here** brings the
 film back to the phone at the same place.

@@ -34,6 +34,14 @@ const drag = (target: Element) => {
 };
 
 describe("useDialogViewport", () => {
+  it("lets a finger drag a slider", async () => {
+    await act(async () => root.render(<Dialog/>));
+    const slider = document.createElement("input");
+    slider.type = "range";
+    host.querySelector("[data-testid=overlay]")!.appendChild(slider);
+    expect(drag(slider)).toBe(false);
+  });
+
   it("locks the page while any dialog is open and unlocks after the last", async () => {
     await act(async () => root.render(<><Dialog/><Dialog/></>));
     expect(document.documentElement.classList.contains("dialog-locked")).toBe(true);

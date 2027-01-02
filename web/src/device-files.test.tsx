@@ -129,7 +129,7 @@ describe("DeviceFilesSettings", () => {
     const postMessage = insideAirPlay();
     await act(async () => { root.render(<DeviceFilesSettings/>); });
     expect(host.textContent).toContain("AirPlay to a television");
-    const select = host.querySelector<HTMLSelectElement>('select[aria-label="AirPlay to a television (trial)"]')!;
+    const select = host.querySelector<HTMLSelectElement>('select[aria-label="AirPlay to a television"]')!;
     expect(select.value).toBe("1");
     await choose("0");
     expect(postMessage).toHaveBeenCalledWith({ ask: true });

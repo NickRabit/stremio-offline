@@ -1,8 +1,8 @@
-# AirPlay from the app for iPhone and iPad
+# AirPlay from the app for iPhone and iPad, and from Safari
 
 The player in the app's pages can hand its film to a television over AirPlay and take it back at the
-same place. It is off until the viewer turns it on in **Settings → Playback**, because it has been
-tried on one Apple TV, one Samsung television and HomePods only.
+same place. It is on, and **Settings → Playback** turns it off. It has been tried on one Apple TV, one
+Samsung television and HomePods only. Safari does the same by its own means, see [below](#safari).
 
 ## Two players, one job each
 
@@ -154,12 +154,49 @@ server puts them there.
 
 Coming back to the phone keeps the subtitle chosen on the television.
 
+## Safari
+
+`SafariTelevision.tsx` is the same screen for a browser that has `webkitShowPlaybackTargetPicker`: Safari on a Mac, and
+every browser on an iPhone or iPad. It takes the same film from the player and gives back the same answer as the app.
+
+- The film opens in a `<video>` of its own, from a playback started with `airplay` and `wholeList`. The element of the player
+  stays denied to AirPlay, because it plays from a source made by scripts.
+- WebKit hands over only the film it takes for the one playing, and never one without a sound. So the film plays aloud in
+  the dialog while the list of televisions is open, for a minute at most, and goes back to its place once the television
+  has it. Tried without a sound on an iPhone, the Apple TV got only the sound of the player behind the dialog.
+- The keys of the phone and of the television's remote belong to this film while the dialog is open.
+- The page stays open and is the remote. It saves the place and reports to a media server as it always does.
+- Subtitles are the text tracks of the stream. Choosing one needs nothing from the server, except for an HDR film and
+  for one played as it is.
+- WebKit opens the film in the computer first, and a screen without HDR refuses the list with subtitles there already.
+  Such a computer asks for `ordinaryPicture` at once. It gets it even for a television with HDR.
+- A refusal is silent here too. The Apple TV stays black, the film stands in the phone, and WebKit never says that a television
+  has it (seen on an iPhone with an HDR film and subtitles). So a film that plays during the choice and then stands for
+  8 seconds, after a television has come for it and at least 5 seconds of it were taken from the server, is sent again with `ordinaryPicture`. Any other film
+  gets 20 seconds and one more try.
+- WebKit may stay silent even about a television that plays: seen with a plain MP4 on an iPhone. The server therefore says
+  in the status of the playback how often a television has asked for it and for the film itself (`television`). Once it has
+  read some of the film since the list was opened, and four seconds later the film still moves, the page turns into the remote and keeps the place the film is at. It
+  then cannot tell when such a television goes away.
+- WebKit does not name the television. What one refuses counts for all of them in this browser, for a day.
+- A page cannot end AirPlay. On an iPhone or iPad **Continue here** therefore first offers Apple's list, where the device
+  has to be picked, and goes on by itself once the television is left. It does so whenever the list was opened, because
+  the sound may have gone to a speaker, which nobody tells the page. A second press goes back at once, and the sound
+  may then stay on the television. A Mac needs none of it: there only this film goes to the television.
+- The server logs every player that reads such a film (`A player reads the film sent over AirPlay`), so the log tells
+  whether the television came for it at all.
+- The button is missing at `localhost`: the television would look for the server in itself.
+
+Tried on 2027-01-02 from an iPhone to an Apple TV on a screen without HDR: an HDR film with subtitles (in ordinary
+colours), changing the subtitles, moving by the slider, a plain MP4, and the way back. Not tried: Safari on a Mac, an iPad
+and a Samsung television. What a HomePod does here is not known.
+
 ## Not done yet
 
 - **Subtitles of addons** beside a saved film. A file cannot bring them along. It would need another copy with them inside.
 - **The next episode** while the phone is locked.
 
-## Before it can be on by default
+## Still to be tried
 
 On a real iPhone and Apple TV: a saved film and one from the server, each from the middle, with a move, a change
 of sound and the way back; ten minutes with the phone locked; the Apple TV switched off during a film; a saved film without the

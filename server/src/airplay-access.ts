@@ -3,10 +3,18 @@ import { type MediaResources, type ResourceOwner } from "./media-resources.js";
 import { RepeatFilter } from "./access-log.js";
 import { log } from "./logger.js";
 
+/** How often a television has asked for anything of a film, and how often for the film itself. */
+export interface TelevisionReads { asked: number; took: number }
+
 interface Grant {
   playbackId: string; owner: ResourceOwner; resourceId: string; token: string; expiresAt: number;
   live?: () => boolean;
+  readers?: Set<string>;
+  television?: TelevisionReads;
 }
+
+/** A film sent over AirPlay is read by the phone, tablet or computer that sends it, and by the television. */
+const fromTelevision = (agent: string) => !/unknown|iPhone|iPad|iPod|Macintosh/i.test(agent);
 
 export class AirPlayAccess {
   private grants = new Map<string, Grant>();
@@ -70,6 +78,27 @@ export class AirPlayAccess {
       this.grants.delete(grant.token);
       if (this.sessions.get(grant.playbackId) === grant.token) this.sessions.delete(grant.playbackId);
     }
+  }
+
+  /** Names each player that reads the film, and each list of subtitles it takes, once. The log then tells
+   *  whether a television came at all. */
+  read(grant: Grant, agent = "unknown", pathname = "") {
+    if (grant.playbackId.startsWith("addon-")) return;
+    if (fromTelevision(agent)) {
+      const reads = grant.television ??= { asked: 0, took: 0 };
+      reads.asked += 1;
+      if (pathname.startsWith("/api/media/") || pathname.endsWith(".m4s")) reads.took += 1;
+    }
+    const text = /\/(text-\d+)\.m3u8$/.exec(pathname)?.[1];
+    const reader = agent.slice(0, 120), key = `${text ?? ""} ${reader}`;
+    if ((grant.readers?.size ?? 0) >= 12 || grant.readers?.has(key)) return;
+    (grant.readers ??= new Set()).add(key);
+    log("INFO", "A player reads the film sent over AirPlay", { playback: grant.playbackId, agent: reader, ...(text ? { text } : {}) });
+  }
+
+  /** What a television has read of the film. A browser does not always say itself that one plays it. */
+  television(playbackId: string): TelevisionReads | undefined {
+    return this.grants.get(this.sessions.get(playbackId) ?? "")?.television;
   }
 
   url(playbackId: string, url: string): string {

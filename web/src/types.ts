@@ -911,6 +911,10 @@ export interface PlaybackStatus {
   tooHeavy?: boolean;
   /** Absolute film time the short conversion reached. */
   reached?: number;
+  /** Seconds of film the player took of this generation. */
+  fetched?: number;
+  /** How often a television has asked for anything of a film sent over AirPlay, and for the film itself. */
+  television?: { asked: number; took: number };
 }
 
 export type UserRole = "admin" | "user";
