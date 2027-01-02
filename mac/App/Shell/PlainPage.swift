@@ -25,7 +25,6 @@ final class PlainPage: NSObject {
     private var result: Bool?
     private var left: CheckedContinuation<Void, Never>?
     private var leaving = false
-    private var checking: Task<Void, Never>?
     private var files: [ObjectIdentifier: String] = [:]
 
     init(_ place: Place, shell: Shell, arrived: @escaping () -> Void = {}) {
@@ -50,7 +49,8 @@ final class PlainPage: NSObject {
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init()
         if place.isThisMac { configuration.userContentController.addScriptMessageHandler(FolderAsked(self), contentWorld: .page, name: "pickFolder") }
-        configuration.websiteDataStore.httpCookieStore.add(self)
+        configuration.userContentController.addUserScript(WKUserScript(source: Self.whoIsHere, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
+        configuration.userContentController.add(ChildTold(self), contentWorld: .defaultClient, name: "child")
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
@@ -75,9 +75,7 @@ final class PlainPage: NSObject {
     }
 
     func close() {
-        checking?.cancel()
         settle(false)
-        webView.configuration.websiteDataStore.httpCookieStore.remove(self)
     }
 
     /// An empty page in its place makes the page end its session properly.
@@ -122,21 +120,25 @@ final class PlainPage: NSObject {
         return url.scheme == home.scheme && url.host()?.lowercased() == home.host()?.lowercased() && url.port == home.port
     }
 
-    /// The server is asked who is signed in, not the page.
-    private func lookWhoIsHere() {
-        checking?.cancel()
-        checking = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(300))
-            guard let self, !Task.isCancelled, let url = URL(string: place.origin + "/api/auth/me") else { return }
-            let cookies = await webView.configuration.websiteDataStore.httpCookieStore.allCookies().filter { $0.domain == url.host() || $0.domain == "." + (url.host() ?? "") }
-            var request = URLRequest(url: url, timeoutInterval: 5)
-            for (name, value) in HTTPCookie.requestHeaderFields(with: cookies) { request.setValue(value, forHTTPHeaderField: name) }
-            request.httpShouldHandleCookies = false
-            guard let (body, answer) = try? await URLSession.shared.data(for: request), let http = answer as? HTTPURLResponse, !Task.isCancelled else { return }
-            if http.statusCode == 401 { shell?.child(false) }
-            guard http.statusCode == 200, let account = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return }
-            shell?.child(account["child"] as? Bool == true)
-        }
+    /// Asks the server who is signed in, now and after every sign-in. It runs apart from the page, which can neither see it nor answer for it.
+    private static let whoIsHere = """
+        const ask = async () => {
+          try {
+            const answer = await fetch("/api/auth/me", { cache: "no-store" });
+            const child = answer.status === 200 ? (await answer.json()).child === true : answer.status === 401 ? false : null;
+            if (child !== null) window.webkit.messageHandlers.child.postMessage(child);
+          } catch {}
+        };
+        new PerformanceObserver((list) => {
+          const paths = list.getEntries().map((entry) => new URL(entry.name).pathname);
+          if (paths.some((path) => path.startsWith("/api/auth/") && path !== "/api/auth/me")) void ask();
+        }).observe({ type: "resource" });
+        void ask();
+        """
+
+    fileprivate func told(child message: WKScriptMessage) {
+        guard message.webView === webView, message.frameInfo.isMainFrame, stays(message.frameInfo.request.url), let now = message.body as? Bool else { return }
+        shell?.child(now)
     }
 
     fileprivate func pickFolder(_ message: WKScriptMessage) async -> String? {
@@ -148,10 +150,6 @@ final class PlainPage: NSObject {
         guard let address = ServerAddress.externalBrowserUrl(url.absoluteString), let url = URL(string: address) else { return }
         NSWorkspace.shared.open(url)
     }
-}
-
-extension PlainPage: WKHTTPCookieStoreObserver {
-    nonisolated func cookiesDidChange(in cookieStore: WKHTTPCookieStore) { Task { @MainActor in lookWhoIsHere() } }
 }
 
 extension PlainPage: WKNavigationDelegate {
@@ -177,7 +175,6 @@ extension PlainPage: WKNavigationDelegate {
         settle(true)
         guard stays(webView.url), webView.url?.path().hasPrefix("/cdn-cgi/") != true else { return }
         arrived()
-        lookWhoIsHere()
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed(error) }
@@ -242,4 +239,12 @@ private final class FolderAsked: NSObject, WKScriptMessageHandlerWithReply {
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) async -> (Any?, String?) {
         (await page?.pickFolder(message) ?? NSNull(), nil)
     }
+}
+
+private final class ChildTold: NSObject, WKScriptMessageHandler {
+    weak var page: PlainPage?
+
+    init(_ page: PlainPage) { self.page = page }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) { page?.told(child: message) }
 }
