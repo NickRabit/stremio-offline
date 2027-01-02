@@ -911,6 +911,8 @@ export interface PlaybackStatus {
   tooHeavy?: boolean;
   /** Absolute film time the short conversion reached. */
   reached?: number;
+  /** Seconds of film the player took of this generation. */
+  fetched?: number;
 }
 
 export type UserRole = "admin" | "user";

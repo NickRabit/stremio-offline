@@ -30,7 +30,7 @@ const made = (over: object = {}) => ({
   texts: [{ id: "embedded:0", label: "Čeština" }, { id: "addon:0", label: "English" }], ...over,
 });
 
-let wireless = false, start: ReturnType<typeof vi.fn>, stop: ReturnType<typeof vi.fn>, place = 0, hdrScreen = true;
+let wireless = false, start: ReturnType<typeof vi.fn>, stop: ReturnType<typeof vi.fn>, place = 0, hdrScreen = true, standing = true, fetched: number | undefined = 20;
 const plays = vi.fn(), pauses = vi.fn(), picker = vi.fn();
 const tracks = [{ mode: "disabled" }, { mode: "disabled" }];
 const proto = HTMLMediaElement.prototype as unknown as Record<string, unknown>;
@@ -38,22 +38,24 @@ const proto = HTMLMediaElement.prototype as unknown as Record<string, unknown>;
 beforeEach(() => {
   vi.useFakeTimers();
   forgetTelevision();
-  wireless = false; place = 0; hdrScreen = true;
+  wireless = false; place = 0; hdrScreen = true; standing = true; fetched = 20;
   for (const track of tracks) track.mode = "disabled";
   for (const spy of [plays, pauses, picker]) spy.mockClear();
-  vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(async () => { plays(); });
-  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => { pauses(); });
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(async () => { standing = false; plays(); });
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => { standing = true; pauses(); });
   vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => undefined);
   Object.defineProperty(proto, "currentTime", { configurable: true, get: () => place, set: (value: number) => { place = value; } });
+  Object.defineProperty(proto, "paused", { configurable: true, get: () => standing });
   Object.defineProperty(proto, "textTracks", { configurable: true, get: () => tracks });
   Object.defineProperty(proto, "webkitCurrentPlaybackTargetIsWireless", { configurable: true, get: () => wireless });
   proto.webkitShowPlaybackTargetPicker = picker;
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("dynamic-range") && hdrScreen, addEventListener() {}, removeEventListener() {} }));
   start = vi.spyOn(api, "startForTelevision").mockImplementation(async () => made() as never) as never;
   stop = vi.spyOn(api, "stopPlayback").mockResolvedValue(undefined as never) as never;
+  vi.spyOn(api, "playbackStatus").mockImplementation(async () => ({ generation: 1, conversion: "running", fetched }) as never);
   vi.spyOn(api, "pingPlayback").mockResolvedValue(undefined as never);
 });
-afterEach(() => { act(() => root?.unmount()); root = null; document.body.textContent = ""; vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); delete proto.webkitShowPlaybackTargetPicker; delete proto.webkitCurrentPlaybackTargetIsWireless; delete proto.textTracks; delete proto.currentTime; });
+afterEach(() => { act(() => root?.unmount()); root = null; document.body.textContent = ""; vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); delete proto.webkitShowPlaybackTargetPicker; delete proto.webkitCurrentPlaybackTargetIsWireless; delete proto.textTracks; delete proto.currentTime; delete proto.paused; });
 
 const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(0); });
 const video = () => document.querySelector("video") as AirPlayVideo;
@@ -182,4 +184,142 @@ test("a television switched off leaves the film standing at its place", async ()
   expect(pauses).toHaveBeenCalled();
   expect(onPlace).toHaveBeenLastCalledWith(300, true);
   expect(buttons("Choose a television")).toHaveLength(1);
+});
+
+const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+const film2hdr = () => start.mockImplementation(async (_id: string, body: { ordinaryPicture: boolean }) => made({ playing: body.ordinaryPicture ? {} : { hdr: "hdr10" }, ordinaryPicture: true }));
+/** The television plays on for so many seconds. */
+const runs = async (seconds: number) => { for (let n = 0; n < seconds; n += 1) { place += 1; await emit("timeupdate"); await pass(1000); } };
+
+test("a pause from the television's own remote stays a pause, and so does a play", async () => {
+  const { onPlace } = await open();
+  await television();
+  await runs(5);
+  standing = true;
+  await emit("pause");
+  expect(buttons("Play")).toHaveLength(1);
+  expect(onPlace).toHaveBeenLastCalledWith(place, true);
+  await pass(120_000);
+  expect(start).toHaveBeenCalledTimes(1);
+  standing = false;
+  await emit("play");
+  expect(buttons("Pause")).toHaveLength(1);
+});
+
+test("a television lost while another sound is prepared never makes the computer play aloud", async () => {
+  const { onPlace } = await open();
+  await television();
+  await choose("Sound", "1");
+  await television(false);
+  await loaded();
+  expect(video().muted).toBe(true);
+  expect(says("Playing on the television")).toBe(false);
+  await pass(10_000);
+  expect(standing).toBe(true);
+  expect(onPlace).toHaveBeenLastCalledWith(100, true);
+  expect(buttons("Choose a television")).toHaveLength(1);
+});
+
+test("a television that takes the next stream only once it plays gets it back with its sound", async () => {
+  await open();
+  await television();
+  await choose("Sound", "1");
+  wireless = false;
+  await loaded();
+  place = 103;
+  await television();
+  expect(video().muted).toBe(false);
+  expect(place).toBe(100);
+  expect(says("Playing on the television")).toBe(true);
+});
+
+test("an HDR film that has played and then waits for the server is not taken as refused", async () => {
+  film2hdr();
+  await open();
+  await television();
+  await runs(5);
+  await pass(30_000);
+  expect(start).toHaveBeenCalledTimes(1);
+});
+
+test("a television that has got nothing of the film yet has refused nothing", async () => {
+  film2hdr();
+  fetched = 0;
+  await open();
+  await television();
+  await pass(30_000);
+  expect(start).toHaveBeenCalledTimes(1);
+  fetched = 12;
+  await pass(3000);
+  expect(asked().at(-1)).toMatchObject({ ordinaryPicture: true });
+});
+
+test("what the stream before says while the next one is made does not count", async () => {
+  await open();
+  await television();
+  let give: (value: unknown) => void = () => undefined;
+  start.mockImplementation(() => new Promise((ready) => { give = ready; }));
+  await choose("Sound", "1");
+  await emit("error");
+  await emit("error");
+  expect(start).toHaveBeenCalledTimes(2);
+  give(made({ id: "next" }));
+  await loaded();
+  expect(says("Playing on the television")).toBe(true);
+});
+
+test("a second break gets its own repair once the film has played well, and a failure ends the playback", async () => {
+  await open();
+  await television();
+  await runs(3);
+  await emit("error");
+  await loaded();
+  await runs(40);
+  await emit("error");
+  await loaded();
+  expect(start).toHaveBeenCalledTimes(3);
+  expect(asked().at(-1)).toMatchObject({ time: place });
+  stop.mockClear();
+  await emit("error");
+  expect(buttons("Try again")).toHaveLength(1);
+  expect(stop).toHaveBeenCalledOnce();
+  vi.mocked(api.pingPlayback).mockClear();
+  await pass(120_000);
+  expect(api.pingPlayback).not.toHaveBeenCalled();
+});
+
+test("a row of quick steps makes one new conversion", async () => {
+  start.mockImplementation(async () => made({ whole: undefined, offset: 100 }));
+  await open();
+  await television();
+  for (let n = 0; n < 9; n += 1) await click("Forward 10 seconds");
+  await pass(600);
+  expect(asked().slice(1).map(({ time }) => time)).toEqual([190]);
+});
+
+test("turning the subtitles off leaves an ordinary film as it is", async () => {
+  hdrScreen = false;
+  await open(film({ texts: { ...film().texts!, wanted: "embedded:0" } }));
+  await television();
+  await choose("Subtitles", "");
+  await settle();
+  expect(start).toHaveBeenCalledTimes(1);
+});
+
+test("the sleep timer stops the film on the television and it stays so after the way back", async () => {
+  const stopsIt = { current: null as (() => void) | null }, onDone = vi.fn();
+  render(<SafariTelevision film={film()} sounds={[]} soundLabel={() => ""} pauseRef={stopsIt} onPlace={vi.fn()} onDone={onDone}/>);
+  await loaded();
+  await television();
+  act(() => stopsIt.current!());
+  expect(standing).toBe(true);
+  await click("Continue here");
+  expect(onDone).toHaveBeenCalledWith(expect.objectContaining({ playing: false }));
+});
+
+test("the keys stay with the dialog when its button goes", async () => {
+  await open();
+  act(() => buttons("Choose a television")[0]!.focus());
+  await television();
+  expect(document.querySelector("[role=dialog]")!.contains(document.activeElement)).toBe(true);
 });

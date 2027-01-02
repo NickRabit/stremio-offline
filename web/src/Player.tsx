@@ -357,6 +357,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const handedOverRef = useRef(false);
   /** The television plays what this page sent it, so the place is still saved from here. */
   const savesHereRef = useRef(false);
+  const televisionPauseRef = useRef<(() => void) | null>(null);
   const [television, setTelevision] = useState<{ film: AirPlayFilm; sounds: Track[]; done: (answer: AirPlayReturn) => void } | null>(null);
   const airPlayGenerationRef = useRef(0);
   const airPlayErrorRef = useRef(false);
@@ -3345,6 +3346,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       }
       airPlayErrorRef.current = false;
       setError("");
+      if (!airPlayInApp && !answer.playing) setPaused(true);
       timeRef.current = answer.position;
       showTime(answer.position);
       if (directStartRef.current) directStartRef.current = answer.position;
@@ -3508,6 +3510,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
 
   const sleepNow = () => {
     setSleep(null);
+    if (savesHereRef.current) { sleepHeldRef.current = true; televisionPauseRef.current?.(); return; }
     if (handedOverRef.current) return;
     const video = videoRef.current;
     if (upNext) dismissNext();
@@ -3597,18 +3600,19 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   // request, changes nothing about playback.
   useEffect(() => {
     const lock = new PlaybackWakeLock(screenWakeLock(navigator), () => document.visibilityState === "visible");
-    const sync = () => lock.update(open && !userPaused && !playbackFailed);
+    const sync = () => lock.update(open && (television ? !paused : !userPaused && !playbackFailed));
     sync();
     document.addEventListener("visibilitychange", sync);
     return () => {
       document.removeEventListener("visibilitychange", sync);
       void lock.release();
     };
-  }, [open, userPaused, playbackFailed]);
+  }, [open, userPaused, playbackFailed, television, television ? paused : false]);
 
   useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent) => {
+      if (savesHereRef.current) return;
       const target = event.target;
       if (target instanceof Element && !overlayRef.current?.contains(target) && target.closest('[aria-modal="true"]')) return;
       if (stillAsk) {
@@ -4027,7 +4031,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
         </div>
       </div>
     </div>
-    {television && <SafariTelevision film={television.film} sounds={television.sounds} soundLabel={trackLabel} onDone={television.done}
+    {television && <SafariTelevision film={television.film} sounds={television.sounds} soundLabel={trackLabel} pauseRef={televisionPauseRef} onDone={television.done}
       onPlace={(position, standing) => {
         timeRef.current = position;
         reportRef.current = { ...reportRef.current, position };
