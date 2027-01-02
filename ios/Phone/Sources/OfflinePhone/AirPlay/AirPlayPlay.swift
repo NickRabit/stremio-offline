@@ -561,7 +561,7 @@ public final class AirPlayPlay: Identifiable {
             while left > 0 {
                 try? await Task.sleep(for: .seconds(second))
                 guard let self, !Task.isCancelled, stage == .choosing, !screen.isExternalPlaybackActive, !finishing else { return }
-                if steady.isReady { left -= 1 }
+                if steady.isReady || player.trouble != nil { left -= 1 }
                 if left <= 8, player.trouble == nil, player.position >= from + 3, !televisions.contains(name) { return soundOnly(name) }
             }
             guard let self else { return }

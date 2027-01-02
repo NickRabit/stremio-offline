@@ -227,6 +227,14 @@ final class AirPlayTests: XCTestCase {
     private static let flatFilm: JSON = ["id": "play", "url": "/p/1/texts.m3u8", "mode": "remux", "duration": 100, "audioTracks": [["index": 0]], "audioTrack": 0,
                                          "texts": [["id": "embedded:0", "label": "Cs", "language": "cs"]], "ordinaryPicture": true, "playing": ["hdr": "hdr10"]]
 
+    /// A picture in ordinary colours is no longer HDR, and the server says so.
+    private func serveFlat(_ server: FakeServer, _ film: JSON = flatFilm) {
+        server.on("POST /api/playback") { request in
+            let asked = try JSON(data: request.httpBody ?? Data())["ordinaryPicture"].isTrue
+            return Reply(body: (asked ? film.with("playing", [:]) : film).data)
+        }
+    }
+
     private func asksForOrdinary(_ server: FakeServer) -> [JSON] { server.bodies("POST /api/playback").map { $0["ordinaryPicture"] } }
 
     func testAnOrdinaryPictureThatCannotEvenStartGivesWayToHDR() async throws {
@@ -247,7 +255,7 @@ final class AirPlayTests: XCTestCase {
     func testAKnownTelevisionChosenLaterNeverPlaysTheListItRefuses() async throws {
         let server = FakeServer(), name = "Flat \(UUID())", fake = TestEngine()
         AirPlayPlay.rememberFlat(name)
-        server.on("POST /api/playback", Self.flatFilm)
+        serveFlat(server)
         var output: String?
         let play = flatPlay(server, fake) { output }
         await play.start()
@@ -257,9 +265,26 @@ final class AirPlayTests: XCTestCase {
         play.refreshRoute()
         XCTAssertTrue(play.isOrdinary)
         XCTAssertEqual(fake.calls.filter { $0 == "play" }.count, played, "the refused list waits")
-        for _ in 0..<400 where fake.opens.count == opened { try await Task.sleep(for: .milliseconds(5)) }
+        await until("the ordinary picture plays", 10) { fake.opens.count > opened && fake.opens.last?.playing == true }
         XCTAssertEqual(asksForOrdinary(server).last, true)
-        XCTAssertEqual(fake.opens.last?.playing, true)
+        output = nil
+        _ = await play.finish()
+    }
+
+    func testATelevisionIsNotBlamedWhileTheServerMakesItsPicture() async throws {
+        let server = FakeServer(), name = "Flat \(UUID())", fake = TestEngine()
+        AirPlayPlay.rememberFlat(name)
+        serveFlat(server)
+        var output: String?
+        let play = flatPlay(server, fake) { output }
+        await play.start()
+        server.hold("POST /api/playback")
+        output = name
+        play.refreshRoute()
+        try await Task.sleep(for: .seconds(0.6))
+        XCTAssertFalse(play.failed)
+        server.release("POST /api/playback")
+        await until("the ordinary picture plays", 10) { fake.opens.last?.playing == true && asksForOrdinary(server).last == true && fake.opens.count > 1 }
         output = nil
         _ = await play.finish()
     }
@@ -267,14 +292,16 @@ final class AirPlayTests: XCTestCase {
     func testAKnownTelevisionChosenDuringThePreparationGetsItsSubtitles() async throws {
         let server = FakeServer(), name = "Flat \(UUID())"
         AirPlayPlay.rememberFlat(name)
-        server.on("POST /api/playback", Self.flatFilm)
+        serveFlat(server)
         var output: String?
         let play = flatPlay(server, TestEngine(), second: 0.2) { output }
+        server.hold("POST /api/playback")
         let starting = Task { await play.start() }
-        for _ in 0..<5 { await Task.yield() }
+        await until("the film is asked for", 10) { !asksForOrdinary(server).isEmpty }
         XCTAssertFalse(play.player.descriptor.isObject)
         output = name
         play.refreshRoute()
+        server.release("POST /api/playback")
         await starting.value
         for _ in 0..<400 where asksForOrdinary(server).count < 2 { try await Task.sleep(for: .milliseconds(5)) }
         XCTAssertEqual(asksForOrdinary(server).last, true)
@@ -287,8 +314,7 @@ final class AirPlayTests: XCTestCase {
     func testSubtitlesOnATelevisionWithoutHDRComeWithAnOrdinaryPicture() async throws {
         let server = FakeServer()
         let offers: JSON = [["id": "embedded:0", "label": "Čeština", "language": "cs"]]
-        server.on("POST /api/playback", ["id": "play", "url": "/p/1/texts.m3u8", "mode": "remux", "duration": 100, "audioTracks": [["index": 0]], "audioTrack": 0, "texts": offers,
-                                         "ordinaryPicture": true, "playing": ["hdr": "hdr10"]])
+        serveFlat(server, Self.flatFilm.with("texts", offers))
         let raw: JSON = ["source": ["sourceId": "s", "kind": "remote"], "position": 20, "duration": 100, "playing": true, "sound": 0, "title": "Film", "line": "",
                          "texts": ["wanted": "embedded:0", "list": [["id": "embedded:0", "embedded": 0]]]]
         let name = "Flat \(UUID())"
@@ -297,12 +323,12 @@ final class AirPlayTests: XCTestCase {
             AirPlayPlay(AirPlayFilm(raw)!, client: makeClient(server), store: nil, pocketServer: nil, preferences: Preferences(), texts: phoneTexts(),
                         engine: { fake }, output: { output }, second: 0.01)!
         }
+        let fake = TestEngine(), other = TestEngine()
         func starts(_ count: Int) async throws -> [JSON] {
-            for _ in 0..<400 where server.bodies("POST /api/playback").count < count { try await Task.sleep(for: .milliseconds(5)) }
-            try await Task.sleep(for: .milliseconds(30))
+            await until("start \(count) is open", 10) { fake.opens.count + other.opens.count >= count }
             return server.bodies("POST /api/playback").map { $0["ordinaryPicture"] }
         }
-        let fake = TestEngine(), play = handOver(fake)
+        let play = handOver(fake)
         await play.start()
         play.externalChanged(true)
         XCTAssertFalse(play.isOrdinary)
@@ -313,6 +339,7 @@ final class AirPlayTests: XCTestCase {
         XCTAssertEqual(fake.opens.count, before, "the refused film is not opened again meanwhile")
         var asked = try await starts(2)
         XCTAssertEqual(asked, [.null, true])
+        XCTAssertEqual(fake.opens.last?.url.lastPathComponent, "texts.m3u8")
         play.choose(subtitle: nil)
         asked = try await starts(3)
         XCTAssertEqual(asked.last, false, "nobody reads, so the film is in HDR again")
@@ -320,11 +347,12 @@ final class AirPlayTests: XCTestCase {
         play.choose(subtitle: 0)
         asked = try await starts(4)
         XCTAssertEqual(asked.last, true, "the list the television refused is not tried again")
+        XCTAssertEqual(fake.opens.last?.url.lastPathComponent, "texts.m3u8")
         output = nil
         _ = await play.finish()
 
         output = name
-        let other = TestEngine(), next = handOver(other)
+        let next = handOver(other)
         await next.start()
         asked = try await starts(5)
         XCTAssertEqual(asked.count, 5, "the next film does not wait for a refusal")
