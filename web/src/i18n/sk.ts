@@ -4080,6 +4080,7 @@ export const sk: Catalog = {
   "airplay.preparing": "Pripravujem film pre televíziu…",
   "airplay.browserHint": "Film sa na televízii spustí sám. Túto stránku nechajte otvorenú, slúži ako ovládač.",
   "airplay.onTv": "Hrá na televízii",
+  "airplay.ordinaryHere": "S titulkami ide film na televíziu v bežných farbách a najviac v 1080p. Bez nich sa pošle v HDR.",
   "airplay.setting": "AirPlay na televíziu",
   "airplay.settingHint": "Pridá AirPlay k tlačidlu televízie v prehrávači. Filmy uložené v tomto zariadení hrajú aj bez servera.",
   "live.playOnTv": "Prehrať na televízii",

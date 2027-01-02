@@ -1,8 +1,8 @@
-# AirPlay from the app for iPhone and iPad
+# AirPlay from the app for iPhone and iPad, and from Safari
 
 The player in the app's pages can hand its film to a television over AirPlay and take it back at the
-same place. It is off until the viewer turns it on in **Settings → Playback**, because it has been
-tried on one Apple TV, one Samsung television and HomePods only.
+same place. It is on, and **Settings → Playback** turns it off. It has been tried on one Apple TV, one
+Samsung television and HomePods only. Safari does the same by its own means, see [below](#safari).
 
 ## Two players, one job each
 
@@ -154,12 +154,31 @@ server puts them there.
 
 Coming back to the phone keeps the subtitle chosen on the television.
 
+## Safari
+
+`SafariTelevision.tsx` is the same screen for a browser that has `webkitShowPlaybackTargetPicker`: Safari on a Mac, and
+every browser on an iPhone or iPad. It takes the same film from the player and gives back the same answer as the app.
+
+- The film opens in a `<video>` of its own, from a playback started with `airplay` and `wholeList`. The element of the player
+  stays denied to AirPlay, because it plays from a source made by scripts.
+- WebKit hands over only a film that plays. So it plays without a sound while the list of televisions is open, for 90
+  seconds at most, and goes back to its place once the television has it.
+- The page stays open and is the remote. It saves the place and reports to a media server as it always does.
+- Subtitles are the text tracks of the stream. Choosing one needs nothing from the server, except for an HDR film and
+  for one played as it is.
+- WebKit opens the film in the computer first, and a screen without HDR refuses the list with subtitles there already.
+  Such a computer asks for `ordinaryPicture` at once. It gets it even for a television with HDR.
+- WebKit does not name the television. What it refuses is remembered until the page is left.
+- The button is missing at `localhost`: the television would look for the server in itself.
+
+Nobody has tried it on a real television yet. What a HomePod does here is not known.
+
 ## Not done yet
 
 - **Subtitles of addons** beside a saved film. A file cannot bring them along. It would need another copy with them inside.
 - **The next episode** while the phone is locked.
 
-## Before it can be on by default
+## Still to be tried
 
 On a real iPhone and Apple TV: a saved film and one from the server, each from the middle, with a move, a change
 of sound and the way back; ten minutes with the phone locked; the Apple TV switched off during a film; a saved film without the

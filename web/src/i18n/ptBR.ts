@@ -4066,6 +4066,7 @@ export const ptBR: Catalog = {
   "airplay.preparing": "Preparando o filme para a TV…",
   "airplay.browserHint": "O filme começa sozinho na TV. Deixe esta página aberta, ela serve de controle remoto.",
   "airplay.onTv": "Reproduzindo na TV",
+  "airplay.ordinaryHere": "Com legendas, o filme vai para a TV em cores normais e no máximo em 1080p. Sem elas, vai em HDR.",
   "airplay.setting": "AirPlay para uma TV",
   "airplay.settingHint": "Adiciona o AirPlay ao botão da TV no player. Os filmes guardados neste dispositivo tocam mesmo sem o servidor.",
   "live.playOnTv": "Reproduzir na TV",

@@ -327,7 +327,7 @@ export function SafariTelevision({ film, sounds, soundLabel, onPlace, onDone }: 
           </select></label>}
         </div>}
         {(stage === "playing" || stage === "choosing") && lacking && <p className="identify-hint">{t("airplay.noSubtitles")}</p>}
-        {(stage === "playing" || stage === "choosing") && !lacking && wish.ordinary && session?.ordinaryPicture && <p className="identify-hint">{t("airplay.ordinary")}</p>}
+        {(stage === "playing" || stage === "choosing") && !lacking && wish.ordinary && session?.ordinaryPicture && <p className="identify-hint">{t("airplay.ordinaryHere")}</p>}
       </div>
       <footer className="dialog-foot"><button type="button" onClick={() => finish()}>{t("airplay.continueHere")}</button></footer>
     </div>

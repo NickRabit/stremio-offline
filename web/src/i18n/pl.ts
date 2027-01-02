@@ -4083,6 +4083,7 @@ export const pl: Catalog = {
   "airplay.preparing": "Przygotowuję film dla telewizora…",
   "airplay.browserHint": "Film sam ruszy na telewizorze. Zostaw tę stronę otwartą, służy jako pilot.",
   "airplay.onTv": "Odtwarzanie na telewizorze",
+  "airplay.ordinaryHere": "Z napisami film trafia na telewizor w zwykłych kolorach i najwyżej w 1080p. Bez nich idzie w HDR.",
   "airplay.setting": "AirPlay na telewizor",
   "airplay.settingHint": "Dodaje AirPlay do przycisku telewizora w odtwarzaczu. Filmy zapisane na tym urządzeniu działają także bez serwera.",
   "live.playOnTv": "Odtwórz na telewizorze",

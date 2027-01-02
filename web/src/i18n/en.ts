@@ -4127,6 +4127,7 @@ export const en = {
   "airplay.preparing": "Preparing the film for the television…",
   "airplay.browserHint": "The film starts on the television by itself. Keep this page open, it works as the remote.",
   "airplay.onTv": "Playing on the television",
+  "airplay.ordinaryHere": "With subtitles the film goes to the television in ordinary colours and at most 1080p. Without them it goes in HDR.",
   "airplay.setting": "AirPlay to a television",
   "airplay.settingHint": "Adds AirPlay to the television button in the player. Films kept in this device play even without the server.",
   "live.playOnTv": "Play on TV",

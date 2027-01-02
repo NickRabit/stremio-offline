@@ -4136,6 +4136,7 @@ export const cs: Catalog = {
   "airplay.preparing": "Připravuji film pro televizi…",
   "airplay.browserHint": "Film se na televizi spustí sám. Tuhle stránku nechte otevřenou, slouží jako ovladač.",
   "airplay.onTv": "Hraje na televizi",
+  "airplay.ordinaryHere": "S titulky jde film na televizi v běžných barvách a nejvýš v 1080p. Bez nich se pošle v HDR.",
   "airplay.setting": "AirPlay na televizi",
   "airplay.settingHint": "Přidá AirPlay k tlačítku televize v přehrávači. Filmy uložené v tomhle zařízení hrají i bez serveru.",
   "live.playOnTv": "Přehrát na televizi",

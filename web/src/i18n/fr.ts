@@ -4066,6 +4066,7 @@ export const fr: Catalog = {
   "airplay.preparing": "Préparation du film pour le téléviseur…",
   "airplay.browserHint": "Le film démarre tout seul sur le téléviseur. Laissez cette page ouverte, elle sert de télécommande.",
   "airplay.onTv": "Lecture sur le téléviseur",
+  "airplay.ordinaryHere": "Avec des sous-titres, le film part vers le téléviseur en couleurs ordinaires et en 1080p au plus. Sans eux, il part en HDR.",
   "airplay.setting": "AirPlay vers un téléviseur",
   "airplay.settingHint": "Ajoute AirPlay au bouton du téléviseur dans le lecteur. Les films gardés sur cet appareil se lisent même sans le serveur.",
   "live.playOnTv": "Lire sur la télé",

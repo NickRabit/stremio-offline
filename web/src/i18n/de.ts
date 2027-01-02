@@ -4066,6 +4066,7 @@ export const de: Catalog = {
   "airplay.preparing": "Der Film wird für den Fernseher vorbereitet…",
   "airplay.browserHint": "Der Film startet auf dem Fernseher von selbst. Lass diese Seite offen, sie dient als Fernbedienung.",
   "airplay.onTv": "Läuft auf dem Fernseher",
+  "airplay.ordinaryHere": "Mit Untertiteln geht der Film in gewöhnlichen Farben und höchstens in 1080p an den Fernseher. Ohne sie in HDR.",
   "airplay.setting": "AirPlay auf einen Fernseher",
   "airplay.settingHint": "Fügt der Fernsehertaste im Player AirPlay hinzu. Filme auf diesem Gerät laufen auch ohne den Server.",
   "live.playOnTv": "Auf dem Fernseher abspielen",

@@ -4066,6 +4066,7 @@ export const it: Catalog = {
   "airplay.preparing": "Preparazione del film per il televisore…",
   "airplay.browserHint": "Il film parte da solo sul televisore. Lascia aperta questa pagina: fa da telecomando.",
   "airplay.onTv": "In riproduzione sul televisore",
+  "airplay.ordinaryHere": "Con i sottotitoli il film va al televisore con colori normali e al massimo in 1080p. Senza, va in HDR.",
   "airplay.setting": "AirPlay su un televisore",
   "airplay.settingHint": "Aggiunge AirPlay al pulsante del televisore nel lettore. I film salvati su questo dispositivo si vedono anche senza il server.",
   "live.playOnTv": "Riproduci sulla TV",
