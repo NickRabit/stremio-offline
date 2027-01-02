@@ -1,7 +1,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { insideApp, coverInApp, tellApp, useAppPlace, type AppMessage, type PagePlace } from "./embedded";
+import { appDrawsBars, insideApp, coverInApp, tellApp, useAppPlace, type AppMessage, type PagePlace } from "./embedded";
 
 const message: AppMessage = { type: "session", account: "alice" };
 const viewMessage: AppMessage = { type: "frame", view: "library", downloads: 1, following: 0, collapsed: false, scale: 1 };
@@ -24,13 +24,18 @@ function Place({ place, session }: { place: PagePlace | null; session: string })
 
 describe("embedded app bridge", () => {
   it.each([
-    "StremioOfflinePhone/0.9.18",
-    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 StremioOfflinePhone/0.9.18",
-    "StremioOfflinePad/0.9.18",
-    "Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 StremioOfflinePad/0.9.18",
-  ])("recognises the native app in %s", (userAgent) => {
+    ["StremioOfflinePhone/0.9.18", true, true],
+    ["Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 StremioOfflinePhone/0.9.18", true, true],
+    ["StremioOfflinePad/0.9.18", true, true],
+    ["Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 StremioOfflinePad/0.9.18", true, true],
+    ["StremioOfflineMac/0.9.18", true, false],
+    ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) StremioOfflineMac/0.9.18", true, false],
+    ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) StremioOfflineMacServer/0.9.18", false, false],
+    ["Mozilla/5.0 Chrome/140.0.0.0 Safari/537.36", false, false],
+  ])("recognises the native app in %s", (userAgent, app, bars) => {
     vi.stubGlobal("navigator", { userAgent });
-    expect(insideApp()).toBe(true);
+    expect(insideApp()).toBe(app);
+    expect(appDrawsBars()).toBe(bars);
   });
 
   it("does not treat a normal browser as the app", () => {

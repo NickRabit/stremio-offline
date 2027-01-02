@@ -186,10 +186,15 @@ test("typed names are bounded, and device descriptions never expose versions", (
   assert.equal(deviceDescription("StremioOfflineAppleTV/0.9.15"), "Apple TV app");
   assert.equal(deviceDescription("StremioOfflinePhone/0.9.18"), "iPhone app");
   assert.equal(deviceDescription("StremioOfflinePad/0.9.18"), "iPad app");
+  assert.equal(deviceDescription("StremioOfflineMac/0.9.18"), "Mac app");
+  assert.equal(deviceDescription("StremioOfflineMacServer/0.9.18"), "Mac app");
   assert.equal(deviceDescription("okhttp/5.5.1 StremioOfflinePhone/0.9.18"), "iPhone app");
   assert.equal(deviceDescription("Mozilla/5.0 Chrome/140.0.0.0 Electron/40.0.0 Safari/537.36 StremioOfflinePad/0.9.18"), "iPad app");
+  assert.equal(deviceDescription("Mozilla/5.0 Chrome/140.0.0.0 Safari/537.36 StremioOfflineMac/0.9.18"), "Mac app");
   assert.equal(deviceDescription("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1 StremioOfflinePhone/0.9.18"), "iPhone app");
   assert.equal(deviceDescription("Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 StremioOfflinePad/0.9.18"), "iPad app");
+  assert.equal(deviceDescription("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) StremioOfflineMac/0.9.18"), "Mac app");
+  assert.equal(deviceDescription("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) StremioOfflineMacServer/0.9.18"), "Mac app");
   assert.equal(deviceDescription(undefined), "Unknown");
   const started = performance.now();
   assert.equal(deviceDescription("a".repeat(10_000)), "Unknown");

@@ -60,7 +60,7 @@ test("the page keeps its own policy also when it answers for a missing worker", 
   assert.doesNotMatch(missing.headers.get("content-security-policy")!, /wasm/);
 });
 
-test("only the phone app may show films and pictures from the device's own address", async (t) => {
+test("only the native apps may show films and pictures from the device's own address", async (t) => {
   const app = express();
   app.use(securityHeaders());
   app.get("/", (_req, res) => { res.end("page"); });
@@ -74,5 +74,9 @@ test("only the phone app may show films and pictures from the device's own addre
   assert.match(phone, /img-src pocket: 'self'/);
   assert.match(phone, /connect-src 'self';/);
   assert.match(await policy("StremioOfflinePad/1.0"), /media-src pocket: /);
+  const mac = await policy("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) StremioOfflineMac/1.0");
+  assert.match(mac, /media-src pocket: 'self' blob: http:\/\/127\.0\.0\.1:\*;/);
+  assert.match(mac, /img-src pocket: 'self'/);
+  assert.doesNotMatch(await policy("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) StremioOfflineMacServer/1.0"), /pocket:|127\.0\.0\.1/);
   assert.doesNotMatch(await policy("Mozilla/5.0 Safari/605"), /pocket:|127\.0\.0\.1/);
 });

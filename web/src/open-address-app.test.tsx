@@ -982,6 +982,15 @@ describe("the native app shell", () => {
     expect(postMessage).not.toHaveBeenCalled();
   });
 
+  it("keeps the web bars in the native Mac app", async () => {
+    setUserAgent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) StremioOfflineMac/0.9.18");
+    Object.defineProperty(window.navigator, "serviceWorker", { configurable: true, value: undefined });
+    await render();
+    expect(host.querySelector(".app-shell")?.classList.contains("inside-app")).toBe(false);
+    expect(host.querySelector(".topbar")).not.toBeNull();
+    expect(host.querySelector(".sidebar")).not.toBeNull();
+  });
+
   it("reports every kind of place, and reports Back as another place", async () => {
     const postMessage = phoneBridge();
     state.browseRows = [
@@ -1094,6 +1103,56 @@ describe("the native app shell", () => {
     await render(url);
     await until(() => postMessage.mock.calls.some(([message]) => message.type === "placed"), "placed");
     expect(shown).toBe(true);
+  });
+});
+
+describe("the sidebar without a server", () => {
+  const labels = () => [...host.querySelectorAll<HTMLButtonElement>(".sidebar nav > button")]
+    .map((button) => button.getAttribute("aria-label"));
+
+  it("shows the adult Mac pocket destinations in order and leaves server actions out", async () => {
+    setUserAgent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) StremioOfflineMac/0.9.18");
+    Object.defineProperty(window.navigator, "serviceWorker", { configurable: true, value: undefined });
+    const postMessage = vi.fn();
+    Object.defineProperty(window, "webkit", {
+      configurable: true,
+      value: { messageHandlers: { stremioOffline: { postMessage } } },
+    });
+    state.searchEverywhere = true;
+    state.account = { ...state.account!, role: "user", pocket: true, canSwitch: true };
+    await render();
+
+    expect(labels()).toEqual([
+      en["nav.home"], en["nav.library"], en["nav.resume"], en["nav.favorites"], en["nav.lists"], en["nav.downloads"],
+    ]);
+    expect(host.querySelector(".topbar-search")).toBeNull();
+    await act(async () => { host.querySelector<HTMLButtonElement>(".account-trigger")!.click(); });
+    await flush();
+    expect([...document.querySelectorAll<HTMLButtonElement>('.account-menu [role="menuitem"]')]
+      .map((button) => button.textContent)).toEqual([en["app.signOut"]]);
+    await act(async () => { document.querySelector<HTMLButtonElement>('.account-menu [role="menuitem"]')!.click(); });
+    expect(postMessage).toHaveBeenLastCalledWith({ type: "session", account: null });
+    expect(state.requests.some((request) => request.path === "/api/auth/logout")).toBe(false);
+  });
+
+  it("shows only Home, Library and Downloads in the child Mac pocket", async () => {
+    setUserAgent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) StremioOfflineMac/0.9.18");
+    state.account = { ...state.account!, role: "user", child: true, catalogue: true, pocket: true };
+    await render();
+    expect(labels()).toEqual([en["nav.home"], en["nav.library"], en["nav.downloads"]]);
+  });
+
+  it("keeps the Pad pocket sidebar as it was", async () => {
+    setUserAgent("Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 StremioOfflinePad/0.9.18");
+    state.account = { ...state.account!, role: "user", pocket: true, canSwitch: true };
+    await render();
+    expect(labels()).toEqual([en["nav.home"], en["nav.library"]]);
+  });
+
+  it("keeps an ordinary browser child's sidebar as it was", async () => {
+    state.account = { ...state.account!, role: "user", child: true, catalogue: true };
+    await render();
+    expect(labels()).toEqual([en["nav.home"], en["nav.catalog"], en["nav.library"]]);
   });
 });
 

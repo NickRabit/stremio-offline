@@ -32,8 +32,8 @@ const frameSrc = () => secureMode() ? undefined : "frame-src 'self' https://www.
 
 export const contentSecurityPolicy = (): string => [...POLICY, imgSrc(), frameSrc()].filter((value): value is string => Boolean(value)).join("; ");
 
-/** The iPhone and iPad app shows the films and pictures it keeps in itself, from an address only it answers. */
-const APP = /\bStremioOffline(Phone|Pad)\//;
+/** The native apps show the films and pictures they keep in themselves, from an address only they answer. */
+const APP = /\bStremioOffline(Phone|Pad|Mac)\//;
 
 /** What the page may load, as asked for by this client. The app hands it films it keeps, and at an address of the device those it opens itself. */
 export const pagePolicy = (req: Request): string => {

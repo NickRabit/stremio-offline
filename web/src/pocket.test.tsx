@@ -43,6 +43,20 @@ it("hands a library file to the app and says where it will be found", async () =
   expect(savedText("Sintel.mp4")).toContain("In this device");
 });
 
+it("hands a library file to the Mac app and says where it will be found", async () => {
+  const fetching = vi.fn();
+  vi.stubGlobal("fetch", fetching);
+  vi.stubGlobal("navigator", {
+    userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 StremioOfflineMac/1",
+  });
+  stop = listenToPocket();
+  say([]);
+  expect(await saveToDevice({ path: "Films/Sintel.mp4" })).toBe("Sintel.mp4");
+  expect(postMessage).toHaveBeenLastCalledWith({ type: "keep", titles: [{ kind: "library", path: "Films/Sintel.mp4" }] });
+  expect(fetching).not.toHaveBeenCalled();
+  expect(savedText("Sintel.mp4")).toContain("In this device");
+});
+
 it("hands a stream without its catalogue identity to the app as the title it knows", async () => {
   stop = listenToPocket();
   say([]);

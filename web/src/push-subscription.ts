@@ -31,8 +31,8 @@ const standalone = (): boolean => {
 };
 
 export function pushSupport(): PushSupport {
-  // The native app owns notifications; the desktop value already hides browser-push controls.
-  if (insideApp()) return "desktopApp";
+  // Native apps and this Mac server page do not use browser push; the desktop value hides its controls.
+  if (insideApp() || navigator.userAgent.includes("StremioOfflineMacServer/")) return "desktopApp";
   if (navigator.userAgent.includes("Electron")) return "desktopApp";
   const ios = /iPhone|iPad|iPod/.test(navigator.userAgent)
     || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);

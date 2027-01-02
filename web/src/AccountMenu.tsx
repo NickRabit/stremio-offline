@@ -10,8 +10,8 @@ import { toCssPx } from "./ui-scale";
 
 export function AccountMenu({ session, onSwitchTo, onAddAccount, onChangeAvatar, onSettings, onSignOut }: {
   session: Session;
-  onSwitchTo: (id?: string) => void;
-  onAddAccount: () => void;
+  onSwitchTo?: (id?: string) => void;
+  onAddAccount?: () => void;
   onChangeAvatar?: () => void;
   onSettings?: () => void;
   onSignOut: () => void;
@@ -24,6 +24,7 @@ export function AccountMenu({ session, onSwitchTo, onAddAccount, onChangeAvatar,
   const [position, setPosition] = useState({ top: 0, right: 8 });
   const trigger = useRef<HTMLButtonElement | null>(null);
   const menu = useRef<HTMLDivElement | null>(null);
+  const canOpenProfiles = onSwitchTo !== undefined;
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -65,7 +66,7 @@ export function AccountMenu({ session, onSwitchTo, onAddAccount, onChangeAvatar,
   }, [open]);
 
   useEffect(() => {
-    if (!open || !session.canSwitch) return;
+    if (!open || !session.canSwitch || !canOpenProfiles) return;
     let alive = true;
     setProfiles(null);
     setCanAdd(false);
@@ -81,7 +82,7 @@ export function AccountMenu({ session, onSwitchTo, onAddAccount, onChangeAvatar,
       })
       .catch(() => { if (alive) setProfileFailure(true); });
     return () => { alive = false; };
-  }, [open, session.canSwitch, session.child]);
+  }, [open, session.canSwitch, session.child, canOpenProfiles]);
 
   const items = () => Array.from(menu.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
   useLayoutEffect(() => {
@@ -126,7 +127,7 @@ export function AccountMenu({ session, onSwitchTo, onAddAccount, onChangeAvatar,
       aria-label={t("account.menu")}
       title={session.username}
       onClick={() => {
-        if (!open && session.canSwitch) {
+        if (!open && session.canSwitch && onSwitchTo) {
           setProfiles(null);
           setCanAdd(false);
           setProfileFailure(false);
@@ -139,7 +140,7 @@ export function AccountMenu({ session, onSwitchTo, onAddAccount, onChangeAvatar,
         <Avatar name={session.username} avatar={session.avatar} size={44}/>
         <div><strong>{session.username}</strong>{session.role === "admin" && <i className="library-badge">{t("users.administrator")}</i>}</div>
       </div>
-      {session.canSwitch && <>
+      {session.canSwitch && onSwitchTo && <>
         {profileFailure &&
           <button type="button" role="menuitem" tabIndex={-1} onClick={() => choose(() => onSwitchTo(undefined))}>
             <span>{t("profiles.switch")}</span>
@@ -157,14 +158,14 @@ export function AccountMenu({ session, onSwitchTo, onAddAccount, onChangeAvatar,
           {profile.unlock === "password" && <KeyRound aria-label={t("profiles.needsPassword")}/>}
         </button>)}
         {!profileFailure && profiles !== null && others.length === 0 && <p className="account-menu-empty">{t("profiles.empty")}</p>}
-        {!profileFailure && canAdd && <button type="button" role="menuitem" tabIndex={-1} onClick={() => choose(onAddAccount)}>
+        {!profileFailure && canAdd && onAddAccount && <button type="button" role="menuitem" tabIndex={-1} onClick={() => choose(onAddAccount)}>
           <Plus/><span>{t("profiles.addAccount")}</span>
         </button>}
       </>}
       {party.canJoin && <button type="button" role="menuitem" tabIndex={-1} onClick={() => choose(party.askToJoin)}><Users/><span>{t("party.enter")}</span></button>}
       {onChangeAvatar && <button type="button" role="menuitem" tabIndex={-1} onClick={() => choose(onChangeAvatar)}><Camera/><span>{t("avatar.change")}</span></button>}
       {onSettings && <button type="button" role="menuitem" tabIndex={-1} onClick={() => choose(onSettings)}><SettingsIcon/><span>{t("nav.settings")}</span></button>}
-      {(canSignOut || !session.canSwitch) && <button type="button" role="menuitem" tabIndex={-1} onClick={() => choose(onSignOut)}>
+      {(!onSwitchTo || canSignOut || !session.canSwitch) && <button type="button" role="menuitem" tabIndex={-1} onClick={() => choose(onSignOut)}>
         <LogOut/><span>{t("app.signOut")}</span>
       </button>}
     </div>, document.body)}
