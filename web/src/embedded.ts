@@ -56,6 +56,9 @@ export type AppMessage = {
   /** Asks what the app keeps in itself; see pocket.ts. */
   type: "pocket";
 } | {
+  /** Out of the kept films. The page has no sign-in of its own there, so the app does it. */
+  type: "signOut";
+} | {
   type: "keep";
   titles: KeepRequest[];
 } | {
