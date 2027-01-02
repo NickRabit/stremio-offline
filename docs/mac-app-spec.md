@@ -38,6 +38,11 @@ The preview covers steps 1, 2 and 4 of the [order of work](#order-of-work), exce
 - A transfer goes on with the window closed, after a change of server, after the app is killed and after it quits.
 - A film that began to come at one address of a server is not asked for again at its other address.
 - A saved file replaces the older one only when it is whole, also when the page is left meanwhile.
+- MKV played straight by the app (AetherEngine), from a server elsewhere and from the one on this Mac: 1080p H.264 and 4K HEVC,
+  AC-3, E-AC-3 and DTS, changing the sound, subtitles, moving (0.14-0.28 s), and the switch in Settings that turns it off.
+  4K HEVC took about 13 % of one processor core, so the picture is decoded in hardware. A smaller picture from the server was
+  encoded with VideoToolbox.
+- **Play on TV** and **Watch together** from the page of the server on this Mac, with a pretend TV and a second viewer.
 - Full screen, **Reset this Mac**, and everything that leads to another server locked for a child account.
 
 **Decided while building**
@@ -50,13 +55,14 @@ The preview covers steps 1, 2 and 4 of the [order of work](#order-of-work), exce
 | **Reset this Mac** with the servers forgotten | Every sign-in and all data of the web pages go too. Kept films stay, and show again after signing in. What could not be removed is named. Films in a folder that the Electron app uses too are left alone |
 | The app is killed | Its server ends by itself within seconds. Until then nobody else starts one on the same data or resets it |
 | Servers behind Cloudflare Access | They open as web pages. Films cannot be kept from them |
+| MKV | The same engine, rule and switch as on the iPhone. Kept films stay repacked copies. While a film plays, the engine listens on all of the Mac's network addresses, because it was made with AirPlay in mind; its address holds a random key and ends with the film |
 | Signing | Even a build for oneself has to be signed, because the sign-in lies in the keychain |
 
 **Missing:** looking for updates and installing them, notarising and a disk image, taking over the data of the Electron app,
-the choice of a system FFmpeg, AetherEngine.
+the choice of a system FFmpeg, AirPlay of the picture.
 
 **Not tried:** a real NAS, Cloudflare Access, sharing with the home network, sleep and wake, a second display, battery over a whole
-film, HDR, protected films, styled subtitles without the server, opening at login, and a Mac other than that one. The comparison with Electron that the
+film, HDR, direct playback on the page of a server behind Cloudflare Access, protected films, styled subtitles without the server, opening at login, and a Mac other than that one. The comparison with Electron that the
 [trial](#order-of-work) asks for was only begun: a 4K film started in 0.47 s and dropped no frames in 45 s.
 
 ## 1. What is gained and what is lost
@@ -234,7 +240,7 @@ on this Mac. An older Mac without an AV1 decoder will differ.
 | | Bundled FFmpeg | AetherEngine |
 | --- | --- | --- |
 | How | The server repacks the film as it is watched, the page plays it | The app opens the file itself, natively, over the page |
-| State | Works today, the same for every client | In trial for Apple TV, iPhone and iPad |
+| State | Works today, the same for every client | In the apps for Apple TV, iPhone, iPad and in this preview |
 | 4K HDR10 MKV with E-AC-3, first picture | 206 ms | 77 ms |
 | Moving to another place | 684 ms | 147 ms |
 | Written to disk while 60 s were watched | 1,028 MB | Nothing |
@@ -245,7 +251,7 @@ on this Mac. An older Mac without an AV1 decoder will differ.
 The numbers come from the [trial for Apple TV](https://github.com/NickRabit/stremio-offline/blob/experiment/tvos-mkv/experiments/tvos-mkv/DECISION.md),
 measured on a Mac with AetherEngine 7.87.0.
 
-**Start with FFmpeg, add AetherEngine as a later slice** by the same rule and with the same code as on the iPhone. When
+**Both are in the preview**, by the same rule and with the same code as on the iPhone. When
 the server runs on the same Mac, the gain is quicker moving and less written to the SSD, and a fast Mac hides
 much of that. With a NAS the gain is larger, because the NAS does no work. For kept films the original file can be
 kept instead of a repacked copy.
@@ -343,7 +349,7 @@ Every slice ends in something that can be used or decided. Electron ships until 
 4. **Films for a trip** from another server: the pocket, transfers, *In this Mac*, moving to it when the server is away.
    This is what the owner asked for. It comes fourth because it needs the second and is worth little in an app nobody can
    install. If the trip is urgent, it can go before the third for the owner's own Mac.
-5. **AetherEngine**, once it is proven on iPhone and iPad.
+5. **AetherEngine**, once it is proven on iPhone and iPad. Done in the preview.
 6. **The end of Electron on the Mac**, after two releases without a serious fault. The app takes the old one's name, identifier
    and data folder.
 

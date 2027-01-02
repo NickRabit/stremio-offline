@@ -1,6 +1,7 @@
 import AppKit
 import CryptoKit
 import OfflineMac
+import OfflinePhone
 import WebKit
 
 /// The page of a server as a browser shows it, with its own sign-in: the server on this Mac, or one behind the sign-in of a network.
@@ -25,6 +26,7 @@ final class PlainPage: NSObject {
     private var result: Bool?
     private var left: CheckedContinuation<Void, Never>?
     private var leaving: Task<Void, Never>?
+    private var files: FilesBridge?
 
     init(_ place: Place, shell: Shell, arrived: @escaping () -> Void = {}) {
         (self.place, self.shell, self.arrived) = (place, shell, arrived)
@@ -45,8 +47,15 @@ final class PlainPage: NSObject {
                 });
                 """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
+        configuration.userContentController.addUserScript(WKUserScript(
+            source: "if (location.origin === \"\(place.origin)\") window.stremioOfflineApp = { files: \(FilesBridge.skills) };",
+            injectionTime: .atDocumentStart, forMainFrameOnly: true))
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init()
+        let files = FilesBridge(trusts: { [weak self] in self?.trusts($0) == true }, film: { WebAddress.media($0, place.origin) },
+                                cookies: { [weak self] in await self?.cookies() ?? [] })
+        self.files = files
+        configuration.userContentController.addScriptMessageHandler(files, contentWorld: .page, name: FilesBridge.name)
         if place.isThisMac { configuration.userContentController.addScriptMessageHandler(FolderAsked(self), contentWorld: .page, name: "pickFolder") }
         configuration.userContentController.addUserScript(WKUserScript(source: Self.whoIsHere, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
         configuration.userContentController.add(ChildTold(self), contentWorld: .defaultClient, name: "child")
@@ -74,6 +83,7 @@ final class PlainPage: NSObject {
     }
 
     func close() {
+        files?.close()
         settle(false)
     }
 
@@ -123,6 +133,16 @@ final class PlainPage: NSObject {
         bytes[6] = bytes[6] & 0x0F | 0x40
         bytes[8] = bytes[8] & 0x3F | 0x80
         return bytes.withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)) }
+    }
+
+    private func trusts(_ message: WKScriptMessage) -> Bool {
+        leaving == nil && message.webView === webView && message.frameInfo.isMainFrame && stays(message.frameInfo.request.url)
+    }
+
+    /// What the page itself would ask for a film with.
+    private func cookies() async -> [HTTPCookie] {
+        guard let film = WebAddress.media("/api/media/", place.origin) else { return [] }
+        return WebAddress.cookies(await webView.configuration.websiteDataStore.httpCookieStore.allCookies(), for: film)
     }
 
     private func stays(_ url: URL?) -> Bool {
@@ -180,6 +200,9 @@ extension PlainPage: WKNavigationDelegate {
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { SavedFiles.shared.take(download, over: webView.window) }
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { SavedFiles.shared.take(download, over: webView.window) }
 
+    /// Another page knows nothing of the film the last one had open.
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { files?.close() }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if leaving != nil { return gone() }
         settle(true)
@@ -189,7 +212,10 @@ extension PlainPage: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed(error) }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { failed(error) }
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { webView.reload() }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        files?.close()
+        webView.reload()
+    }
 
     private func failed(_ error: Error) {
         let code = (error as NSError).code

@@ -1,4 +1,3 @@
-import { insideApp } from "./embedded";
 import type { Capabilities } from "./types";
 
 /** What the app's own engine opens as a whole file, in the words the server takes. */
@@ -14,7 +13,7 @@ const handler = () => (window as FilesWindow).webkit?.messageHandlers?.stremioFi
 
 /** What this app can open itself, or nothing in a browser and in an older app. */
 export const deviceFileSkills = (): FileSkills | null =>
-  insideApp() && handler() ? window.stremioOfflineApp?.files ?? null : null;
+  handler() ? window.stremioOfflineApp?.files ?? null : null;
 
 export function deviceFilesOn(): boolean {
   try { return localStorage.getItem(KEY) !== "0"; } catch { return true; }

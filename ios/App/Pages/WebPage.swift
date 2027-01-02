@@ -144,13 +144,13 @@ final class WebBrowser: NSObject, ObservableObject {
             configuration.userContentController.addScriptMessageHandler(shelfBridge!, contentWorld: .page, name: "stremioPocket")
         }
         if !session.pocket {
-            filesBridge = FilesBridge(owner: self)
-            configuration.userContentController.addScriptMessageHandler(filesBridge!, contentWorld: .page, name: "stremioFiles")
+            filesBridge = FilesBridge(trusts: { [weak self] in self?.trusts($0) == true }, film: { [weak self] in self?.media($0) },
+                                      cookies: { [weak self] in self?.cookiesForMedia() ?? [] })
+            configuration.userContentController.addScriptMessageHandler(filesBridge!, contentWorld: .page, name: FilesBridge.name)
         }
         // The page offers only what the app says it can do.
-        let skills = String(decoding: RoutedEngine.skills.data, as: UTF8.self)
         configuration.userContentController.addUserScript(
-            WKUserScript(source: "window.stremioOfflineApp = { changesServer: true, files: \(skills) };", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            WKUserScript(source: "window.stremioOfflineApp = { changesServer: true, files: \(FilesBridge.skills) };", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         if let left = session.recoveryLeft, left <= 3,
            let words = try? JSONEncoder().encode(session.texts.count("auth_recovery_low", left)) {
             // The web shows this once after its own sign-in; here the app has signed in.
@@ -951,27 +951,37 @@ private final class ShelfBridge: NSObject, WKScriptMessageHandlerWithReply {
 }
 
 /// Opens files for the page's player that WebKit does not open itself.
-private final class FilesBridge: NSObject, WKScriptMessageHandlerWithReply {
-    private let relay = FileRelay()
-    weak var owner: WebBrowser?
+@MainActor
+final class FilesBridge: NSObject, WKScriptMessageHandlerWithReply {
+    nonisolated static let name = "stremioFiles"
+    /// For the page, as a literal of its script.
+    static var skills: String { String(decoding: RoutedEngine.skills.data, as: UTF8.self) }
 
-    init(owner: WebBrowser) { self.owner = owner }
+    private let relay = FileRelay()
+    private let trusts: (WKScriptMessage) -> Bool
+    private let film: (String) -> URL?
+    private let cookies: () async -> [HTTPCookie]
+
+    /// `film` gives the address of a film of the page's own server and nothing for any other, `cookies` what that server is asked with.
+    init(trusts: @escaping (WKScriptMessage) -> Bool, film: @escaping (String) -> URL?, cookies: @escaping () async -> [HTTPCookie]) {
+        (self.trusts, self.film, self.cookies) = (trusts, film, cookies)
+    }
     deinit { close() }
 
-    func close() {
+    nonisolated func close() {
         let relay = relay
         Task { await relay.close() }
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) async -> (Any?, String?) {
-        guard let owner, owner.trusts(message), let said = message.body as? [String: Any] else { return (nil, "refused") }
+        guard trusts(message), let said = message.body as? [String: Any] else { return (nil, "refused") }
         guard let file = said["open"] as? [String: Any] else {
             await relay.close()
             return ([String: Any](), nil)
         }
-        guard let address = (file["url"] as? String).flatMap(owner.media) else { return (nil, "not a film of this server") }
+        guard let address = (file["url"] as? String).flatMap(film) else { return (nil, "not a film of this server") }
         do {
-            let served = try await relay.open(address, cookies: owner.cookiesForMedia(), at: (file["at"] as? NSNumber)?.doubleValue ?? 0,
+            let served = try await relay.open(address, cookies: await cookies(), at: (file["at"] as? NSNumber)?.doubleValue ?? 0,
                                               sound: (file["sound"] as? NSNumber)?.intValue ?? 0, of: (file["sounds"] as? NSNumber)?.intValue ?? 1)
             return (["address": served.absoluteString], nil)
         } catch {

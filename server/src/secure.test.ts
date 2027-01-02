@@ -77,6 +77,9 @@ test("only the native apps may show films and pictures from the device's own add
   const mac = await policy("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) StremioOfflineMac/1.0");
   assert.match(mac, /media-src pocket: 'self' blob: http:\/\/127\.0\.0\.1:\*;/);
   assert.match(mac, /img-src pocket: 'self'/);
-  assert.doesNotMatch(await policy("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) StremioOfflineMacServer/1.0"), /pocket:|127\.0\.0\.1/);
+  const ownServer = await policy("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) StremioOfflineMacServer/1.0");
+  assert.match(ownServer, /media-src 'self' blob: http:\/\/127\.0\.0\.1:\*;/);
+  assert.equal(ownServer.match(/127\.0\.0\.1/g)?.length, 1);
+  assert.doesNotMatch(ownServer, /pocket:/);
   assert.doesNotMatch(await policy("Mozilla/5.0 Safari/605"), /pocket:|127\.0\.0\.1/);
 });

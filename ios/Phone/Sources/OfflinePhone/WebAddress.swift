@@ -35,6 +35,18 @@ public enum WebAddress {
         return url
     }
 
+    /// Those of the cookies of a web view that belong to this address, as a browser would choose them.
+    public static func cookies(_ all: [HTTPCookie], for url: URL, now: Date = .now) -> [HTTPCookie] {
+        guard let host = url.host()?.lowercased() else { return [] }
+        let path = url.path().isEmpty ? "/" : url.path(), secure = url.scheme?.lowercased() == "https"
+        return all.filter { cookie in
+            let domain = cookie.domain.lowercased()
+            let here = domain.hasPrefix(".") ? host == domain.dropFirst() || host.hasSuffix(domain) : host == domain
+            let under = path == cookie.path || path.hasPrefix(cookie.path.hasSuffix("/") ? cookie.path : cookie.path + "/")
+            return here && under && (secure || !cookie.isSecure) && cookie.expiresDate.map { $0 > now } != false
+        }
+    }
+
     public static func query(_ target: Target) -> String {
         var pairs: [(String, String)]
         switch target {
