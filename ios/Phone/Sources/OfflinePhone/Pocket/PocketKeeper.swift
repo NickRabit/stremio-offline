@@ -2099,10 +2099,10 @@ public enum PocketNews: Sendable {
         fail(id, "err.noSpace")
     }
 
-    /// A film that came while the app was not running is finished before anybody decides that there is nothing to open.
-    /// Asks nobody, so it works without a network too.
+    /// Finishes what came while the app was not running; until it is asked, the system does not say that it has anything.
+    /// Asks no server, so it works without a network too.
     public func takeIn() async {
-        guard !retired, !store.opens, store.titles.contains(where: { $0.state == .loading || $0.state == .checking }) else { return }
+        guard !retired, store.titles.contains(where: { $0.state == .loading || $0.state == .checking }) else { return }
         // Being asked what it carries, the system hands over what it has finished, a moment after it answers.
         _ = await carrier.carried()
         for _ in 0..<10 where !store.titles.contains(where: { $0.state == .checking }) { try? await Task.sleep(for: .milliseconds(50)) }

@@ -64,9 +64,9 @@ function GeneralSection({ bridge, state }: { bridge: ShellBridge; state: ShellSt
           onChange={(event) => void store({ ...prefs, openAtLogin: event.target.checked })}/><span/></span>
       </SettingControl>
       {loginNote && <p className={`shell-probe ${loginItem === "unsupported" ? "" : "bad"}`}><TriangleAlert/><span>{loginNote}</span></p>}
-      <SettingControl title={t("desktop.checkUpdates")} text={t("desktop.checkUpdatesText")}>
+      {state.app.updates !== false && <SettingControl title={t("desktop.checkUpdates")} text={t("desktop.checkUpdatesText")}>
         <span className="switch"><input type="checkbox" checked={prefs.checkUpdates} onChange={(event) => void store({ ...prefs, checkUpdates: event.target.checked })}/><span/></span>
-      </SettingControl>
+      </SettingControl>}
     </div>
   </section>;
 }

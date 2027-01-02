@@ -283,11 +283,14 @@ public struct AppState: Equatable, Sendable {
     public var prefs: AppPrefs
     public var loginItem: LoginItemStatus
     public var update: AppUpdate?
+    /// Whether the app looks for its own new versions.
+    public var updates: Bool
 
-    public init(prefs: AppPrefs, loginItem: LoginItemStatus, update: AppUpdate?) {
+    public init(prefs: AppPrefs, loginItem: LoginItemStatus, update: AppUpdate?, updates: Bool = false) {
         self.prefs = prefs
         self.loginItem = loginItem
         self.update = update
+        self.updates = updates
     }
 }
 
@@ -297,12 +300,14 @@ extension AppState: Encodable {
         try container.encode(prefs, forKey: .prefs)
         try container.encode(loginItem, forKey: .loginItem)
         try container.encodeOptional(update, forKey: .update)
+        try container.encode(updates, forKey: .updates)
     }
 
     private enum CodingKeys: String, CodingKey {
         case prefs
         case loginItem
         case update
+        case updates
     }
 }
 

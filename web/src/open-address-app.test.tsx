@@ -1125,7 +1125,8 @@ describe("the sidebar without a server", () => {
     expect(labels()).toEqual([
       en["nav.home"], en["nav.library"], en["nav.resume"], en["nav.favorites"], en["nav.lists"], en["nav.downloads"],
     ]);
-    expect(host.querySelector(".topbar-search")).toBeNull();
+    expect(host.querySelector(".topbar-search")).not.toBeNull();
+    expect(host.querySelector(".topbar .online")?.textContent?.trim()).toBe(en["tv.offlineTitle"]);
     await act(async () => { host.querySelector<HTMLButtonElement>(".account-trigger")!.click(); });
     await flush();
     expect([...document.querySelectorAll<HTMLButtonElement>('.account-menu [role="menuitem"]')]

@@ -114,7 +114,8 @@ public protocol Choices {
     /// What is in this device for the account that was here last; nothing when there is nothing to play.
     private func pocketSession(_ client: Client) async -> Session? {
         guard let account = choices["pocket"], let keeper = keeper(client, account) else { return nil }
-        await keeper.takeIn()
+        // Only a device with nothing else to open waits for what came while the app was not running.
+        if keeper.store.opens { Task { await keeper.takeIn() } } else { await keeper.takeIn() }
         guard keeper.store.opens else { return nil }
         let saved = keeper.store.read("account")
         var fields = saved.fields ?? [:]

@@ -104,6 +104,8 @@ export interface AppPrefs {
 export interface AppState {
   prefs: AppPrefs;
   loginItem: LoginItemStatus;
+  /** False in an app that does not look for its own new versions. */
+  updates?: boolean;
   /** The newest release when it is newer than this app, else null. */
   update: { version: string; url: string } | null;
 }

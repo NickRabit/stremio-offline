@@ -981,6 +981,44 @@ import XCTest
         }
     }
 
+    func testAFilmThatCameWhileTheAppWasClosedJoinsTheOthersWithoutTheServer() async throws {
+        final class Finished: PocketCarrier {
+            var told: ((String, PocketNews) -> Void)?
+            var came = ""
+            func carry(_ id: String, _ request: URLRequest, resume: Bool) {}
+            func stop(_ id: String) {}
+            func carried() async -> [String: Bool] {
+                let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+                try? Data(count: 10).write(to: file)
+                Task { @MainActor in told?(came, .arrived(file, status: 200, length: 10)) }
+                return [:]
+            }
+        }
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = PocketStore(folder, server: base, account: "1"), carrier = Finished()
+        store.write("account", ["id": "1", "username": "Ada"])
+        var here = PocketTitle(path: "Films/Sintel.mp4", addedAt: "2026-01-01T00:00:00.000Z")
+        here.state = .ready
+        _ = try store.prepare(here.id)
+        try Data([1]).write(to: store.file(here))
+        store.put(here)
+        var coming = PocketTitle(path: "Films/Spring.mp4", addedAt: "2026-01-02T00:00:00.000Z")
+        coming.state = .loading
+        store.put(coming)
+        carrier.came = coming.id
+        let made = Entrance(store: self.store, choices: MemoryChoices(["server": base, "pocket": "1"]), language: "en", pockets: { client, account in
+            PocketKeeper(client, PocketStore(folder, server: client.address.base, account: account),
+                         carrier: carrier, look: { _ in PocketLook(playable: true, duration: 100, texts: []) }, room: { 0 })
+        }) { [self] address in Client(address, transport: server, store: self.store) }
+        saved("a")
+
+        made.network(isThere: false)
+        await made.open()
+        guard case .inside(let pocket) = made.place else { return XCTFail("did not open the device") }
+        await until("the film is ready") { pocket.keeper?.store.title(coming.id)?.state == .ready }
+    }
+
     func testTheFirstArrivedPlaceIsNotAMovementAndThePersonsMovementWinsOnReturn() async throws {
         final class Idle: PocketCarrier {
             var told: ((String, PocketNews) -> Void)?
