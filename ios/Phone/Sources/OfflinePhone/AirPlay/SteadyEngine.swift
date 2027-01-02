@@ -180,7 +180,8 @@ public final class SteadyEngine: Engine {
     }
 
     public var place: Double? { inner.place }
-    public var isReady: Bool { inner.isReady }
+    /// A film that another one is about to replace does not count.
+    public var isReady: Bool { !replaced && inner.isReady }
     public var realSpeed: Double { inner.realSpeed }
 
     private func heard(_ event: EngineEvent) {
