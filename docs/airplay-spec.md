@@ -174,15 +174,21 @@ every browser on an iPhone or iPad. It takes the same film from the player and g
   has it (seen on an iPhone with an HDR film and subtitles). So a film that plays during the choice and then stands for
   8 seconds, with at least 5 seconds of it taken from the server, is sent again with `ordinaryPicture`. Any other film
   gets 20 seconds and one more try.
+- WebKit may stay silent even about a television that plays: seen with a plain MP4 on an iPhone. The server therefore says
+  in the status of the playback whether Apple's player outside a phone, tablet or computer reads it (`television`). After
+  four seconds of that, with the film still moving, the page turns into the remote and keeps the place the film is at. It
+  then cannot tell when such a television goes away.
 - WebKit does not name the television. What one refuses counts for all of them in this browser, for a day.
 - A page cannot end AirPlay. On an iPhone or iPad **Continue here** therefore first offers Apple's list, where the device
-  has to be picked, and goes on by itself once the television is left. A second press goes back at once, and the sound
+  has to be picked, and goes on by itself once the television is left. It does so whenever the list was opened, because
+  the sound may have gone to a speaker, which nobody tells the page. A second press goes back at once, and the sound
   may then stay on the television. A Mac needs none of it: there only this film goes to the television.
 - The server logs every player that reads such a film (`A player reads the film sent over AirPlay`), so the log tells
   whether the television came for it at all.
 - The button is missing at `localhost`: the television would look for the server in itself.
 
-No real television has played a film this way yet. What a HomePod does here is not known.
+An Apple TV played an HDR film with subtitles wanted (in ordinary colours) and a plain MP4 this way on 2027-01-02. Whether
+the subtitles were seen on it is not confirmed. What a HomePod does here is not known.
 
 ## Not done yet
 
