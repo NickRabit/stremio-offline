@@ -95,6 +95,8 @@ The web says what the bars should show through the message handler `stremioOffli
 The app opens a page with `?open=…` when the web starts and with the event `stremio-offline-open` when it
 runs. `web/src/open-address.ts` lists the addresses. An address can only open a page, never do
 anything on it.
+The page takes the event for a tap of the viewer and adds a step to go Back to, so the app
+sends it only after a tap on its bars or menus.
 
 Known gap: the app sends its session to the saved address without checking first that the server
 there is still the same one, as the web on the Home Screen does too. In a foreign network another
