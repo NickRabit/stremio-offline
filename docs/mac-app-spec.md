@@ -36,14 +36,18 @@ The preview covers steps 1, 2 and 4 of the [order of work](#order-of-work), exce
 - Keeping films from a server elsewhere, and a start with that server switched off: the kept films open and play,
   with moving in 1080p and in 4K HEVC. The position is sent when the server returns.
 - A transfer goes on with the window closed, after a change of server, after the app is killed and after it quits.
-- Full screen, **Reset this Mac**, and the menu locked for a child account.
+- A film that began to come at one address of a server is not asked for again at its other address.
+- A saved file replaces the older one only when it is whole, also when the page is left meanwhile.
+- Full screen, **Reset this Mac**, and everything that leads to another server locked for a child account.
 
 **Decided while building**
 
 | Question | Decision |
 | --- | --- |
-| Name and data | *Stremio Offline Preview* with a data folder of its own, beside the Electron app |
+| Name and data | *Stremio Offline Preview* with a data folder of its own, beside the Electron app, and `Movies/Stremio Offline Preview` for its films, so that a reset of one app never deletes the films of the other |
 | First start | The saved servers of the Electron app are read from its folder and the one it was on opens. Nothing is written there, and accounts and films are not taken over |
+| The lock for a child | It holds until a page says that somebody else is there: closing the window, connecting again or a server that went away does not open it. Quitting the app does, until the page has said who is signed in |
+| **Reset this Mac** with the servers forgotten | Every sign-in and all data of the web pages go too. Kept films stay, and show again after signing in |
 | Servers behind Cloudflare Access | They open as web pages. Films cannot be kept from them |
 | Signing | Even a build for oneself has to be signed, because the sign-in lies in the keychain |
 
