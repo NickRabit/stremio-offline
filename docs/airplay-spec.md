@@ -2,7 +2,7 @@
 
 The player in the app's pages can hand its film to a television over AirPlay and take it back at the
 same place. It is off until the viewer turns it on in **Settings → Playback**, because it has been
-tried on one Apple TV only.
+tried on one Apple TV, one Samsung television and HomePods only.
 
 ## Two players, one job each
 
@@ -138,13 +138,14 @@ server puts them there.
 - A file the television plays as it is stays that way while no subtitles are shown. Choosing some prepares the film again
   at the same place.
 - HDR has to be announced in such a list, and Apple's player then refuses it on a screen without HDR. An Apple TV says
-  nothing of it: the phone only sees that the film never starts to move. After 8 seconds (15 while it is not ready and has not taken 5 seconds of the film) the
-  app asks the server to start again with `ordinaryPicture`: 1080p H.264 with its colours converted, which can have
-  subtitles. The television is remembered for a day, when it refuses again for 30 days, and the refused list is never offered to it again, because
-  a second try made the Apple TV let go of AirPlay. With subtitles off the film goes in HDR, as the list of the picture
-  alone. That list is also used when the server cannot convert: it needs FFmpeg 9 and does not do it on full VAAPI.
-  No way is known to show subtitles over the HDR picture itself on such a screen. A progressive MP4 with its own text
-  track might, which nobody has tried; a real SDR variant beside the HDR one would save the wait, for two conversions.
+  nothing of it: the phone only sees that the film never starts to move. After 8 seconds (15 while it is not ready and
+  fewer than 5 seconds of the film were taken from the server) the app asks the server to start again with
+  `ordinaryPicture`: 1080p H.264 with its colours converted, which can have subtitles. The television is remembered
+  for a day, and for 30 days once it refuses again. Until then the refused list is not offered to it, because a second
+  try made the Apple TV let go of AirPlay. With subtitles off the film goes in HDR, as the list of the picture alone.
+  That list is also used when the server cannot convert: it needs FFmpeg 9 and does not do it on full VAAPI. No way is
+  known to show subtitles over the HDR picture itself on such a screen. A progressive MP4 with its own text track
+  might, which nobody has tried; a real SDR variant beside the HDR one would save the wait, for two conversions.
 - FFmpeg reports the progress of the slowest output, here a subtitle with few lines, and its own brake follows it too.
   The server therefore counts the picture itself, brakes such a run instead of FFmpeg and keeps it about 120 seconds
   ahead. It never stops one with a growing list for good: Apple's player takes a list that has not grown for a while as

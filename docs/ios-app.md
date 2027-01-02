@@ -171,7 +171,7 @@ Saving into the device works as before.
 ## Playing on a television
 
 The app can send a film to an Apple TV or another television with AirPlay. This is new and has been tried on
-one Apple TV only, so it is off at first.
+one Apple TV, one Samsung television and HomePods, so it is off at first.
 
 1. Turn on **Settings → Playback → AirPlay to a television (trial)**.
 2. Start a film and tap the television in the bar of the player. If you also use our app on a
@@ -185,11 +185,12 @@ film back to the phone at the same place.
   itself, with the sound in the speaker.
 - A film saved in the device plays without the server. It brings along the subtitles that are inside it.
 - A film from the server brings its subtitles too, also those of addons. Subtitles that are pictures, as on a Blu-ray,
-  stay behind, and an HDR film shows none on a television without HDR. The television has to reach the server.
+  stay behind. On a television without HDR, an HDR film with subtitles comes in ordinary colours and at most 1080p, if
+  your server can convert it. The television has to reach the server.
 - Protected films, live television and watching together stay in the phone.
 - The next episode doesn't start by itself.
 
-If you have our app on the television, **Play on TV** there is the better way. It has the subtitles and the next episode.
+If you have our app on the television, **Play on TV** there is the better way. It has every kind of subtitles and the next episode.
 
 ## Watching without the server
 

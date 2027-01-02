@@ -2882,13 +2882,18 @@ test("the list of a stream with subtitles never stands still, though nobody fetc
 
 test("subtitles one failed run went without are tried again by the next", { timeout: 20_000, skip: FAKE_FFMPEG_SKIP }, async (t) => {
   const { manager, session } = await steadyFfmpeg(t, 20);
+  const next = async (at: number) => {
+    const before = session.process;
+    await manager.spawnAt(session, at);
+    await manager.killChild(before);
+  };
   session.texts.withoutEmbedded = true;
   session.texts.broke = 1;
-  await manager.spawnAt(session, 10);
+  await next(10);
   assert.equal(session.texts.withoutEmbedded, false);
   assert.equal(session.texts.broke, 0);
   Object.assign(session.texts, { withoutEmbedded: true, broke: 2 });
-  await manager.spawnAt(session, 20);
+  await next(20);
   assert.equal(session.texts.withoutEmbedded, true);
 });
 
