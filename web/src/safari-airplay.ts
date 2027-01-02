@@ -1,3 +1,4 @@
+import { isAppleMobile } from "./capabilities";
 import { insideApp } from "./embedded";
 import type { Capabilities, PlaybackSession } from "./types";
 
@@ -26,6 +27,9 @@ export function safariAirPlay(host = typeof window === "undefined" ? "" : window
     && typeof (HTMLVideoElement.prototype as AirPlayVideo).webkitShowPlaybackTargetPicker === "function"
     && !OWN_MACHINE.test(host);
 }
+
+/** An iPhone or iPad, where the television chosen in the list takes the sound of the whole device. */
+export const onTouchApple = (): boolean => typeof navigator !== "undefined" && isAppleMobile(navigator.userAgent, navigator.maxTouchPoints);
 
 /** What a television plays, whatever this browser can do itself. */
 export const TELEVISION_CAPABILITIES: Partial<Capabilities> & Record<string, unknown> = {

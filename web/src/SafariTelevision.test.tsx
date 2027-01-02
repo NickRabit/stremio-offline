@@ -87,13 +87,16 @@ test("the film plays here aloud while the television is chosen and starts there 
   expect(says("Playing on the television")).toBe(true);
 });
 
+/** The film moves here and nothing was chosen. */
+const moves = async (seconds: number) => { for (let n = 0; n < seconds; n += 1) { if (!standing) place += 1; await act(async () => { await vi.advanceTimersByTimeAsync(1000); }); } };
+
 test("nobody chose a television, so the film behind the list stops", async () => {
   await open();
   await click("Choose a television");
   pauses.mockClear();
-  await act(async () => { await vi.advanceTimersByTimeAsync(59_000); });
+  await moves(59);
   expect(pauses).not.toHaveBeenCalled();
-  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+  await moves(3);
   expect(pauses).toHaveBeenCalled();
 });
 
@@ -215,7 +218,7 @@ test("a television lost while another sound is prepared lets the film play here 
   await television(false);
   await loaded();
   expect(says("Playing on the television")).toBe(false);
-  await pass(10_000);
+  await moves(10);
   expect(standing).toBe(true);
   expect(onPlace).toHaveBeenLastCalledWith(100, true);
   expect(buttons("Choose a television")).toHaveLength(1);
@@ -336,4 +339,80 @@ test("the keys of the phone and of the television's remote reach the film on the
   expect(standing).toBe(false);
   act(() => keys.current!.seek(500));
   expect(place).toBe(500);
+});
+
+const wantsText = () => film({ texts: { ...film().texts!, wanted: "embedded:0" } });
+
+test("a television that stays black without a word gets the film in ordinary colours, and so does the next film", async () => {
+  film2hdr();
+  await open(wantsText());
+  await click("Choose a television");
+  await moves(2);
+  await pass(4000);
+  expect(says("up to ten seconds")).toBe(true);
+  await pass(6000);
+  expect(asked().at(-1)).toMatchObject({ ordinaryPicture: true, time: 100 });
+  await loaded();
+  expect(standing).toBe(false);
+  await television();
+  expect(says("Playing on the television")).toBe(true);
+  act(() => root!.unmount());
+  wireless = false;
+  await open(wantsText());
+  expect(asked().at(-1)).toMatchObject({ ordinaryPicture: true });
+});
+
+test("a film that stands because the server has not sent it was refused by nobody", async () => {
+  film2hdr();
+  fetched = 1;
+  await open(wantsText());
+  await click("Choose a television");
+  await pass(30_000);
+  expect(start).toHaveBeenCalledTimes(1);
+});
+
+test("a television that takes no form of the film is said to have failed", async () => {
+  await open();
+  await click("Choose a television");
+  await pass(25_000);
+  expect(start).toHaveBeenCalledTimes(2);
+  await loaded();
+  await pass(25_000);
+  expect(says("did not take the film")).toBe(true);
+});
+
+const onPhone = () => vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X)");
+
+test("an iPhone offers the list to bring the sound back, and goes on once the television is left", async () => {
+  onPhone();
+  const { onDone } = await open();
+  await television();
+  await click("Continue here");
+  expect(onDone).not.toHaveBeenCalled();
+  expect(standing).toBe(true);
+  expect(says("Pick this device in the list")).toBe(true);
+  await click("Bring the sound back here");
+  expect(picker).toHaveBeenCalledOnce();
+  await television(false);
+  expect(onDone).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ position: 100, playing: true }));
+});
+
+test("the way back asks for the list also from a black television, and a second press leaves at once", async () => {
+  onPhone();
+  const { onDone } = await open();
+  await click("Choose a television");
+  await pass(4000);
+  await click("Continue here");
+  expect(onDone).not.toHaveBeenCalled();
+  await click("Continue here");
+  expect(onDone).toHaveBeenCalledOnce();
+});
+
+test("an iPhone where no television was chosen goes back at once", async () => {
+  onPhone();
+  const { onDone } = await open();
+  await click("Choose a television");
+  await moves(4);
+  await click("Continue here");
+  expect(onDone).toHaveBeenCalledOnce();
 });

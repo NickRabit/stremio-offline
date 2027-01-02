@@ -8,7 +8,7 @@ import { useDialogFocus } from "./dialog-focus";
 import { mediaSession } from "./player-media-session";
 import { useDialogViewport } from "./dialog-viewport";
 import { t } from "./i18n";
-import { Standing, withoutTexts, type AirPlayVideo, type TelevisionSession } from "./safari-airplay";
+import { onTouchApple, Standing, withoutTexts, type AirPlayVideo, type TelevisionSession } from "./safari-airplay";
 import type { Track } from "./types";
 
 /** A television without HDR says nothing when it refuses an HDR film with subtitles. It only never starts. */
@@ -26,9 +26,15 @@ const HANDING_S = 6;
 /** A television that goes away may say it paused first. */
 const GOING_MS = 3000;
 const SEEK_PAUSE_MS = 500;
-/** The browser does not name the television, so this is known until the page is left. */
-let withoutHdr = false;
-export const forgetTelevision = () => { withoutHdr = false; };
+/** The film stands here this long once a television has been chosen and not yet said anything. */
+const WAITS_S = 2;
+/** A television that takes any film may need this long to begin. */
+const BEGINS_S = 20;
+/** The browser does not name the television, so what one refused counts for all of them, for a day. */
+const REFUSED_KEY = "stremio-offline:airplay-without-hdr", REFUSED_FOR_MS = 24 * 60 * 60_000;
+const withoutHdr = () => { try { return Date.now() - Number(localStorage.getItem(REFUSED_KEY) ?? 0) < REFUSED_FOR_MS; } catch { return false; } };
+const rememberRefusal = () => { try { localStorage.setItem(REFUSED_KEY, String(Date.now())); } catch { /* It is only asked again. */ } };
+export const forgetTelevision = () => { try { localStorage.removeItem(REFUSED_KEY); } catch { /* Nothing was kept. */ } };
 
 const clock = (seconds: number) => {
   const all = Math.max(0, Math.floor(seconds)), part = (value: number) => String(value).padStart(2, "0");
@@ -50,13 +56,14 @@ export function SafariTelevision({ film, sounds, soundLabel, controlsRef, onPlac
 }) {
   const overlay = useRef<HTMLDivElement>(null);
   const videoRef = useRef<AirPlayVideo>(null);
-  const [stage, setStage] = useState<"preparing" | "choosing" | "playing" | "failed">("preparing");
+  const [stage, setStage] = useState<"preparing" | "choosing" | "playing" | "failed" | "returning">("preparing");
   const [session, setSession] = useState<TelevisionSession | null>(null);
   const [wish, setWish] = useState<Wish>({ at: film.position, sound: film.sound, wanted: film.texts?.wanted ?? null, ordinary: false });
   const [meant, setMeant] = useState(true);
   const [place, setPlace] = useState(film.position);
   const [dragged, setDragged] = useState<number | null>(null);
   const [lacking, setLacking] = useState(false);
+  const [waits, setWaits] = useState(false);
 
   const now = useRef({ stage, session, wish, meant, place });
   now.current = { stage, session, wish, meant, place };
@@ -149,7 +156,7 @@ export function SafariTelevision({ film, sounds, soundLabel, controlsRef, onPlac
   };
 
   /** An HDR film together with subtitles is refused by every screen without HDR, this one included. */
-  const ordinaryFor = (wanted: string | null) => wanted !== null && (withoutHdr || !window.matchMedia?.("(dynamic-range: high)").matches);
+  const ordinaryFor = (wanted: string | null) => wanted !== null && (withoutHdr() || !window.matchMedia?.("(dynamic-range: high)").matches);
 
   const showText = () => {
     const video = videoRef.current, held = now.current.session;
@@ -182,6 +189,7 @@ export function SafariTelevision({ film, sounds, soundLabel, controlsRef, onPlac
     else if (linked.current) {
       pass("preparing");
       handingUntil.current = Date.now() + HANDING_S * 1000;
+      standing.current.forget();
       play();
     } else pass("choosing");
   };
@@ -204,6 +212,7 @@ export function SafariTelevision({ film, sounds, soundLabel, controlsRef, onPlac
   const wirelessChanged = () => {
     if (done.current) return;
     step(`wireless ${wireless()}`);
+    if (now.current.stage === "returning") { if (!wireless()) { linked.current = false; finish(); } return; }
     if (wireless()) { taken(); return; }
     if (now.current.stage !== "playing" || !ready.current) return;
     step("television gone");
@@ -214,13 +223,19 @@ export function SafariTelevision({ film, sounds, soundLabel, controlsRef, onPlac
     pass("choosing");
   };
 
+  /** A television was chosen, the film no longer moves here, and WebKit has not said that the television has it. */
+  const waiting = () => {
+    const video = videoRef.current;
+    return handingUntil.current !== null && Boolean(video) && !video!.paused && standing.current.seconds(video!.currentTime, Date.now()) >= WAITS_S;
+  };
+
   const refused = (why: string) => {
     const { wish: asked, session: held } = now.current;
     const at = now.current.place;
     step(why);
     const hdr = Boolean(held?.playing?.hdr) && !moved.current;
     if (hdr && !asked.ordinary && !asked.bare && asked.wanted !== null) {
-      withoutHdr = true;
+      rememberRefusal();
       void prepare({ ...asked, at, ordinary: held?.ordinaryPicture === true, bare: held?.ordinaryPicture !== true });
     } else if (hdr && !asked.ordinary && held?.ordinaryPicture) void prepare({ ...asked, at, ordinary: true });
     else if (again.current < 1) { again.current += 1; void prepare({ ...asked, at }); }
@@ -234,6 +249,7 @@ export function SafariTelevision({ film, sounds, soundLabel, controlsRef, onPlac
       // WebKit hands over only the film it takes for the one playing, and a film without a sound is never that one.
       intend(true);
       handingUntil.current = Date.now() + CHOOSING_S * 1000;
+      standing.current.forget();
       play();
     }
     step("list");
@@ -312,6 +328,18 @@ export function SafariTelevision({ film, sounds, soundLabel, controlsRef, onPlac
 
   const finish = (ended = false) => {
     if (done.current) return;
+    // A page cannot take the sound of an iPhone back. Only the list can, and it needs this film for it.
+    if (!ended && onTouchApple() && now.current.stage !== "returning" && (linked.current || wireless() || waiting())) {
+      step(`returning ${Math.round(videoRef.current?.currentTime ?? 0)}${wireless() ? " wireless" : ""}`);
+      turn.current += 1;
+      clearTimeout(seeking.current);
+      seeking.current = undefined;
+      handingUntil.current = null;
+      pass("returning");
+      videoRef.current?.pause();
+      tell();
+      return;
+    }
     done.current = true;
     turn.current += 1;
     clearTimeout(seeking.current);
@@ -356,14 +384,31 @@ export function SafariTelevision({ film, sounds, soundLabel, controlsRef, onPlac
       const id = now.current.session?.id;
       if (id) void api.pingPlayback(id, { paused: !now.current.meant }).catch(() => undefined);
     }, 30_000);
+    /** An Apple TV refuses an HDR film with subtitles without a word: its screen stays black and the film stands here. */
+    const unheard = (held: TelevisionSession, element: AirPlayVideo) => {
+      const hdr = Boolean(held.playing?.hdr) && !now.current.wish.ordinary;
+      if (standing.current.seconds(element.currentTime, Date.now()) < (hdr ? REFUSED_AFTER_S : BEGINS_S)) return;
+      const mine = turn.current;
+      asking.current = true;
+      void api.playbackStatus(held.id).then(({ fetched }) => {
+        if (mine !== turn.current || done.current || now.current.stage === "playing" || !waiting()) return;
+        if (fetched !== undefined && fetched < TOOK_S) return;
+        linked.current = true;
+        refused("not begun");
+      }).catch(() => undefined).finally(() => { asking.current = false; });
+    };
     const look = setInterval(() => {
       const { stage: at, session: held, meant: plays } = now.current, element = videoRef.current;
-      if (!element || !held || !ready.current) return;
+      if (!element || !held || !ready.current) { setWaits(false); return; }
+      const silent = at !== "playing" && waiting();
+      setWaits(silent);
+      if (silent) { if (!asking.current) unheard(held, element); return; }
       if (handingUntil.current !== null && at !== "playing" && Date.now() > handingUntil.current) {
         handingUntil.current = null;
         element.pause();
         if (at === "preparing") { linked.current = false; step("television gone"); onPlace(now.current.place, true); pass("choosing"); }
       }
+      if (at !== "playing" && handingUntil.current !== null) return;
       if (at !== "playing" || !plays || seeking.current !== undefined) { standing.current.forget(); return; }
       if (from.current !== null && element.currentTime > from.current + 1) moved.current = true;
       const stood = standing.current.seconds(element.currentTime, Date.now());
@@ -413,7 +458,7 @@ export function SafariTelevision({ film, sounds, soundLabel, controlsRef, onPlac
             // A conversion that broke off looks like the end.
             if (film.duration - now.current.place > 30) refused("short end"); else finish(true);
           }}
-          onError={() => { if (attached.current) refused("error"); }}/>
+          onError={() => { if (attached.current && now.current.stage !== "returning") refused(`error ${videoRef.current?.error?.code ?? ""}`); }}/>
         {stage === "preparing" && <p className="identify-hint" role="status">{t("airplay.preparing")}</p>}
         {stage === "failed" && <>
           <p className="login-error" role="alert">{t("airplay.failed")}</p>
@@ -421,7 +466,11 @@ export function SafariTelevision({ film, sounds, soundLabel, controlsRef, onPlac
         </>}
         {stage === "choosing" && <>
           <button type="button" className="primary safari-tv-pick" onClick={pick}><Airplay/> {t("airplay.choose")}</button>
-          <p className="identify-hint">{t("airplay.browserHint")}</p>
+          <p className="identify-hint" role="status">{t(waits ? "airplay.connectingHint" : "airplay.browserHint")}</p>
+        </>}
+        {stage === "returning" && <>
+          <p className="safari-tv-says" role="status">{t("airplay.soundStays")}</p>
+          <button type="button" className="primary safari-tv-pick" onClick={() => { step("list"); videoRef.current?.webkitShowPlaybackTargetPicker?.(); }}><Airplay/> {t("airplay.bringBack")}</button>
         </>}
         {stage === "playing" && <>
           <p className="safari-tv-says" role="status">{t("airplay.onTv")}</p>

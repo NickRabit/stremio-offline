@@ -4123,6 +4123,7 @@ export const en = {
   "airplay.noSubtitles": "The chosen subtitles cannot get to the television this way.",
   "airplay.ordinary": "This television takes no HDR with subtitles, so the film is sent in ordinary colours and at most 1080p. Without subtitles it goes in HDR.",
   "airplay.soundStays": "The sound still goes to the television. Pick this device in the list to bring it back.",
+  "airplay.bringBack": "Bring the sound back here",
   "airplay.failed": "The television did not take the film. It may not reach the server, or it cannot play this format.",
   "airplay.preparing": "Preparing the film for the television…",
   "airplay.browserHint": "The film starts on the television by itself. Keep this page open, it works as the remote.",

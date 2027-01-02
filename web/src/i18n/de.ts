@@ -4062,6 +4062,7 @@ export const de: Catalog = {
   "airplay.noSubtitles": "Die gewählten Untertitel kommen auf diesem Weg nicht auf den Fernseher.",
   "airplay.ordinary": "Dieser Fernseher nimmt kein HDR mit Untertiteln an. Der Film kommt deshalb in normalen Farben und höchstens in 1080p. Ohne Untertitel läuft er in HDR.",
   "airplay.soundStays": "Der Ton geht noch an den Fernseher. Wähle in der Liste dieses Gerät, um ihn zurückzuholen.",
+  "airplay.bringBack": "Ton zurückholen",
   "airplay.failed": "Der Fernseher hat den Film nicht angenommen. Vielleicht erreicht er den Server nicht oder kann dieses Format nicht abspielen.",
   "airplay.preparing": "Der Film wird für den Fernseher vorbereitet…",
   "airplay.browserHint": "Der Film startet auf dem Fernseher von selbst. Lass diese Seite offen, sie dient als Fernbedienung.",

@@ -4132,6 +4132,7 @@ export const cs: Catalog = {
   "airplay.noSubtitles": "Vybrané titulky se tudy na televizi nedostanou.",
   "airplay.ordinary": "Tahle televize neumí HDR s titulky, proto jde film v běžných barvách a nejvýš v 1080p. Bez titulků se pošle v HDR.",
   "airplay.soundStays": "Zvuk jde pořád do televize. Vrátíte ho tím, že v seznamu vyberete tohle zařízení.",
+  "airplay.bringBack": "Vrátit zvuk sem",
   "airplay.failed": "Televize film nepřijala. Možná se nedostane k serveru, nebo tenhle formát neumí.",
   "airplay.preparing": "Připravuji film pro televizi…",
   "airplay.browserHint": "Film se na televizi spustí sám. Tuhle stránku nechte otevřenou, slouží jako ovladač.",

@@ -6,6 +6,7 @@ import { log } from "./logger.js";
 interface Grant {
   playbackId: string; owner: ResourceOwner; resourceId: string; token: string; expiresAt: number;
   live?: () => boolean;
+  readers?: Set<string>;
 }
 
 export class AirPlayAccess {
@@ -70,6 +71,15 @@ export class AirPlayAccess {
       this.grants.delete(grant.token);
       if (this.sessions.get(grant.playbackId) === grant.token) this.sessions.delete(grant.playbackId);
     }
+  }
+
+  /** Names each player that reads the film once, so that the log tells whether a television came at all. */
+  read(playbackId: string, agent: string | undefined) {
+    const grant = this.grants.get(this.sessions.get(playbackId) ?? "");
+    const reader = (agent ?? "unknown").slice(0, 120);
+    if (!grant || (grant.readers?.size ?? 0) >= 6 || grant.readers?.has(reader)) return;
+    (grant.readers ??= new Set()).add(reader);
+    log("INFO", "A player reads the film sent over AirPlay", { playback: playbackId, agent: reader });
   }
 
   url(playbackId: string, url: string): string {

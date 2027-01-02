@@ -121,3 +121,15 @@ test("keep shares a live TV addon grant and only addon grants count as cross-ori
   advance(12 * 60 * 60_000);
   assert.equal(access.isAddonGrant(replaced), false);
 });
+
+test("each player that reads the film is named in the log once, without the token", async (t) => {
+  const { access, token } = fixture(), lines: string[] = [];
+  t.mock.method(process.stdout, "write", (text: string | Uint8Array) => { lines.push(String(text)); return true; });
+  for (const agent of ["Phone", "Television", "Phone", undefined]) access.read("playback-1", agent);
+  access.read("playback-2", "Stranger");
+  await flushLog();
+  t.mock.restoreAll();
+  const named = lines.join("").split("\n").filter((line) => line.includes("A player reads the film"));
+  assert.deepEqual(named.map((line) => /"agent":"(\w+)"/.exec(line)?.[1]), ["Phone", "Television", "unknown"]);
+  assert.ok(!named.join("").includes(token!));
+});

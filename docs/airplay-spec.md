@@ -170,10 +170,19 @@ every browser on an iPhone or iPad. It takes the same film from the player and g
   for one played as it is.
 - WebKit opens the film in the computer first, and a screen without HDR refuses the list with subtitles there already.
   Such a computer asks for `ordinaryPicture` at once. It gets it even for a television with HDR.
-- WebKit does not name the television. What it refuses is remembered until the page is left.
+- A refusal is silent here too. The Apple TV stays black, the film stands in the phone, and WebKit never says that a television
+  has it (seen on an iPhone with an HDR film and subtitles). So a film that plays during the choice and then stands for
+  8 seconds, with at least 5 seconds of it taken from the server, is sent again with `ordinaryPicture`. Any other film
+  gets 20 seconds and one more try.
+- WebKit does not name the television. What one refuses counts for all of them in this browser, for a day.
+- A page cannot end AirPlay. On an iPhone or iPad **Continue here** therefore first offers Apple's list, where the device
+  has to be picked, and goes on by itself once the television is left. A second press goes back at once, and the sound
+  may then stay on the television. A Mac needs none of it: there only this film goes to the television.
+- The server logs every player that reads such a film (`A player reads the film sent over AirPlay`), so the log tells
+  whether the television came for it at all.
 - The button is missing at `localhost`: the television would look for the server in itself.
 
-Nobody has tried it on a real television yet. What a HomePod does here is not known.
+No real television has played a film this way yet. What a HomePod does here is not known.
 
 ## Not done yet
 
