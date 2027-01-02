@@ -69,7 +69,13 @@ final class Shell {
         let here = data.appending(path: "connection.json").path(percentEncoded: false)
         if FileManager.default.fileExists(atPath: here) { return (try? ProfileStore.read(data)) ?? ProfileStore() }
         guard let before = Parts.desktopData, let saved = try? ProfileStore.read(before), !saved.profiles.isEmpty else { return ProfileStore() }
-        let found = ProfileStore(profiles: saved.profiles)
+        // The one it was on opens at once. Somebody who ran the server on this Mac there decides here anew: this app has data of its own.
+        let chosen: String? = switch Startup.read(before) {
+        case .profile(let id): id
+        case .local: nil
+        case nil: saved.selectedProfileId
+        }
+        let found = ProfileStore(profiles: saved.profiles, selectedProfileId: saved.profiles.first { $0.id == chosen }?.id)
         try? found.write(data)
         return found
     }
