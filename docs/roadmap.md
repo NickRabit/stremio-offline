@@ -25,12 +25,12 @@ Simkl was declined on 2026-12-19.
 
 | State | Item | What remains |
 | --- | --- | --- |
-| In progress | iPhone and iPad app | The app and its library in the device are in the source since 0.9.21 and were tried on one iPhone. The pages stay those of the web inside the app; the player and the library in the device are native. Left: the [proofs of offline](ios-app-spec.md#how-offline-is-proven) on a real iPad and with long downloads. The next episodes of a show come by themselves since 0.9.22, whole lists since 0.9.23, Favourites and Continue watching and a choice for a trip since 0.9.30. The app changes between the server and the device by itself since 0.9.50, and Favourites and Lists open without the server since 0.9.51. A film can be asked for there without the server since 0.9.52. [Specification](ios-app-spec.md), [guide](ios-app.md). |
+| In progress | [iPhone and iPad playback](#playback-on-iphone-ipad-and-apple-tv) | The app has a native offline library and a web player. Since 0.9.76 it can prepare supported MKV files on the device. Since 0.9.79 it syncs offline catalogue stars, list membership and linked resume positions with the app account. Verify [offline use](ios-app-spec.md#how-offline-is-proven) on an iPad and long downloads. A native video surface is proposed. [Guide](ios-app.md). |
 | In progress | [One title detail](#one-title-detail) | The own library shows the catalogue's episode data since 0.9.2, titles of Jellyfin, Emby and Plex have a status since 0.9.3, shared watched marks since 0.9.10 and episode ratings since 0.9.12. Matching and deleting in the own-library detail came in 0.9.17, downloading missing episodes in 0.9.18. |
 | In progress | [Security assurance](#security-assurance-and-release-supply-chain) | The release path is built and used. The threat model is written and the clients and the release path were attacked against it. Left: the same for the server, a scan of the Kotlin code (waits for CodeQL), signed desktop packages. |
 | Waiting | [Styled subtitles on Android TV](#subtitles) | A stable library for our Media3 1.11. Checked on 2026-12-26: 0.6.0 is still a release candidate. |
 | Waiting | [Kodi client](#kodi-client) | A try on the Vero 4K+. Then the desktop builds and its tests on GitHub. |
-| In progress | Apple TV app | Shipped as source in 0.9.13. Left: a player that opens MKV itself (tried on a Mac and promising), HDR and frame-rate switching seen on a real television, a way to install it without Xcode. [Specification](apple-tv-spec.md). |
+| In progress | Apple TV app | The native player now opens supported MKV files. [Measure long playback](#playback-on-iphone-ipad-and-apple-tv), HDR and frame-rate switching on a real television. Installation without Xcode is still open. [Specification](apple-tv-spec.md). |
 | Proposed | [Quality gates](#platform-enforced-quality-gates-and-test-effectiveness), [architecture checks](#architecture-fitness-checks) | Not started. `main` has no required checks and the repository no rulesets. |
 | Proposed | Title detail | An unwatched count on series posters, quality chips, and the poster beside the title on Android TV ([specification](title-detail-poster-spec.md)). |
 | Proposed | [Home rows](#smarter-home-rows) | Jellyfin, Emby and Plex libraries in filter rows, automatic MDBList rows, a one-tap action for a missing next episode. |
@@ -999,6 +999,71 @@ There is no Intel Mac build. Update checks announce a release and open its page;
 they do not install updates. Keep clean-install and upgrade evidence current on
 real systems using [the Windows checklist](testing-windows.md) and the Mac and
 Linux install guides.
+
+### Playback on iPhone, iPad and Apple TV
+
+The [offline library](ios-app.md) arrived in 0.9.21. Automatic downloads followed for
+episodes (0.9.22) and lists (0.9.23). Trip planning arrived in 0.9.30. The app switches offline by itself
+since 0.9.50. Favourites and Lists work offline since 0.9.51, and a film can wait for
+download until the server returns since 0.9.52.
+
+**Playback in 0.9.79.** The phone and tablet still use the controls and video element
+in [Player.tsx](../web/src/Player.tsx). Picture in Picture is already offered when WebKit
+reports support. The [iOS bridge](../ios/App/Pages/WebPage.swift) opens eligible online files
+through [FileRelay](../apple-direct/Sources/OfflineDirect/FileRelay.swift). AetherEngine
+prepares a local HLS stream for that video element. A supported H.264 or HEVC film in MKV
+can therefore play without a server conversion. **Open files on this device** controls
+that feature. It does not select a native player.
+
+Downloads follow a separate path. The server may repack the file and convert audio while
+saving. [PocketScheme](../ios/App/Base/PocketScheme.swift) serves the saved bytes to WebKit
+without the server. Apple TV already uses [RoutedEngine](../apple-core/Sources/OfflineCore/RoutedEngine.swift)
+with AVPlayer and [FileEngine](../apple-direct/Sources/OfflineDirect/FileEngine.swift).
+The change in 0.9.79 limits queued AVPlayer seeks. Its effect on memory during a whole
+film still needs measuring.
+
+**Next, measure the current players.** Use the same files and scenes on a physical iPhone,
+iPad and Apple TV. Record device, OS, build, playback route and reason for any server
+conversion. Keep addresses, cookies and licence data out of reports.
+
+- Compare MP4 with H.264 and AAC, MKV with HEVC HDR and several audio tracks, and an
+  incompatible track that needs server help. Check deep seeks, audio changes, lip sync,
+  HDR and frame-rate switching on the television. Force a stall and a server restart.
+  A paused film must stay paused. Recovery must keep the position and avoid a retry loop.
+- Measure time to first frame, time from seeking to moving video, stalls, dropped frames,
+  energy use and server requests. On Apple TV record memory before playback, during a
+  full film, after rapid seeks and after repeated close and reopen cycles. Check that old
+  players, tasks and buffers are released on both routes.
+
+**Proposed iOS trial.** Leave the current player as the default. Give the trial a separate
+switch. Reuse the Apple engines before considering mpv or a wider SwiftUI rewrite.
+
+1. Start with one downloaded MP4 in airplane mode. Resolve a saved title inside the active
+   account through PocketStore. Keep file paths private. Use the existing progress queue,
+   including disabled history, completion and newer positions from another device.
+   Reconnecting must leave the film playing until the viewer closes it.
+2. Keep the existing controls, gestures and layout. Try a native video surface under them.
+   Route play, pause, seek and track changes through one adapter. Give each play one
+   clock and one writer for progress. Ignore late events after closing or changing films.
+   Compare the controls in portrait, landscape and split view, including large text.
+3. Add ordinary MP4 and HLS streams, then compare FileEngine with the current MKV relay.
+   Keep the server's choice of source, quality, audio processing and conversion. On failure,
+   close the old route before resuming in the existing player. Preserve the selected tracks,
+   subtitle delay, speed, position and pause state. Test an older server and a failed fallback.
+
+**Before expanding the trial**, keep these cases on the current player until each passes.
+
+| Case | What to prove |
+| --- | --- |
+| Styled subtitles | [ASS rendering](../web/src/ass-canvas.ts) reads video frame times. The TV text renderer alone cannot preserve ASS styling. Compare fonts, positioning, animation, HDR colours and timing after a seek. Check embedded and external tracks and language preferences. |
+| Watching together | The [web player](../web/src/Player.tsx) reads readiness, seekable ranges and film time for [party sync](../web/src/party-sync.ts). Avoid running [PartySeat](../apple-core/Sources/OfflineCore/PartySeat.swift) alongside it. Test a host and guest across iOS, web and TV through buffering, reconnect, fallback and the next episode. No duplicate commands or drift after recovery. |
+| Protected sources | Keep the existing proxy and licensed playback path. Verify account restrictions, renewal, expiry, logout and a switch to an ordinary film. Never send a protected source to the whole-file engine or start an unprotected retry. |
+| System controls | Compare Picture in Picture, background audio, lock-screen controls, interruptions and return to fullscreen. Check which subtitles remain visible and whether a guest can accidentally pause the whole party. |
+
+**Decision.** Repeat the same measurements with the trial enabled. Expand only where it
+fixes a reproducible problem or improves playback consistently without losing features.
+Keep the current route elsewhere. Publish the comparison and rollback steps before
+changing defaults. The trial does not change Android TV, Kodi or browser playback.
 
 ### Native Mac app
 
@@ -2263,6 +2328,10 @@ provider boundaries, acceptance criteria and suggested delivery stages.
 - History and favourites remain local and per user. Do not merge household
   activity into the shared remote account's history. The one exception, since
   0.8.76, is an account an administrator picks, whose marks are sent to the server.
+- Verify offline resume with two local accounts on a real Plex or Jellyfin library.
+  Since 0.9.79 the phone updates the app account. It does not replay a live session
+  upstream. Consider provider writes only for the designated account after checking
+  how to detect newer provider activity, revoked access and duplicate delivery.
 - Nothing on the server changes unless an administrator allows it for the
   connection. Since 0.8.74 titles can then be deleted, identified, moved and
   renamed there by accounts with the right to do so. See
