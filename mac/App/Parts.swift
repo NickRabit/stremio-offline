@@ -19,6 +19,15 @@ enum Parts {
         return URL.applicationSupportDirectory.appending(path: "Stremio Offline Preview", directoryHint: .isDirectory)
     }()
 
+    /// The folder of the desktop app. Nothing is ever written there.
+    static var desktopData: URL? {
+        #if DEBUG
+        if let folder = ProcessInfo.processInfo.environment["STREMIO_OFFLINE_DESKTOP"] { return URL(fileURLWithPath: folder, isDirectory: true) }
+        if ProcessInfo.processInfo.environment["STREMIO_OFFLINE_DATA"] != nil { return nil }
+        #endif
+        return URL.applicationSupportDirectory.appending(path: "@stremio-offline/desktop", directoryHint: .isDirectory)
+    }
+
     static var ffmpegLine: String? {
         let text = try? String(contentsOf: ffmpeg.appending(path: "BUILDINFO.txt"), encoding: .utf8)
         return text?.split(separator: "\n", omittingEmptySubsequences: false).first.map { $0.trimmingCharacters(in: .whitespaces) }.flatMap { $0.isEmpty ? nil : $0 }

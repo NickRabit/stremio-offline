@@ -55,13 +55,23 @@ final class Shell {
             app: AppState(prefs: AppPrefs(openAtLogin: false, checkUpdates: prefs.checkUpdates), loginItem: .unsupported, update: nil),
             toast: nil)
         DeskWords.locale = locale.rawValue
-        profiles = (try? ProfileStore.read(data)) ?? ProfileStore()
+        profiles = knownServers()
         settings = LocalSettings.read(data)
         ownership = DownloadFolder.readOwnership(data)
         refreshInitialized()
         readLoginItem()
         local = makeServer()
         Pockets.shared.changed = { [weak self] in self?.push() }
+    }
+
+    /// The servers saved here; at the very first start those of the desktop app, whose folder is only read.
+    private func knownServers() -> ProfileStore {
+        let here = data.appending(path: "connection.json").path(percentEncoded: false)
+        if FileManager.default.fileExists(atPath: here) { return (try? ProfileStore.read(data)) ?? ProfileStore() }
+        guard let before = Parts.desktopData, let saved = try? ProfileStore.read(before), !saved.profiles.isEmpty else { return ProfileStore() }
+        let found = ProfileStore(profiles: saved.profiles)
+        try? found.write(data)
+        return found
     }
 
     // MARK: start, window, end
