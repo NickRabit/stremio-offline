@@ -19,6 +19,11 @@ const back = async () => {
 };
 const level = () => (history.state as { inside?: number } | null)?.inside ?? 0;
 const forward = async () => { await act(async () => { history.forward(); }); await pause(); };
+/** The app's bars lie over the page, so a tap on them reaches it only as this event. */
+const press = async (view: string) => {
+  await act(async () => { window.dispatchEvent(new CustomEvent("stremio-offline-open", { detail: view })); });
+  await pause();
+};
 const inside = () => level() > 0;
 const tap = async (label: string) => {
   const button = [...host.querySelectorAll("button")].find((node) => node.textContent === label)!;
@@ -53,13 +58,20 @@ function Late() {
   return <button data-back={open ? "" : undefined} onClick={() => setOpen((shown) => !shown)}>{open ? "Late up" : "Late"}</button>;
 }
 
-function Shell({ busy = false, signedIn = true, start = "home", counted = true, covered = false, remembers = false, account }: {
-  busy?: boolean; signedIn?: boolean; start?: string; counted?: boolean; covered?: boolean; remembers?: boolean; account?: string;
+function Shell({ busy = false, signedIn = true, start = "home", counted = true, covered = false, remembers = false, bars = false, moved, account }: {
+  busy?: boolean; signedIn?: boolean; start?: string; counted?: boolean; covered?: boolean; remembers?: boolean; bars?: boolean; moved?: string; account?: string;
 }) {
   const [view, setView] = useState(start);
   const [path, setPath] = useState<string[]>([]);
   const [open, setOpen] = useState(false);
   const [menu, setMenu] = useState(false);
+  useEffect(() => { if (moved) setView(moved); }, [moved]);
+  useEffect(() => {
+    if (!bars) return;
+    const onOpen = (event: Event) => { setView((event as CustomEvent<string>).detail); setPath([]); };
+    window.addEventListener("stremio-offline-open", onOpen);
+    return () => window.removeEventListener("stremio-offline-open", onOpen);
+  }, [bars]);
   useSystemBack({ view, root: start, enabled: signedIn, account, goRoot: () => { setView(start); setPath([]); } });
   return <div>
     {remembers && <Remembered view={view} path={path} onShow={(place) => { setView(place.view); setPath(place.path); }}/>}
@@ -105,6 +117,32 @@ describe("useSystemBack", () => {
     await tap("Alien");
     await tap("Window");
     expect(await walkOut()).toEqual(["library/Alien", "library", "home"]);
+  });
+
+  it("takes a tap on the app's own bars for a tap on the page", async () => {
+    await show({ bars: true });
+    await press("library");
+    expect(level()).toBe(1);
+    await tap("Alien");
+    await press("catalog");
+    expect(at()).toBe("catalog");
+    expect(await walkOut()).toEqual(["home"]);
+  });
+
+  it("remembers the page the app's bars led away from", async () => {
+    await show({ bars: true, remembers: true });
+    await press("library");
+    await back();
+    expect(at()).toBe("home");
+    await forward();
+    expect(at()).toBe("library");
+  });
+
+  it("adds no entry for a place the page opened by itself", async () => {
+    await show();
+    await show({ start: "home", moved: "library" });
+    expect(at()).toBe("library");
+    expect(level()).toBe(0);
   });
 
   it("walks out step by step from a place one tap opened several levels deep", async () => {

@@ -55,7 +55,8 @@ struct InsideFrame: View {
                 if shown {
                     WindowButtons { browser.windowButtons = $0 }.ignoresSafeArea().accessibilityHidden(true)
                 }
-                WebSurface(browser: browser, shown: shown)
+                WebSurface(browser: browser, shown: shown,
+                           takesEdge: shown && browser.loaded && !browser.offline && !moreOpen && !accountOpen)
                     .opacity(browser.offline || !browser.loaded ? 0 : 1)
                     .allowsHitTesting(shown && !browser.offline)
                     .accessibilityHidden(!shown || browser.offline)
