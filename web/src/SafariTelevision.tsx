@@ -5,6 +5,7 @@ import type { AirPlayFilm, AirPlayReturn } from "./airplay";
 import { api } from "./api";
 import { report } from "./diagnostics";
 import { useDialogFocus } from "./dialog-focus";
+import { mediaSession } from "./player-media-session";
 import { useDialogViewport } from "./dialog-viewport";
 import { t } from "./i18n";
 import { Standing, withoutTexts, type AirPlayVideo, type TelevisionSession } from "./safari-airplay";
@@ -19,9 +20,9 @@ const STANDS_S = 65;
 /** Good playing after which a new break gets its own repair. */
 const STEADY_S = 30;
 /** How long the list of televisions may stay open before the film behind it is stopped. */
-const CHOOSING_S = 90;
+const CHOOSING_S = 60;
 /** A new stream may reach the television it is meant for only once it plays. */
-const HANDING_S = 8;
+const HANDING_S = 6;
 /** A television that goes away may say it paused first. */
 const GOING_MS = 3000;
 const SEEK_PAUSE_MS = 500;
@@ -35,12 +36,14 @@ const clock = (seconds: number) => {
   return `${hours ? `${hours}:${part(Math.floor(all / 60) % 60)}` : Math.floor(all / 60)}:${part(all % 60)}`;
 };
 
+/** What the keys of the phone, of the computer and of the television's remote may ask for. */
+export interface TelevisionControls { play: () => void; pause: () => void; seek: (at: number) => void; sleep: () => void }
+
 interface Wish { at: number; sound: number; wanted: string | null; ordinary: boolean; bare?: boolean }
 
-export function SafariTelevision({ film, sounds, soundLabel, pauseRef, onPlace, onDone }: {
+export function SafariTelevision({ film, sounds, soundLabel, controlsRef, onPlace, onDone }: {
   film: AirPlayFilm; sounds: Track[]; soundLabel: (track: Track) => string;
-  /** Lets the sleep timer of the player stop the film here. */
-  pauseRef?: RefObject<(() => void) | null>;
+  controlsRef?: RefObject<TelevisionControls | null>;
   /** The place in the film and whether it stands, for the player that saves it. */
   onPlace: (place: number, paused: boolean) => void;
   onDone: (answer: AirPlayReturn) => void;
@@ -61,8 +64,8 @@ export function SafariTelevision({ film, sounds, soundLabel, pauseRef, onPlace, 
   const done = useRef(false);
   const ready = useRef(false);
   const again = useRef(0);
-  /** Until when the film plays without a sound, waiting for the television. */
-  const quietUntil = useRef<number | null>(null);
+  /** Until when the film plays here, waiting for the television. */
+  const handingUntil = useRef<number | null>(null);
   /** The television has had the film and was not seen to leave. */
   const linked = useRef(false);
   const played = useRef(false);
@@ -90,7 +93,7 @@ export function SafariTelevision({ film, sounds, soundLabel, pauseRef, onPlace, 
     release();
     attached.current = false;
     ready.current = false;
-    quietUntil.current = null;
+    handingUntil.current = null;
     videoRef.current?.pause();
     tell();
     pass("failed");
@@ -112,7 +115,7 @@ export function SafariTelevision({ film, sounds, soundLabel, pauseRef, onPlace, 
     moved.current = false;
     from.current = null;
     steady.current = 0;
-    quietUntil.current = null;
+    handingUntil.current = null;
     now.current.wish = next;
     setWish(next);
     settle(next.at);
@@ -178,8 +181,7 @@ export function SafariTelevision({ film, sounds, soundLabel, pauseRef, onPlace, 
     if (wireless()) taken();
     else if (linked.current) {
       pass("preparing");
-      quietUntil.current = Date.now() + HANDING_S * 1000;
-      video.muted = true;
+      handingUntil.current = Date.now() + HANDING_S * 1000;
       play();
     } else pass("choosing");
   };
@@ -189,11 +191,10 @@ export function SafariTelevision({ film, sounds, soundLabel, pauseRef, onPlace, 
     const video = videoRef.current;
     if (!video || !ready.current) return;
     if (now.current.stage !== "playing") step("television");
-    quietUntil.current = null;
+    handingUntil.current = null;
     linked.current = true;
     played.current = true;
     pass("playing");
-    video.muted = false;
     if (Math.abs(video.currentTime + offset() - now.current.place) > 1.5) video.currentTime = now.current.place - offset();
     standing.current.forget();
     from.current = video.currentTime;
@@ -202,6 +203,7 @@ export function SafariTelevision({ film, sounds, soundLabel, pauseRef, onPlace, 
 
   const wirelessChanged = () => {
     if (done.current) return;
+    step(`wireless ${wireless()}`);
     if (wireless()) { taken(); return; }
     if (now.current.stage !== "playing" || !ready.current) return;
     step("television gone");
@@ -228,14 +230,14 @@ export function SafariTelevision({ film, sounds, soundLabel, pauseRef, onPlace, 
   const pick = () => {
     const video = videoRef.current;
     if (!video?.webkitShowPlaybackTargetPicker) return;
+    if (now.current.stage !== "playing" && !wireless()) {
+      // WebKit hands over only the film it takes for the one playing, and a film without a sound is never that one.
+      intend(true);
+      handingUntil.current = Date.now() + CHOOSING_S * 1000;
+      play();
+    }
     step("list");
     video.webkitShowPlaybackTargetPicker();
-    if (now.current.stage === "playing" || wireless()) return;
-    // WebKit hands over only a film that plays. Nothing of it is heard here.
-    intend(true);
-    quietUntil.current = Date.now() + CHOOSING_S * 1000;
-    video.muted = true;
-    play();
   };
 
   const seek = (at: number) => {
@@ -261,6 +263,13 @@ export function SafariTelevision({ film, sounds, soundLabel, pauseRef, onPlace, 
     onPlace(now.current.place, !next);
   };
 
+  /** What the phone and the television say about the film. */
+  const publish = (plays: boolean) => {
+    if (now.current.stage !== "playing") step(`${plays ? "plays" : "stands"} ${Math.round(videoRef.current?.currentTime ?? 0)}`);
+    const session = mediaSession();
+    if (session) session.playbackState = plays ? "playing" : "paused";
+  };
+
   /** The television's own remote, or the keys of the computer. */
   const outside = (plays: boolean) => {
     const video = videoRef.current;
@@ -275,7 +284,7 @@ export function SafariTelevision({ film, sounds, soundLabel, pauseRef, onPlace, 
   const sleep = () => {
     step("sleep");
     intend(false);
-    quietUntil.current = null;
+    handingUntil.current = null;
     videoRef.current?.pause();
     onPlace(now.current.place, true);
   };
@@ -306,9 +315,9 @@ export function SafariTelevision({ film, sounds, soundLabel, pauseRef, onPlace, 
     done.current = true;
     turn.current += 1;
     clearTimeout(seeking.current);
-    step(ended ? "end" : "back");
-    tell();
     const video = videoRef.current;
+    if (video) step(`${ended ? "end" : "back"} ${Math.round(video.currentTime)}${video.paused ? " paused" : ""}${wireless() ? " wireless" : ""}`);
+    tell();
     video?.pause();
     if (video) { video.removeAttribute("src"); video.load(); }
     release();
@@ -319,9 +328,15 @@ export function SafariTelevision({ film, sounds, soundLabel, pauseRef, onPlace, 
   useDialogViewport(overlay);
 
   useEffect(() => {
-    if (!pauseRef) return;
-    pauseRef.current = sleep;
-    return () => { pauseRef.current = null; };
+    if (!controlsRef) return;
+    const onTelevision = () => now.current.stage === "playing";
+    controlsRef.current = {
+      play: () => { if (onTelevision() && !now.current.meant) toggle(); },
+      pause: () => { if (!onTelevision()) videoRef.current?.pause(); else if (now.current.meant) toggle(); },
+      seek: (at) => { if (onTelevision()) seek(at); },
+      sleep,
+    };
+    return () => { controlsRef.current = null; };
   });
 
   // The button that was pressed may be gone, and the keys would then belong to the player behind.
@@ -344,8 +359,8 @@ export function SafariTelevision({ film, sounds, soundLabel, pauseRef, onPlace, 
     const look = setInterval(() => {
       const { stage: at, session: held, meant: plays } = now.current, element = videoRef.current;
       if (!element || !held || !ready.current) return;
-      if (quietUntil.current !== null && at !== "playing" && Date.now() > quietUntil.current) {
-        quietUntil.current = null;
+      if (handingUntil.current !== null && at !== "playing" && Date.now() > handingUntil.current) {
+        handingUntil.current = null;
         element.pause();
         if (at === "preparing") { linked.current = false; step("television gone"); onPlace(now.current.place, true); pass("choosing"); }
       }
@@ -384,15 +399,15 @@ export function SafariTelevision({ film, sounds, soundLabel, pauseRef, onPlace, 
         <button type="button" className="icon-button" aria-label={t("airplay.continueHere")} title={t("airplay.continueHere")} onClick={() => finish()}><X/></button>
       </div>
       <div className="dialog-body safari-tv">
-        <video ref={videoRef} className="safari-tv-film" playsInline preload="auto" x-webkit-airplay="allow" aria-hidden="true" tabIndex={-1}
+        <video ref={videoRef} className={`safari-tv-film${stage === "choosing" ? " shown" : ""}`} playsInline preload="auto" x-webkit-airplay="allow" aria-hidden="true" tabIndex={-1}
           onLoadedMetadata={loaded}
           onTimeUpdate={(event) => {
             if (now.current.stage !== "playing" || !ready.current || event.currentTarget.seeking || seeking.current !== undefined) return;
             settle(event.currentTarget.currentTime + offset());
             onPlace(now.current.place, event.currentTarget.paused);
           }}
-          onPause={() => outside(false)}
-          onPlay={() => outside(true)}
+          onPause={() => { publish(false); outside(false); }}
+          onPlay={() => { publish(true); outside(true); }}
           onEnded={() => {
             if (now.current.stage !== "playing" || !attached.current) return;
             // A conversion that broke off looks like the end.

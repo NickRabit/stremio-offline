@@ -53,7 +53,7 @@ import { elementCaptured, usePlayerSound } from "./use-player-sound";
 import { closeDeviceFile, deviceFilesOn, deviceFileSkills, openDeviceFile, watchStanding, type DeviceFile } from "./device-files";
 import { handOver as sendToAirPlay, useAirPlay, type AirPlayFilm, type AirPlayReturn } from "./airplay";
 import { safariAirPlay } from "./safari-airplay";
-import { SafariTelevision } from "./SafariTelevision";
+import { SafariTelevision, type TelevisionControls } from "./SafariTelevision";
 
 /** A start with more is refused whole; the rest keep playing under the ids they were listed with. */
 const SUBTITLE_IDS_LIMIT = 100;
@@ -357,7 +357,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const handedOverRef = useRef(false);
   /** The television plays what this page sent it, so the place is still saved from here. */
   const savesHereRef = useRef(false);
-  const televisionPauseRef = useRef<(() => void) | null>(null);
+  const televisionRef = useRef<TelevisionControls | null>(null);
   const [television, setTelevision] = useState<{ film: AirPlayFilm; sounds: Track[]; done: (answer: AirPlayReturn) => void } | null>(null);
   const airPlayGenerationRef = useRef(0);
   const airPlayErrorRef = useRef(false);
@@ -2919,19 +2919,20 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     if (!session) return;
     mediaHandlersCleanupRef.current?.();
     mediaHandlersCleanupRef.current = bindMediaSession(session, {
-      play: () => { noteInput(); if (shownPausedRef.current) toggleRef.current(); },
-      pause: () => { noteInput(); if (!shownPausedRef.current) toggleRef.current(); },
+      play: () => { noteInput(); if (savesHereRef.current) { televisionRef.current?.play(); return; } if (shownPausedRef.current) toggleRef.current(); },
+      pause: () => { noteInput(); if (savesHereRef.current) { televisionRef.current?.pause(); return; } if (!shownPausedRef.current) toggleRef.current(); },
       seekBy: (delta) => {
         noteInput();
+        if (savesHereRef.current) { televisionRef.current?.seek(timeRef.current + delta); return; }
         if (delta < 0) skipBackRef.current(-delta);
         else void seekToRef.current(timeRef.current + delta);
       },
-      seekTo: (seconds) => { noteInput(); void seekToRef.current(seconds); },
+      seekTo: (seconds) => { noteInput(); if (savesHereRef.current) { televisionRef.current?.seek(seconds); return; } void seekToRef.current(seconds); },
       ...(onPrevious ? {
-        previous: () => { noteInput(); if (!nextBusyRef.current) void onPreviousRef.current?.(); },
+        previous: () => { noteInput(); if (!savesHereRef.current && !nextBusyRef.current) void onPreviousRef.current?.(); },
       } : {}),
       ...(onNext ? {
-        next: () => { noteInput(); if (!nextBusyRef.current) void onNextRef.current?.(); },
+        next: () => { noteInput(); if (!savesHereRef.current && !nextBusyRef.current) void onNextRef.current?.(); },
       } : {}),
     });
   }, [open, Boolean(onNext), Boolean(onPrevious)]);
@@ -2950,7 +2951,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     if (!open) return;
     const video = videoRef.current;
     const publish = () => {
-      if (!ownsMediaSession(mediaOwnerRef.current)) return;
+      if (savesHereRef.current || !ownsMediaSession(mediaOwnerRef.current)) return;
       const session = mediaSession();
       const plays = seekInFlightRef.current ? movePlaysRef.current : video?.paused === false;
       if (session) session.playbackState = plays ? "playing" : "paused";
@@ -3510,7 +3511,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
 
   const sleepNow = () => {
     setSleep(null);
-    if (savesHereRef.current) { sleepHeldRef.current = true; televisionPauseRef.current?.(); return; }
+    if (savesHereRef.current) { sleepHeldRef.current = true; televisionRef.current?.sleep(); return; }
     if (handedOverRef.current) return;
     const video = videoRef.current;
     if (upNext) dismissNext();
@@ -4031,11 +4032,12 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
         </div>
       </div>
     </div>
-    {television && <SafariTelevision film={television.film} sounds={television.sounds} soundLabel={trackLabel} pauseRef={televisionPauseRef} onDone={television.done}
+    {television && <SafariTelevision film={television.film} sounds={television.sounds} soundLabel={trackLabel} controlsRef={televisionRef} onDone={television.done}
       onPlace={(position, standing) => {
         timeRef.current = position;
         reportRef.current = { ...reportRef.current, position };
         setPaused(standing);
+        if (Date.now() - lastMediaPositionAtRef.current >= 5000) reportMediaPositionRef.current();
       }}/>}
     {partySays && !error && <div className="player-party-says" role="status"><Users/> {partySays}</div>}
     {party && seat.apart && <div className="player-party-says"><span>{t("party.alone")}</span><button type="button" onClick={seat.toggle}>{t("party.rejoin")}</button></div>}

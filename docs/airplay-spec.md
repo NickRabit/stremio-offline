@@ -161,8 +161,10 @@ every browser on an iPhone or iPad. It takes the same film from the player and g
 
 - The film opens in a `<video>` of its own, from a playback started with `airplay` and `wholeList`. The element of the player
   stays denied to AirPlay, because it plays from a source made by scripts.
-- WebKit hands over only a film that plays. So it plays without a sound while the list of televisions is open, for 90
-  seconds at most, and goes back to its place once the television has it.
+- WebKit hands over only the film it takes for the one playing, and never one without a sound. So the film plays aloud in
+  the dialog while the list of televisions is open, for a minute at most, and goes back to its place once the television
+  has it. Tried without a sound on an iPhone, the Apple TV got only the sound of the player behind the dialog.
+- The keys of the phone and of the television's remote belong to this film while the dialog is open.
 - The page stays open and is the remote. It saves the place and reports to a media server as it always does.
 - Subtitles are the text tracks of the stream. Choosing one needs nothing from the server, except for an HDR film and
   for one played as it is.

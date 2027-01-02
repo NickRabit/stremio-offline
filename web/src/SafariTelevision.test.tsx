@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { AirPlayFilm } from "./airplay";
 import { api } from "./api";
-import { forgetTelevision, SafariTelevision } from "./SafariTelevision";
+import { forgetTelevision, SafariTelevision, type TelevisionControls } from "./SafariTelevision";
 import type { AirPlayVideo } from "./safari-airplay";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -70,17 +70,19 @@ const open = async (given = film()) => {
 const src = () => video().getAttribute("src");
 const asked = () => start.mock.calls.map(([, body]) => body as Record<string, any>);
 
-test("the film waits for the television without a sound and starts there where it stood", async () => {
+test("the film plays here aloud while the television is chosen and starts there where it stood", async () => {
   await open();
   expect(asked()[0]).toMatchObject({ time: 100, audioTrack: 0, ordinaryPicture: false });
   expect(place).toBe(100);
   expect(plays).not.toHaveBeenCalled();
   await click("Choose a television");
   expect(picker).toHaveBeenCalledOnce();
-  expect(video().muted).toBe(true);
+  // Safari takes a film without a sound for one nobody plays, and sends the television only what stands behind it.
+  expect(video().muted, "aloud").toBe(false);
+  expect(plays.mock.invocationCallOrder[0]).toBeLessThan(picker.mock.invocationCallOrder[0]!);
+  expect(video().className).toContain("shown");
   place = 109;
   await television();
-  expect(video().muted).toBe(false);
   expect(place).toBe(100);
   expect(says("Playing on the television")).toBe(true);
 });
@@ -89,7 +91,7 @@ test("nobody chose a television, so the film behind the list stops", async () =>
   await open();
   await click("Choose a television");
   pauses.mockClear();
-  await act(async () => { await vi.advanceTimersByTimeAsync(89_000); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(59_000); });
   expect(pauses).not.toHaveBeenCalled();
   await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
   expect(pauses).toHaveBeenCalled();
@@ -206,13 +208,12 @@ test("a pause from the television's own remote stays a pause, and so does a play
   expect(buttons("Pause")).toHaveLength(1);
 });
 
-test("a television lost while another sound is prepared never makes the computer play aloud", async () => {
+test("a television lost while another sound is prepared lets the film play here only for a moment", async () => {
   const { onPlace } = await open();
   await television();
   await choose("Sound", "1");
   await television(false);
   await loaded();
-  expect(video().muted).toBe(true);
   expect(says("Playing on the television")).toBe(false);
   await pass(10_000);
   expect(standing).toBe(true);
@@ -220,7 +221,7 @@ test("a television lost while another sound is prepared never makes the computer
   expect(buttons("Choose a television")).toHaveLength(1);
 });
 
-test("a television that takes the next stream only once it plays gets it back with its sound", async () => {
+test("a television that takes the next stream only once it plays gets it back", async () => {
   await open();
   await television();
   await choose("Sound", "1");
@@ -228,7 +229,6 @@ test("a television that takes the next stream only once it plays gets it back wi
   await loaded();
   place = 103;
   await television();
-  expect(video().muted).toBe(false);
   expect(place).toBe(100);
   expect(says("Playing on the television")).toBe(true);
 });
@@ -307,11 +307,11 @@ test("turning the subtitles off leaves an ordinary film as it is", async () => {
 });
 
 test("the sleep timer stops the film on the television and it stays so after the way back", async () => {
-  const stopsIt = { current: null as (() => void) | null }, onDone = vi.fn();
-  render(<SafariTelevision film={film()} sounds={[]} soundLabel={() => ""} pauseRef={stopsIt} onPlace={vi.fn()} onDone={onDone}/>);
+  const stopsIt = { current: null as TelevisionControls | null }, onDone = vi.fn();
+  render(<SafariTelevision film={film()} sounds={[]} soundLabel={() => ""} controlsRef={stopsIt} onPlace={vi.fn()} onDone={onDone}/>);
   await loaded();
   await television();
-  act(() => stopsIt.current!());
+  act(() => stopsIt.current!.sleep());
   expect(standing).toBe(true);
   await click("Continue here");
   expect(onDone).toHaveBeenCalledWith(expect.objectContaining({ playing: false }));
@@ -322,4 +322,18 @@ test("the keys stay with the dialog when its button goes", async () => {
   act(() => buttons("Choose a television")[0]!.focus());
   await television();
   expect(document.querySelector("[role=dialog]")!.contains(document.activeElement)).toBe(true);
+});
+
+test("the keys of the phone and of the television's remote reach the film on the television", async () => {
+  const keys = { current: null as TelevisionControls | null };
+  render(<SafariTelevision film={film()} sounds={[]} soundLabel={() => ""} controlsRef={keys} onPlace={vi.fn()} onDone={vi.fn()}/>);
+  await loaded();
+  await television();
+  act(() => keys.current!.pause());
+  expect(standing).toBe(true);
+  expect(buttons("Play")).toHaveLength(1);
+  act(() => keys.current!.play());
+  expect(standing).toBe(false);
+  act(() => keys.current!.seek(500));
+  expect(place).toBe(500);
 });
