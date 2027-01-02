@@ -1,7 +1,7 @@
 # What each client can do
 
 The one list of functions across the clients: the web (also in the desktop apps and on a
-phone), Android TV, Apple TV and Kodi. The app for iPhone and iPad has [its own list](#iphone-and-ipad). The Android TV app is the model for the other two, so
+phone), Android TV, Apple TV and Kodi. The app for iPhone and iPad has [its own list](#iphone-and-ipad). The [native Mac app](mac-app-spec.md#what-is-built), a preview, shows the web and keeps films like the phone. The Android TV app is the model for the other two, so
 a difference from it needs a reason, and the reason is here.
 
 - **Yes**: it is there.

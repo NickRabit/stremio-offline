@@ -1,8 +1,8 @@
 # Native Mac app
 
-Status: written on 2026-12-30 and its direction approved by the owner the same day. Nothing is built. It
-is taken up after direct playback is finished and proven on Apple TV, iPhone and iPad. The server
-stays inside the app, as in today's [desktop app](../desktop/README.md).
+Status: written on 2026-12-30 and its direction approved by the owner the same day. A first preview was built on
+2027-01-02, see [What is built](#what-is-built). It is not released. The server stays inside the app, as in
+today's [desktop app](../desktop/README.md). How to build it is in [mac/README.md](../mac/README.md).
 
 ## Outcome
 
@@ -23,6 +23,36 @@ Each claim is one of these three:
 - **Measured:** tried on 2026-12-30 on a Mac with an Apple M4 Pro, macOS 26.7 and Xcode 27.3, in a
   throwaway folder. No product code was changed.
 - **Assumed:** marked as such. The [trial](#order-of-work) or a later step has to confirm it.
+
+## What is built
+
+The preview covers steps 1, 2 and 4 of the [order of work](#order-of-work), except what is listed as missing. It was tried on one Mac
+(M4 Pro, macOS 26.7) against test servers on the same Mac.
+
+**Tried and working**
+
+- The server inside: start, crash, restart after a restored backup, and its end when the app quits or is killed.
+- Saved servers, the Server menu, moving over to this Mac when a server with nothing kept does not answer, and back.
+- Keeping films from a server elsewhere, and a start with that server switched off: the kept films open and play,
+  with moving in 1080p and in 4K HEVC. The position is sent when the server returns.
+- A transfer goes on with the window closed, after a change of server, after the app is killed and after it quits.
+- Full screen, **Reset this Mac**, and the menu locked for a child account.
+
+**Decided while building**
+
+| Question | Decision |
+| --- | --- |
+| Name and data | *Stremio Offline Preview* with a data folder of its own, beside the Electron app |
+| First start | The saved servers of the Electron app are read from its folder and the one it was on opens. Nothing is written there, and accounts and films are not taken over |
+| Servers behind Cloudflare Access | They open as web pages. Films cannot be kept from them |
+| Signing | Even a build for oneself has to be signed, because the sign-in lies in the keychain |
+
+**Missing:** looking for updates and installing them, notarising and a disk image, taking over the data of the Electron app,
+the choice of a system FFmpeg, AetherEngine.
+
+**Not tried:** a real NAS, Cloudflare Access, sharing with the home network, sleep and wake, a second display, battery over a whole
+film, HDR, protected films, styled subtitles without the server, opening at login, and a Mac other than that one. The comparison with Electron that the
+[trial](#order-of-work) asks for was only begun: a 4K film started in 0.47 s and dropped no frames in 45 s.
 
 ## 1. What is gained and what is lost
 
@@ -183,7 +213,7 @@ What follows from that:
 - **Place:** the pocket lies in `Application Support`, one folder per server and account, left out of backups as on the phone.
   A MacBook has room; a choice of an external disk can come later.
 - **Transfers** are handed to the system as on the phone. On a Mac they should go on after the app quits, and they stop
-  while the Mac sleeps (assumed, to be tried). The app keeps the Mac awake while it fetches, unless the lid is closed.
+  while the Mac sleeps. The first was tried and is so, the second is assumed. The app keeps the Mac awake while it fetches, unless the lid is closed.
 - **No mobile data**, but a phone's hotspot is the same trap. The app asks the system whether the connection is
   *expensive* instead of whether it is mobile.
 - **Child accounts** cannot keep films, as on the phone.
