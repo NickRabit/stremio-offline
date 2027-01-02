@@ -1,5 +1,5 @@
 # The apps for iPhone, iPad and Apple TV: the tests of what they share and an unsigned build of each,
-# made the same way as for TestFlight. The generated colours and texts are checked in ci.yml.
+# made the same way as for TestFlight. Of the Mac app only the tests. The generated colours and texts are checked in ci.yml.
 name: Apple apps
 
 on:
@@ -9,6 +9,7 @@ on:
       - "apple-direct/**"
       - "apple-tv/**"
       - "ios/**"
+      - "mac/**"
       - "scripts/testflight.sh"
       - ".github/workflows/apple.yml"
   push:
@@ -18,6 +19,7 @@ on:
       - "apple-direct/**"
       - "apple-tv/**"
       - "ios/**"
+      - "mac/**"
       - "scripts/testflight.sh"
       - ".github/workflows/apple.yml"
 
@@ -49,6 +51,9 @@ jobs:
         if: ${{ !cancelled() }}
         run: swift test
         working-directory: ios/Phone
+      - name: Test the Mac app
+        if: ${{ !cancelled() }}
+        run: swift test --package-path mac/Desk && node --test mac/Server/boot.test.mjs
       - name: Build for Apple TV
         if: ${{ !cancelled() }}
         run: scripts/testflight.sh tvos archive

@@ -27,6 +27,9 @@ npm run build:renderer --prefix "$root/desktop"
 npm run stage:local-backend --prefix "$root/desktop"
 
 sign=()
-[ -n "${SIGN:-}" ] && sign=(CODE_SIGN_IDENTITY="$SIGN")
+if [ -n "${SIGN:-}" ]; then
+  team="$(security find-certificate -c "$SIGN" -p | openssl x509 -noout -subject -nameopt multiline | sed -n 's/ *organizationalUnitName *= //p')"
+  sign=(CODE_SIGN_IDENTITY="$SIGN" DEVELOPMENT_TEAM="$team")
+fi
 xcodebuild -project "$here/StremioOfflineMac.xcodeproj" -scheme StremioOfflineMac -configuration Release -derivedDataPath "$here/build" ${sign[@]+"${sign[@]}"} -quiet build
 echo "$here/build/Build/Products/Release/Stremio Offline Preview.app"
