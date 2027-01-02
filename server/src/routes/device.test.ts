@@ -6,7 +6,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import express from "express";
 import { saveDeviceTickets, takeDeviceTickets } from "../device-tickets.js";
 import { DeviceTransfers } from "../device-transfers.js";
@@ -75,6 +75,8 @@ const mount = async (options: {
   remoteLibraries?: Array<{ id: string; remoteUuid?: string }>;
   /** The links a server that ended left behind. */
   tickets?: DeviceDeps["deviceDownloadTickets"];
+  /** A device that asks for more only this many milliseconds after every piece. */
+  slow?: number;
 } = {}): Promise<Harness> => {
   const dir = await mkdtemp(path.join(tmpdir(), "routes-device-"));
   const file = path.join(dir, "Some Movie.mkv");
@@ -191,6 +193,18 @@ const mount = async (options: {
 
   const app = express();
   app.use(express.json());
+  if (options.slow) app.use((_req, res, next) => {
+    const write = res.write.bind(res) as (...args: unknown[]) => boolean;
+    const emit = res.emit.bind(res) as (name: string, ...args: unknown[]) => boolean;
+    res.write = ((...args: unknown[]) => {
+      write(...args);
+      setTimeout(() => emit("drain"), options.slow);
+      return false;
+    }) as typeof res.write;
+    // The socket takes far more than this device does.
+    res.emit = ((name: string, ...args: unknown[]) => name !== "drain" && emit(name, ...args)) as typeof res.emit;
+    next();
+  });
   registerDeviceRoutes(app, deps);
   app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     const status = typeof (error as { status?: unknown }).status === "number" ? (error as { status: number }).status : 400;
@@ -699,6 +713,132 @@ else process.stdout.write("assembled");
   await settle();
   const resourceId = new URL(input).pathname.split("/").pop()!;
   assert.throws(() => mediaResources.get(resourceId, undefined, "media", true), { status: 404 });
+});
+
+/** What FFmpeg writes when a list of samples outgrew its buffer, after some of the film. */
+const BROKEN_FILM = `
+const box = (type, size, body) => { const bytes = Buffer.alloc(body + 8); bytes.writeUInt32BE(size, 0); bytes.write(type, 4, "latin1"); return bytes; };
+const head = [box("ftyp", 28, 20), box("moov", 108, 100)];
+const broken = [box("moof", 0, 100), Buffer.alloc(3000)];
+`;
+const fakeFfmpeg = async (t: TestContext, program: string) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "device-ffmpeg-fake-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const ffmpeg = path.join(directory, "ffmpeg");
+  const runs = path.join(directory, "runs.jsonl");
+  await writeFile(ffmpeg, `#!/usr/bin/env node
+import { appendFileSync } from "node:fs";
+if (process.argv.includes("-h")) {
+  process.stdout.write("extension_picky");
+  process.exit(0);
+}
+const args = process.argv.slice(2);
+appendFileSync(${JSON.stringify(runs)}, JSON.stringify({ pid: process.pid, args }) + "\\n");
+${BROKEN_FILM}
+${program}
+`, { mode: 0o755 });
+  const before = { FFMPEG_PATH: process.env.FFMPEG_PATH, ALLOW_PRIVATE_ADDONS: process.env.ALLOW_PRIVATE_ADDONS };
+  Object.assign(process.env, { FFMPEG_PATH: ffmpeg, ALLOW_PRIVATE_ADDONS: "1" });
+  t.after(() => {
+    for (const [name, value] of Object.entries(before)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+  });
+  return async () => (await readFile(runs, "utf8")).trim().split("\n").map((line) => JSON.parse(line) as { pid: number; args: string[] });
+};
+const runs = (pid: number) => { try { return process.kill(pid, 0); } catch { return false; } };
+
+for (const [name, program, slow] of [
+  ["while FFmpeg goes on", "process.stdout.write(Buffer.concat([...head, ...broken])); setInterval(() => {}, 1000);", 0],
+  // The end waits behind what the device has not taken, and FFmpeg is done by then.
+  ["in what FFmpeg left behind", `
+const pieces = [...head, ...Array.from({ length: 3 }, () => box("mdat", 30000, 29992)), Buffer.concat(broken)];
+const next = () => { process.stdout.write(pieces.shift()); if (pieces.length) setTimeout(next, 30); };
+next();`, 600],
+] as const) test(`a playlist whose film comes out broken ${name} ends the download and gives everything back`, { skip: FAKE_FFMPEG_UNSUPPORTED, timeout: 20_000 }, async (t) => {
+  const started = await fakeFfmpeg(t, program);
+  const harness = await mount({ slow, source: { url: "http://127.0.0.1:1/private/master.m3u8" } });
+  t.after(harness.close);
+  const minted = await api(harness.base, "/api/device-download", { method: "POST", user: "bob", body: { title: "Movie" } });
+  const { url } = await minted.json() as { url: string };
+  const request = get(`${harness.base}${url}`, { headers: { "x-user": "bob" } });
+  const left = new Promise<string>((resolve) => {
+    request.on("error", () => resolve("cut"));
+    request.on("response", (response) => {
+      if (response.statusCode !== 200) return resolve("refused");
+      response.on("error", () => undefined);
+      response.on("close", () => resolve(response.complete ? "whole" : "cut"));
+      response.resume();
+    });
+  });
+  assert.notEqual(await left, "whole");
+  const [{ pid, args }] = await started() as [{ pid: number; args: string[] }];
+  const resourceId = new URL(args[args.indexOf("-i") + 1]!).pathname.split("/").pop()!;
+  const held = () => { try { return Boolean(mediaResources.get(resourceId, undefined, "media", true)); } catch { return false; } };
+  for (let attempt = 0; attempt < 100 && (held() || runs(pid)); attempt += 1) await settle();
+  assert.equal(held(), false);
+  assert.equal(runs(pid), false);
+});
+
+test("a device that leaves while FFmpeg ends gives its conversion back", { skip: FAKE_FFMPEG_UNSUPPORTED, timeout: 20_000 }, async (t) => {
+  // The last piece still waits in the pipe, so FFmpeg is gone before its output is.
+  const started = await fakeFfmpeg(t, `process.stdout.write(Buffer.concat([...head, ...Array.from({ length: 3 }, () => box("mdat", 65536, 65528))]));`);
+  const harness = await mount({ slow: 5_000, source: { url: "http://127.0.0.1:1/private/master.m3u8" } });
+  t.after(harness.close);
+  const minted = await api(harness.base, "/api/device-download", { method: "POST", user: "bob", body: { title: "Movie" } });
+  const { url } = await minted.json() as { url: string };
+  const request = get(`${harness.base}${url}`, { headers: { "x-user": "bob" } });
+  request.on("error", () => undefined);
+  const [response] = await once(request, "response") as [IncomingMessage];
+  response.on("error", () => undefined);
+  const [{ pid, args }] = await started() as [{ pid: number; args: string[] }];
+  for (let attempt = 0; attempt < 200 && runs(pid); attempt += 1) await settle();
+  assert.equal(runs(pid), false);
+  const resourceId = new URL(args[args.indexOf("-i") + 1]!).pathname.split("/").pop()!;
+  const held = () => { try { return Boolean(mediaResources.get(resourceId, undefined, "media", true)); } catch { return false; } };
+  assert.equal(held(), true);
+  request.destroy();
+  for (let attempt = 0; attempt < 100 && held(); attempt += 1) await settle();
+  assert.equal(held(), false);
+});
+
+for (const duration of [2, undefined]) test(`a copy ${duration ? "" : "of unknown length "}that comes out broken is made once more with short parts and never a third time, whatever link asks`, { skip: FAKE_FFMPEG_UNSUPPORTED }, async (t) => {
+  const started = await fakeFfmpeg(t, `
+const { existsSync } = await import("node:fs");
+const whole = args[args.indexOf("-min_frag_duration") + 1] === "0" && !existsSync(args[args.indexOf("-i") + 1] + ".never");
+process.stdout.write(Buffer.concat([...head, box("moof", 108, 100), box("mdat", 1008, 1000)]));
+if (!whole) setTimeout(() => process.stdout.write(Buffer.concat(broken)), 200);
+`);
+  const video = { ...phoneMedia().video!, frameRate: 24 };
+  const harness = await mount({ media: phoneMedia({ container: "matroska,webm", size: 5_000, bitrate: 20_000, duration, video }) });
+  t.after(harness.close);
+  const mint = async () => {
+    const minted = await api(harness.base, "/api/device-download", { method: "POST", user: "ada", body: { title: "Film", fit: "apple" } });
+    return await minted.json() as { url: string; size: number };
+  };
+  const ask = async (url: string, headers: Record<string, string> = {}) => {
+    const response = await fetch(`${harness.base}${url}`, { headers: { "x-user": "ada", ...headers } });
+    return { status: response.status, tag: response.headers.get("etag") ?? "", length: await response.arrayBuffer().then((bytes) => bytes.byteLength, () => -1) };
+  };
+  const shorts = async () => (await started()).map(({ args }) => args[args.indexOf("-min_frag_duration") + 1] === "0");
+  const { url, size } = await mint();
+  const first = await ask(url);
+  assert.equal(first.length, -1);
+  const second = await ask(url, { range: "bytes=100-", "if-range": first.tag });
+  assert.equal(second.status, 200);
+  assert.equal(second.length, duration ? size : 28 + 108 + 108 + 1008, "other bytes start from their beginning");
+  if (duration) assert.notEqual(second.tag, first.tag);
+  assert.equal((await ask((await mint()).url)).length, second.length);
+  assert.deepEqual(await shorts(), [false, true, true], "a new link knows it too");
+
+  const { args } = (await started())[0]!;
+  const film = args[args.indexOf("-i") + 1]!;
+  await writeFile(`${film}.never`, "");
+  assert.equal((await ask((await mint()).url)).length, -1);
+  assert.equal((await ask((await mint()).url)).status, 502);
+  assert.equal((await ask(url)).status, 502);
+  assert.equal((await started()).length, 4, "what is known to break is not tried again");
+  await writeFile(film, "another film under the same name");
+  assert.equal((await ask(url)).status, 200);
+  assert.deepEqual((await shorts()).slice(4), [false], "another film starts anew");
 });
 
 test("a device HLS transfer with no FFmpeg output is killed and releases its claim", { skip: FAKE_FFMPEG_UNSUPPORTED }, async (t) => {

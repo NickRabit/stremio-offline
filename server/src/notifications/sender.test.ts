@@ -145,6 +145,7 @@ async function runWhenDue(fixtureValue: Fixture): Promise<void> {
 test("a due delivery is sent once and a future delivery is untouched", async (t) => {
   const value = await fixture(t);
   await stage(value, "episode.released", "released:1", { name: "Example", season: 1, episode: 2 });
+  value.setNow(NOW - 1);
   await value.sender.runOnce();
   assert.equal(value.calls.length, 0);
   assert.equal((await value.database.get<{ state: string }>(
@@ -157,7 +158,7 @@ test("a due delivery is sent once and a future delivery is untouched", async (t)
   );
   assert.deepEqual(row, {
     state: "sent",
-    dispatched_at: new Date(NOW + 2 * 60_000).toISOString(),
+    dispatched_at: new Date(NOW).toISOString(),
     attempts: 1,
   });
   assert.equal(value.calls.length, 1);
@@ -165,6 +166,52 @@ test("a due delivery is sent once and a future delivery is untouched", async (t)
   await value.sender.runOnce();
   assert.equal(value.calls.length, 1);
 });
+
+test("the first message goes out at once and the rest of a season follows as one", async (t) => {
+  const value = await fixture(t);
+  for (let episode = 1; episode <= 5; episode += 1) {
+    value.setNow(NOW + (episode - 1) * 20_000);
+    await stage(value, "episode.released", `released:${episode}`, { name: "Example", season: 1, episode });
+    await value.sender.runOnce();
+  }
+  assert.deepEqual(value.calls.map((call) => call.message.body), ["Example S01E01 is out"]);
+
+  value.setNow(NOW + 2 * 60_000 - 1);
+  await value.sender.runOnce();
+  assert.equal(value.calls.length, 1);
+  value.setNow(NOW + 2 * 60_000);
+  await value.sender.runOnce();
+  assert.equal(value.calls.length, 2);
+  for (const episode of [2, 3, 4, 5]) assert.match(value.calls[1]!.message.body, new RegExp(`S01E0${episode}`));
+  assert.doesNotMatch(value.calls[1]!.message.body, /S01E01/);
+});
+
+for (const [name, addonKey] of [["sent", undefined], ["dropped", "removed-addon"]] as const) {
+  test(`an event that joins a batch just before it is ${name} is not lost`, async (t) => {
+    const value = await fixture(t);
+    await stage(value, "episode.released", "released:1", { name: "First Show", ...(addonKey ? { addonKey } : {}) });
+
+    const { database } = value;
+    const all = database.all.bind(database);
+    let joined = false;
+    database.all = (async (...args: Parameters<AppDatabase["all"]>) => {
+      const rows = await all(...args);
+      if (!joined && args[0].includes("notification_delivery_events")) {
+        joined = true;
+        await stage(value, "episode.released", "released:2", { name: "Second Show" });
+      }
+      return rows;
+    }) as AppDatabase["all"];
+
+    await value.sender.runOnce();
+    assert.equal(joined, true);
+    assert.equal(value.calls.length, 0);
+    await value.sender.runOnce();
+    assert.equal(value.calls.length, 1);
+    assert.match(value.calls[0]!.message.body, /Second Show/);
+    assert.equal(value.calls[0]!.message.body.includes("First Show"), addonKey === undefined);
+  });
+}
 
 test("events that are no longer accessible are omitted, and an empty delivery is dropped", async (t) => {
   const value = await fixture(t);
@@ -269,7 +316,7 @@ test("retryAfterMs wins when it is later than the ladder delay", async (t) => {
   await runWhenDue(value);
   assert.equal((await value.database.get<{ due_at: string }>(
     "SELECT due_at FROM notification_deliveries",
-  ))?.due_at, new Date(NOW + 2 * 60_000 + 10 * 60_000).toISOString());
+  ))?.due_at, new Date(NOW + 10 * 60_000).toISOString());
 });
 
 test("a gone answer disables a destination and drops its other waiting deliveries", async (t) => {
@@ -356,7 +403,7 @@ test("a thrown transport error counts as a retry", async (t) => {
   ), {
     state: "waiting",
     attempts: 1,
-    due_at: new Date(NOW + 2 * 60_000 + RETRY_MS[0]!).toISOString(),
+    due_at: new Date(NOW + RETRY_MS[0]!).toISOString(),
   });
 });
 
@@ -380,7 +427,7 @@ test("a wake transport dispatches an empty message and awaits collection", async
     "SELECT state, dispatched_at FROM notification_deliveries",
   ), {
     state: "awaiting_collection",
-    dispatched_at: new Date(NOW + 2 * 60_000).toISOString(),
+    dispatched_at: new Date(NOW).toISOString(),
   });
 });
 
@@ -396,7 +443,7 @@ test("a temporary wake failure returns dispatching to waiting", async (t) => {
   ), {
     state: "waiting",
     attempts: 1,
-    due_at: new Date(NOW + 2 * 60_000 + RETRY_MS[0]!).toISOString(),
+    due_at: new Date(NOW + RETRY_MS[0]!).toISOString(),
   });
 });
 
@@ -424,7 +471,7 @@ test("a batch collected before provider acceptance is not reopened", async (t) =
   ))?.state, "dispatching");
   await value.database.run(
     "UPDATE notification_deliveries SET state = 'sent', dispatched_at = ? WHERE id = ?",
-    [new Date(NOW + 2 * 60_000).toISOString(), due!.id],
+    [new Date(NOW).toISOString(), due!.id],
   );
   release({ ok: true });
   await running;
@@ -448,7 +495,7 @@ test("recover returns interrupted wake attempts to waiting and drops the exhaust
   assert.deepEqual(await value.database.all<{ kind: string; state: string; due_at: string }>(
     "SELECT kind, state, due_at FROM notification_deliveries ORDER BY kind",
   ), [
-    { kind: "download.failed", state: "dropped", due_at: new Date(NOW + 2 * 60_000).toISOString() },
+    { kind: "download.failed", state: "dropped", due_at: new Date(NOW).toISOString() },
     { kind: "episode.released", state: "waiting", due_at: new Date(NOW).toISOString() },
   ]);
 });

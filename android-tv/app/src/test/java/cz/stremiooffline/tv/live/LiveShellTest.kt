@@ -109,7 +109,7 @@ class LiveShellTest {
     override fun partyEvents(id: String): Flow<PartyEvent> = flow { for (event in party) emit(event) }
     override suspend fun liveClock() = SystemClock.elapsedRealtime()
     override suspend fun joinParty(nonce: String): String { joinFailure?.let { throw it }; joined += nonce; return "party-1" }
-    override suspend fun reportToParty(id: String, revision: Int, status: PartyStatus, duration: Double?) { statuses += status }
+    override suspend fun reportToParty(id: String, revision: Int, status: PartyStatus, duration: Double?, position: Double?) { statuses += status }
     override suspend fun leaveParty(id: String) { leftParties++ }
     override fun reportForParty(id: String?) { reportingFor = id }
 

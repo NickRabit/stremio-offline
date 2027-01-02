@@ -8,6 +8,8 @@ const TICK_MS = 250;
 const REPORT_AGAIN_MS = 2_000;
 /** A late joiner opens the film this far ahead and waits there for the others. */
 const LATE_S = 4;
+/** Somebody who only lost the connection is nobody to be in step with. */
+const aloneIn = (party: PartyView) => party.members.every((member) => member.you || member.status === "lost");
 /** Seconds. Two files of the same cut hardly differ in length. */
 const CUT_S = 5;
 
@@ -26,7 +28,7 @@ export interface PartySeat {
   otherCut: string;
   /** What Play and Pause should show: what the party is doing, not a picture that waits. */
   paused: boolean;
-  startAt(): number | undefined;
+  startAt(handed?: number): number | undefined;
   toggle(): void;
   /** `from` is the party as it was when the viewer asked; somebody else's newer move wins. */
   seek(position: number, from: PartyView): Promise<void>;
@@ -85,6 +87,7 @@ export function usePartySeat(player: RefObject<PartyPlayer>, { open, source, tit
         play: ask("play"), pause: ask("pause"), seek: ask("seek"), setRate: ask("setRate"), mustPlayFirst: ask("mustPlayFirst"),
       },
       now: () => latest.current.value.now(), report: send, onTouchNeeded: setTouchNeeded,
+      anchor: (status, position) => { void latest.current.value.report(status, undefined, position).catch(() => undefined); },
     });
     driverRef.current = driver;
     sent.current = { key: "", at: 0 };
@@ -108,6 +111,8 @@ export function usePartySeat(player: RefObject<PartyPlayer>, { open, source, tit
   /** Whether the film was meant to run here, as long as the party was. */
   const running = useRef(false);
   if (line) running.current = line.state !== "paused" && !apart;
+  const alone = party ? aloneIn(party) : false;
+  useEffect(() => { if (driverRef.current) driverRef.current.alone = alone; }, [mine, alone]);
   useEffect(() => { if (line) driverRef.current?.follow(line); }, [mine, line?.revision, line?.state, line?.position, line?.at]);
 
   // Not in the cleanup: the last report of the film leaves in one, and still belongs to the party.
@@ -128,11 +133,13 @@ export function usePartySeat(player: RefObject<PartyPlayer>, { open, source, tit
     otherCut: party?.duration && duration && !party.host && Math.abs(party.duration - duration) > CUT_S
       ? `${Math.round(party.duration)} ${Math.round(duration)}` : "",
     paused: line?.state === "paused",
-    startAt: () => {
+    startAt: (handed) => {
       const now = latest.current;
       if (!now.party) return undefined;
       const { timeline } = now.party;
       const at = partyPosition(timeline, now.value.now());
+      // Nobody is ahead to catch up with, and the line may have run on without the picture.
+      if (aloneIn(now.party)) return handed ?? driverRef.current?.ownPlace(timeline.revision) ?? at;
       return timeline.state === "playing" ? at + LATE_S : at;
     },
     toggle: () => {

@@ -3512,6 +3512,7 @@ export const fr: Catalog = {
   "pair.validFor": "Expire dans",
   "pair.warning": "N’approuvez qu’un code affiché sur un appareil que vous voulez connecter.",
   "pair.success": "Appareil approuvé. Il termine la connexion tout seul.",
+  "app.openIn": "Ouvrir dans l’application",
   "pair.expires": "Ce code expire dans {seconds} secondes.",
   "pair.phone": "Se connecter avec le téléphone",
   "phone.scan": "Scannez le code QR avec un téléphone connecté, puis approuvez ce navigateur sur celui-ci.",

@@ -3529,6 +3529,7 @@ export const pl: Catalog = {
   "pair.validFor": "Wygasa za",
   "pair.warning": "Zatwierdź tylko kod wyświetlony na urządzeniu, na którym chcesz się zalogować.",
   "pair.success": "Urządzenie zatwierdzone. Dokończy logowanie samo.",
+  "app.openIn": "Otwórz w aplikacji",
   "pair.expires": "Ten kod wygaśnie za {seconds} s.",
   "pair.phone": "Zaloguj się telefonem",
   "phone.scan": "Zeskanuj kod QR zalogowanym telefonem i zatwierdź tam tę przeglądarkę.",

@@ -181,7 +181,7 @@ public enum PartyNotice: Equatable, Sendable {
     }
 
     /// Where a player that is about to open the title should start.
-    private var start: Double { view.map { $0.line.place(at: now) + ($0.line.state == .playing ? Self.late : 0) } ?? 0 }
+    private var start: Double { view.map { $0.line.place(at: now) + ($0.line.state == .playing && !$0.isAlone ? Self.late : 0) } ?? 0 }
 
     /// The follower plays another title now; the one it advanced to is not always the right one.
     func turned(_ plays: (LiveTitle) -> Bool) {
@@ -243,6 +243,7 @@ public enum PartyNotice: Equatable, Sendable {
                 break
             }
             actedAt = pace.now()
+            client.journal.note("INFO", "Started a party")
             // Set first, so the first view finds the player that shows it already there.
             forget()
             (opened, seated) = (title, true)
@@ -299,9 +300,9 @@ public enum PartyNotice: Equatable, Sendable {
     }
 
     /// True when the server has it.
-    func report(_ status: PartyStatus, _ revision: Int, duration: Double?) async -> Bool {
+    func report(_ status: PartyStatus, _ revision: Int, duration: Double?, position: Double? = nil) async -> Bool {
         guard let id = current else { return false }
-        return (try? await client.reportToParty(id, revision, status, duration: duration)) != nil
+        return (try? await client.reportToParty(id, revision, status, duration: duration, position: position)) != nil
     }
 
     public func leave() {

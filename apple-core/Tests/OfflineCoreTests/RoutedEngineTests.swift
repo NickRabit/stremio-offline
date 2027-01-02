@@ -154,6 +154,21 @@ import XCTest
         await player.close()
     }
 
+    func testTheLogSaysWhatWasAskedAndWhatThePlayerDidAfterIt() async {
+        let engine = RoutedEngine(usual, second: self.second, wait: { _ in await Task.yield() })
+        var said: [[String: String]] = []
+        engine.notes = { said.append($0) }
+        engine.sees = { ["buffer": "4 s"] }
+        usual.place = 12.345
+        engine.setSpeed(1)
+        engine.setSpeed(1.05)
+        engine.play()
+        await until("looked") { said.count == 9 }
+        engine.pause()
+        XCTAssertEqual(said.map { $0["what"] }, ["speed", "play"] + Array(repeating: "look", count: 7) + ["pause"])
+        XCTAssertEqual(said[0], ["what": "speed", "at": "12.35", "speed": "1.00", "to": "1.05", "buffer": "4 s"])
+    }
+
     func testAStallCountsAsAFailure() async {
         server.on("POST /api/playback/p1/escalate", Self.remux())
         let (player, engine) = await make(patience: 0.05)

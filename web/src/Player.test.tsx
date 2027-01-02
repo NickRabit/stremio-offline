@@ -3046,6 +3046,103 @@ describe("Player stall advice", () => {
   });
 });
 
+describe("Player controls that hide", () => {
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+  it("hides them after a film that starts late, with no other change", async () => {
+    let still = false;
+    vi.spyOn(HTMLMediaElement.prototype, "paused", "get").mockImplementation(() => still);
+    await render();
+    await flush();
+    const overlay = host.querySelector<HTMLElement>(".player-overlay")!;
+    const video = overlay.querySelector("video")!;
+    const hidden = () => overlay.classList.contains("controls-hidden");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await act(async () => { video.dispatchEvent(new Event("play")); });
+    still = true;
+    await act(async () => { overlay.dispatchEvent(new Event("pointermove", { bubbles: true })); });
+    await act(async () => { vi.advanceTimersByTime(4_000); });
+    expect(hidden()).toBe(false);
+    still = false;
+    await act(async () => { video.dispatchEvent(new Event("play")); });
+    await act(async () => { vi.advanceTimersByTime(4_000); });
+    expect(hidden()).toBe(true);
+  });
+
+  it("keeps them hidden when hiding takes the focus off the timeline", async () => {
+    vi.spyOn(HTMLMediaElement.prototype, "paused", "get").mockReturnValue(false);
+    await render();
+    await flush();
+    const overlay = host.querySelector<HTMLElement>(".player-overlay")!;
+    const timeline = overlay.querySelector<HTMLElement>('[role="slider"]')!;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await act(async () => { overlay.querySelector("video")!.dispatchEvent(new Event("play")); });
+    await act(async () => { timeline.focus(); });
+    await act(async () => { vi.advanceTimersByTime(4_000); });
+    await act(async () => { timeline.blur(); });
+    expect(overlay.classList.contains("controls-hidden")).toBe(true);
+  });
+
+  it("hides them after a key that left the focus on the player itself", async () => {
+    vi.spyOn(HTMLMediaElement.prototype, "paused", "get").mockReturnValue(false);
+    await render();
+    await flush();
+    const overlay = host.querySelector<HTMLElement>(".player-overlay")!;
+    const matches = HTMLElement.prototype.matches;
+    vi.spyOn(HTMLElement.prototype, "matches").mockImplementation(function (this: HTMLElement, selector: string) {
+      return selector === ":focus-visible" ? this === document.activeElement : matches.call(this, selector);
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await act(async () => { overlay.querySelector("video")!.dispatchEvent(new Event("play")); });
+    await act(async () => { overlay.focus(); window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true })); });
+    await act(async () => { vi.advanceTimersByTime(4_000); });
+    expect(overlay.classList.contains("controls-hidden")).toBe(true);
+  });
+
+  it("shows them on the first tap after the timeline was used", async () => {
+    vi.spyOn(HTMLMediaElement.prototype, "paused", "get").mockReturnValue(false);
+    await render();
+    await flush();
+    const overlay = host.querySelector<HTMLElement>(".player-overlay")!;
+    const picture = overlay.querySelector<HTMLElement>(".player-host")!;
+    const hidden = () => overlay.classList.contains("controls-hidden");
+    const tap = async () => {
+      await act(async () => { picture.dispatchEvent(new Event("pointerdown", { bubbles: true })); });
+      await act(async () => { overlay.focus(); });
+      await act(async () => { picture.click(); });
+    };
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await act(async () => { overlay.querySelector("video")!.dispatchEvent(new Event("play")); });
+    await act(async () => { overlay.querySelector<HTMLElement>('[role="slider"]')!.focus(); });
+    await act(async () => { vi.advanceTimersByTime(4_000); });
+    expect(hidden()).toBe(true);
+    await tap();
+    expect(hidden()).toBe(false);
+    await tap();
+    expect(hidden()).toBe(true);
+    await act(async () => { picture.click(); });
+    expect(hidden()).toBe(false);
+  });
+
+  it("hides them after settings that closed without a touch", async () => {
+    vi.spyOn(HTMLMediaElement.prototype, "paused", "get").mockReturnValue(false);
+    await render();
+    await flush();
+    const overlay = host.querySelector<HTMLElement>(".player-overlay")!;
+    const hidden = () => overlay.classList.contains("controls-hidden");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await act(async () => { overlay.querySelector("video")!.dispatchEvent(new Event("play")); });
+    const panel = document.createElement("div");
+    panel.className = "player-settings";
+    overlay.append(panel);
+    await act(async () => { vi.advanceTimersByTime(4_000); });
+    expect(hidden()).toBe(false);
+    panel.remove();
+    await act(async () => { vi.advanceTimersByTime(4_000); });
+    expect(hidden()).toBe(true);
+  });
+});
+
 describe("Player picture zoom", () => {
   const zoomSelect = () => host.querySelector<HTMLSelectElement>('select[aria-label="Zoom"]');
   const overlay = () => host.querySelector<HTMLElement>(".player-overlay")!;

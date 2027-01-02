@@ -162,6 +162,7 @@
 "app_go_to_clean_catalog": "Ritorno a un catalogo pulito",
 "app_go_to_library": "Vai alla libreria",
 "app_go_to_start": "Vai alla pagina iniziale",
+"app_open_in": "Apri nell’app",
 "app_server_no_internet": "Nessuna connessione",
 "app_server_no_internet_hint": "Il server non raggiunge internet. I file locali si riproducono comunque; cataloghi, descrizioni e fonti online tornano con la connessione.",
 "app_server_online": "Server in linea",

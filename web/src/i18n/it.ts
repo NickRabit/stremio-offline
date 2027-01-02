@@ -3512,6 +3512,7 @@ export const it: Catalog = {
   "pair.validFor": "Scade tra",
   "pair.warning": "Approva solo un codice mostrato su un dispositivo a cui vuoi accedere.",
   "pair.success": "Dispositivo approvato. Completerà l’accesso da solo.",
+  "app.openIn": "Apri nell’app",
   "pair.expires": "Questo codice scade tra {seconds} secondi.",
   "pair.phone": "Accedi con il telefono",
   "phone.scan": "Scansiona il codice QR con un telefono che ha già effettuato l’accesso e approva lì questo browser.",

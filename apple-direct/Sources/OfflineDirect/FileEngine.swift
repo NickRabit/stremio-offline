@@ -25,7 +25,7 @@ public final class FileEngine: OfflineCore.Engine {
         self.matching = matching
         inner = try AetherEngine()
         inner.$state.removeDuplicates().sink { [weak self] state in Task { @MainActor in self?.turned(state) } }.store(in: &watches)
-        inner.$isBuffering.removeDuplicates().sink { [weak self] waits in Task { @MainActor in if self?.ready == true { self?.happened(.waiting(waits)) } } }.store(in: &watches)
+        inner.$isBuffering.removeDuplicates().sink { [weak self] _ in Task { @MainActor in self?.tell() } }.store(in: &watches)
         // Asking again with the same session would only repeat the refusal.
         inner.sourceAuthorizationRefused.sink { [weak self] _ in Task { @MainActor in if let self, self.isOpen { self.failed("refused") } } }.store(in: &watches)
         inner.clock.$currentTime.throttle(for: .milliseconds(250), scheduler: DispatchQueue.main, latest: true)
@@ -59,6 +59,15 @@ public final class FileEngine: OfflineCore.Engine {
         ready = true
         happened(.time(inner.clock.currentTime))
         if wanted { play() }
+        tell()
+    }
+
+    /// A wait inside a film that plays leaves its state at playing, so the end of the wait has to say that the film runs again.
+    private func tell() {
+        guard ready else { return }
+        let waits = inner.isBuffering
+        happened(.waiting(waits))
+        if !waits, inner.state == .playing { happened(.playing(true)) } else if !wanted, inner.state == .paused { happened(.playing(false)) }
     }
 
     private func turned(_ state: PlaybackState) {
@@ -66,7 +75,7 @@ public final class FileEngine: OfflineCore.Engine {
         if isOpen, case .error = state { return failed("state") }
         guard ready else { return }
         switch state {
-        case .playing: happened(.playing(true)); happened(.waiting(false))
+        case .playing: tell()
         case .paused: happened(.playing(false))
         case .ended: happened(.ended)
         default: break
@@ -137,6 +146,13 @@ public final class FileEngine: OfflineCore.Engine {
 
     /// How it plays, for the log.
     private var route: String { "\(inner.videoRoute)/\(inner.videoFormat)/\(inner.audioDelivery)" }
+
+    /// What the player inside is doing, for the log.
+    public var standing: [String: String] {
+        guard let player = inner.currentAVPlayer else { return [:] }
+        let state = switch player.timeControlStatus { case .paused: "paused"; case .playing: "playing"; case .waitingToPlayAtSpecifiedRate: "waiting"; @unknown default: "other" }
+        return ["state": state, "why": player.reasonForWaitingToPlay?.rawValue ?? ""]
+    }
 
     /// What it knows itself, for the diagnostics panel.
     public var facts: [PlayerModel.Fact] {

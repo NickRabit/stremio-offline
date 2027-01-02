@@ -237,6 +237,7 @@ export function readMember(value: unknown): MemberReport {
     revision: whole(body.revision, Number.MAX_SAFE_INTEGER),
     status: oneOf(body.status, MEMBER_STATUSES),
     duration: optional(body.duration, (entry) => number(entry, 0, MAX_SECONDS)),
+    position: optional(body.position, (entry) => number(entry, 0, MAX_SECONDS)),
   });
 }
 

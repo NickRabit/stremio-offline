@@ -46,18 +46,19 @@ const bench = (over: Partial<ConversionStart> = {}, keepMs = 60_000, limit = 1) 
   const conversions = new DeviceConversions(slots, keepMs);
   const children: ChildProcess[] = [];
   let grown = 0;
+  let broke = 0;
   const start = async (exit = 0): Promise<ConversionStart> => {
     const released = await conversions.slot(new AbortController().signal);
     return {
       spawn: () => { const child = spawn(process.execPath, ["-e", program, String(exit)], { stdio: ["ignore", "pipe", "pipe"] }); children.push(child); return child; },
-      total: TOTAL, clientStallMs: 60_000, expired: () => false, released, outgrown: () => { grown++; }, ...over,
+      total: TOTAL, clientStallMs: 60_000, expired: () => false, released, outgrown: () => { grown++; }, broken: () => { broke++; }, ...over,
     };
   };
   const send = (key: string, device: Device, at: number, begin?: ConversionStart) => new Promise<string>((resolve) => {
     device.once("close", () => resolve("left"));
     conversions.send(key, { out: device, at, done: () => resolve("done"), fail: (reason) => resolve(reason) }, begin);
   });
-  return { slots, conversions, start, send, children: () => children, grown: () => grown };
+  return { slots, conversions, start, send, children: () => children, grown: () => grown, broke: () => broke };
 };
 
 const whole = (bytes: Buffer) => {
@@ -196,5 +197,13 @@ test("a device that is gone before its turn came starts nothing", async () => {
   await sleep(10);
   at.conversions.send("a", { out: device, at: 0, done: () => undefined, fail: () => undefined }, await at.start());
   assert.equal(at.children().length, 0);
+  assert.equal(at.slots.full, false);
+});
+
+test("a copy FFmpeg wrote a part of without its size fails, though FFmpeg calls it done", async () => {
+  const film = Buffer.concat([mp4Header("avc1"), box("moof", Buffer.alloc(80)), box("mdat", Buffer.alloc(900)), Buffer.from("\0\0\0\0moof", "latin1"), Buffer.alloc(5000)]);
+  const at = bench({ spawn: () => spawn(process.execPath, ["-e", `process.stdout.write(Buffer.from("${film.toString("base64")}", "base64"))`], { stdio: ["ignore", "pipe", "pipe"] }) });
+  assert.match(await at.send("a", new Device(), 0, await at.start()), /without its size/);
+  assert.equal(at.broke(), 1);
   assert.equal(at.slots.full, false);
 });

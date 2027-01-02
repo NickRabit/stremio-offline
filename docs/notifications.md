@@ -77,8 +77,9 @@ Administrators also have:
 
 An account hears about its own downloads and follows, and only about titles it may
 still see. An administrator can also include other accounts' downloads; the
-messages do not name the account. Events of one kind within two minutes arrive as
-one message, so a season that downloads slowly sends several.
+messages do not name the account. The first message of a kind comes right away. What
+else of that kind happens in the next two minutes comes together as one message, so a
+season that downloads slowly sends several.
 
 **Quiet hours** hold messages back until they end, in the server's time zone. Two
 kinds do not wait: the download queue stopping or running again, and a security

@@ -621,7 +621,10 @@ one account or several: browsers, phones and televisions with the
 - **Watch together** is in a title's details, in the menu of a library file and
   among the player's controls, on the television too. It shows a code and a QR
   link, valid for ten minutes; whoever is invited opens the link, or types the
-  code under **Join with a code** in the account menu.
+  code under **Join with a code** in the account menu. The camera of an iPhone or
+  iPad opens the link in the browser, where **Open in the app** hands the code
+  over to the [app](ios-app-spec.md); it then asks the server it is signed in to,
+  whatever address it knows that server at.
 - The invited person first sees who invites them, to what and how far it is, and
   can watch there or on a television of their account. Somebody without access
   to the title is refused and does not learn what it was.
@@ -635,6 +638,8 @@ one account or several: browsers, phones and televisions with the
   others are told who did it. The host can choose **Only I control playback**;
   another person's pause then stops only their own device, and Play returns
   them to the others.
+- Until somebody else joins, nothing is corrected: the film plays at its own pace
+  and the party follows it, so whoever joins lands where it really is.
 - When somebody's playback stalls, the others wait for them, at most 30 seconds.
   Who joins late, falls behind or picks another source catches up by themselves,
   and nobody waits for a source that failed to play.
@@ -647,7 +652,9 @@ one account or several: browsers, phones and televisions with the
 
 The devices usually stay within about a third of a second of each other, and
 within a second and a half on a television that passes surround sound through to
-an amplifier. In one room two loudspeakers that far apart are heard as an echo.
+an amplifier. An Apple TV with speakers over the air, such as a HomePod, keeps
+its speed too and may stay up to three seconds behind. In one room two
+loudspeakers that far apart are heard as an echo.
 A party lives in the server's memory and ends with a restart of the server;
 every device then plays on by itself.
 

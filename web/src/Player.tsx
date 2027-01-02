@@ -826,6 +826,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   }, [open]);
   const controlsTimerRef = useRef<number | undefined>(undefined);
   const keyboardControlsRef = useRef(false);
+  const controlsAtPressRef = useRef<boolean | null>(null);
   const tabbedRef = useRef(false);
   const trackTurnRef = useRef<{ id: string; done: Promise<void> } | null>(null);
   const automaticFullscreenRef = useRef(false);
@@ -1675,7 +1676,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       // one the version's remote state is the store, read with the guard it has always had.
       // A position handed over -- a source switch, a card's resume -- wins over the store, so the
       // store is not read: a slow read, or a media server's own, would only hold the start back.
-      const together = seatRef.current.startAt();
+      const together = seatRef.current.startAt(startAtSeconds);
       const saved = fromBeginning || startAtSeconds !== undefined || together !== undefined ? null : await versionSavedRow(progressKey, remoteItem);
       // The player may have been closed or handed another film while the state was in flight;
       // starting a session here would leave an orphan nobody watches.
@@ -3006,12 +3007,17 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   };
   const revealControls = () => {
     setControlsVisible(true);
+    hideControlsLater();
+  };
+  const hideControlsLater = () => {
     clearControlsTimer();
     if (videoRef.current?.paused || error || scrub !== null) return;
     controlsTimerRef.current = window.setTimeout(() => {
       controlsTimerRef.current = undefined;
-      if (overlayRef.current?.querySelector(".player-settings")
-        || (keyboardControlsRef.current && overlayRef.current?.contains(document.activeElement) && document.activeElement?.matches(":focus-visible"))) return;
+      const overlay = overlayRef.current, active = document.activeElement;
+      // The player itself has the focus from the start; only a control somebody went to keeps them.
+      if (overlay?.querySelector(".player-settings")
+        || (keyboardControlsRef.current && active !== overlay && overlay?.contains(active) && active?.matches(":focus-visible"))) { hideControlsLater(); return; }
       setControlsVisible(false);
     }, 3500);
   };
@@ -3760,7 +3766,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const soundConvertible = !!session && !withoutServer && !session.online && !session.engine && !inDevice(session.id) && sound.supported && !soundEligible(session) && !seekInFlightRef.current
     && (soundPrefs.dialogue || soundPrefs.level || elementCaptured(videoRef.current));
 
-  return <div ref={overlayRef} className={`player-overlay${nativeSubtitles ? " native-subtitles" : ""}${mobileLandscape ? " mobile-landscape" : ""}${pictureFilled ? " picture-filled" : ""}${zoom === 100 ? "" : " picture-zoomed"}${controlsVisible ? "" : " controls-hidden"}${cursorHidden ? " cursor-hidden" : ""}${Object.keys(subtitleVars).length ? " custom-subtitles" : ""}`} style={zoom === 100 ? subtitleVars : { ...subtitleVars, "--picture-zoom": String(zoom / 100) } as CSSProperties} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} onPointerMove={(event) => { if (event.pointerType !== "touch") revealControls(); }} onPointerDown={(event) => { keyboardControlsRef.current = false; tabbedRef.current = false; if (!(event.target as HTMLElement).closest(".player-host")) revealControls(); }} onFocusCapture={revealControls} onBlurCapture={revealControls}>
+  return <div ref={overlayRef} className={`player-overlay${nativeSubtitles ? " native-subtitles" : ""}${mobileLandscape ? " mobile-landscape" : ""}${pictureFilled ? " picture-filled" : ""}${zoom === 100 ? "" : " picture-zoomed"}${controlsVisible ? "" : " controls-hidden"}${cursorHidden ? " cursor-hidden" : ""}${Object.keys(subtitleVars).length ? " custom-subtitles" : ""}`} style={zoom === 100 ? subtitleVars : { ...subtitleVars, "--picture-zoom": String(zoom / 100) } as CSSProperties} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} onPointerMove={(event) => { if (event.pointerType !== "touch") revealControls(); }} onPointerDown={(event) => { controlsAtPressRef.current = controlsVisible; keyboardControlsRef.current = false; tabbedRef.current = false; if (!(event.target as HTMLElement).closest(".player-host")) revealControls(); }} onFocusCapture={revealControls}>
     <PlayerFocus overlay={overlayRef}/>
     <div className="player-head">
       <div><small>{session ? t(session.online ? "player.mode.online" : MODE_KEY[session.mode]) : !playbackFailed && t("player.mode.preparing")}{session?.mode === "transcode" ? ` · ${t(session.hardware ? "player.hardware" : "player.software")}` : ""}</small><strong>{title}</strong>{badges.length > 0 && <span className="player-badges">{badges.map((badge) => <i key={badge}>{badge}</i>)}</span>}</div>
@@ -3779,7 +3785,10 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       if ((event.target as HTMLElement).closest("button, input, select, a")) return;
       setSettingsOpen(false);
       setPartyOpen(false);
-      if (settingsOpen || partyOpen || controlsVisible) { clearControlsTimer(); setControlsVisible(false); }
+      // A press that takes the focus off the timeline shows the controls before its own click arrives.
+      const shown = controlsAtPressRef.current ?? controlsVisible;
+      controlsAtPressRef.current = null;
+      if (settingsOpen || partyOpen || shown) { clearControlsTimer(); setControlsVisible(false); }
       else revealControls();
     }}>
       <video key={elementKey} ref={bindVideo} playsInline disableRemotePlayback x-webkit-airplay="deny"
@@ -3794,6 +3803,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
             return;
           }
           setPaused(false);
+          // After a move or another track the film may start long after the controls were shown.
+          if (controlsTimerRef.current === undefined) hideControlsLater();
           setSlept(false);
           // The floating window and the phone's own fullscreen resume the element past our button.
           if (!party && userPausedRef.current && !event.currentTarget.paused) {

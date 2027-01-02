@@ -3526,6 +3526,7 @@ export const sk: Catalog = {
   "pair.validFor": "Platnosť",
   "pair.warning": "Potvrďte iba kód zobrazený na zariadení, ktoré chcete prihlásiť.",
   "pair.success": "Zariadenie bolo schválené. Prihlásenie dokončí samo.",
+  "app.openIn": "Otvoriť v aplikácii",
   "pair.expires": "Platnosť kódu vyprší za {seconds} s.",
   "pair.phone": "Prihlásiť pomocou telefónu",
   "phone.scan": "Naskenujte QR kód telefónom, ktorý je prihlásený, a tam tento prehliadač schváľte.",

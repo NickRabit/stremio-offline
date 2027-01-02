@@ -42,6 +42,7 @@ interface Fixture {
   store: NotificationStore;
   users: NotificationRecipient[];
   counts: Counts;
+  setNow: (value: number) => void;
 }
 
 async function fixture(
@@ -91,10 +92,11 @@ async function fixture(
     }
   }
   const wrapped = raw ? counted(raw) : { database: undefined, counts: { run: 0, batch: 0 } };
+  let now = options.now ?? NOW;
   const deps: NotificationStoreDeps = {
     database: wrapped.database,
     users: () => users,
-    now: () => options.now ?? NOW,
+    now: () => now,
     timeZone: () => "UTC",
     newId: (() => {
       let id = 0;
@@ -110,6 +112,9 @@ async function fixture(
     store,
     users,
     counts: wrapped.counts,
+    setNow(value) {
+      now = value;
+    },
   };
 }
 
@@ -480,7 +485,7 @@ test("stage skips every unwanted or undeliverable event", async (t) => {
   }
 });
 
-test("one event creates one folded delivery for one active destination", async (t) => {
+test("one event creates one delivery, due at once, for one active destination", async (t) => {
   const { database, store } = await fixture(t, {
     destinations: [{ id: "dest-1", owner: USER }],
   });
@@ -498,7 +503,7 @@ test("one event creates one folded delivery for one active destination", async (
     kind: "episode.released",
     state: "waiting",
     attempts: 0,
-    due_at: new Date(NOW + FOLD_MS).toISOString(),
+    due_at: new Date(NOW).toISOString(),
   }]);
   assert.equal((await database.get<{ count: number }>("SELECT COUNT(*) AS count FROM notification_delivery_events"))?.count, 1);
 });
@@ -540,6 +545,91 @@ test("an attempted open delivery no longer folds a new event", async (t) => {
   await database.batch(store.stage([event(USER, "released:2")]));
 
   assert.equal((await database.get<{ count: number }>("SELECT COUNT(*) AS count FROM notification_deliveries"))?.count, 2);
+});
+
+test("events after an attempted message fold until its two minutes are over", async (t) => {
+  const { database, store, setNow } = await fixture(t, {
+    destinations: [{ id: "dest-1", owner: USER }, { id: "dest-2", owner: USER, kind: "push" }],
+  });
+  const waiting = () => database.all(
+    "SELECT d.kind, d.due_at, COUNT(de.event_id) AS events FROM notification_deliveries d JOIN notification_delivery_events de ON de.delivery_id = d.id WHERE d.destination = 'dest-1' AND d.state = 'waiting' AND d.attempts = 0 GROUP BY d.id ORDER BY d.kind",
+  );
+  const iso = (offset: number) => new Date(NOW + offset).toISOString();
+
+  await database.batch(store.stage([event(USER, "released:1")]));
+  await database.run(
+    "UPDATE notification_deliveries SET state = 'sent', attempts = 1, dispatched_at = ?, updated_at = ? WHERE destination = 'dest-1'",
+    [iso(10_000), iso(50_000)],
+  );
+
+  setNow(NOW + 30_000);
+  await database.batch(store.stage([event(USER, "released:2")]));
+  setNow(NOW + 90_000);
+  await database.batch(store.stage([event(USER, "released:3")]));
+  await database.batch(store.stage([event(USER, "failed:1", "download.failed")]));
+  assert.deepEqual(await waiting(), [
+    { kind: "download.failed", due_at: iso(90_000), events: 1 },
+    { kind: "episode.released", due_at: iso(10_000 + FOLD_MS), events: 2 },
+  ]);
+
+  await database.run(
+    "UPDATE notification_deliveries SET state = 'sent', attempts = 1, dispatched_at = ?, updated_at = ? WHERE state = 'waiting'",
+    [iso(130_000), iso(130_000)],
+  );
+  setNow(NOW + 130_000 + FOLD_MS + 1);
+  await database.batch(store.stage([event(USER, "released:4")]));
+  assert.deepEqual(await waiting(), [
+    { kind: "episode.released", due_at: iso(130_000 + FOLD_MS + 1), events: 1 },
+  ]);
+});
+
+test("a message that could not be delivered still opens the folding window", async (t) => {
+  const { database, store, setNow } = await fixture(t, {
+    destinations: [{ id: "dest-1", owner: USER }],
+  });
+  await database.batch(store.stage([event(USER, "released:1")]));
+  await database.run(
+    "UPDATE notification_deliveries SET attempts = 1, updated_at = ?",
+    [new Date(NOW + 5_000).toISOString()],
+  );
+  setNow(NOW + 20_000);
+  await database.batch(store.stage([event(USER, "released:2")]));
+  assert.deepEqual(
+    await database.all("SELECT due_at FROM notification_deliveries WHERE attempts = 0"),
+    [{ due_at: new Date(NOW + 5_000 + FOLD_MS).toISOString() }],
+  );
+});
+
+test("a message left empty and dropped does not hold the next one", async (t) => {
+  const { database, store, setNow } = await fixture(t, {
+    destinations: [{ id: "dest-1", owner: USER }],
+  });
+  await database.batch(store.stage([event(USER, "released:1")]));
+  await database.run("UPDATE notification_deliveries SET state = 'dropped'");
+  setNow(NOW + 20_000);
+  await database.batch(store.stage([event(USER, "released:2")]));
+  assert.deepEqual(
+    await database.all("SELECT due_at FROM notification_deliveries WHERE state = 'waiting'"),
+    [{ due_at: new Date(NOW + 20_000).toISOString() }],
+  );
+});
+
+test("a clock set back holds a message for two minutes at most", async (t) => {
+  const { database, store, setNow } = await fixture(t, {
+    destinations: [{ id: "dest-1", owner: USER }],
+  });
+  await database.batch(store.stage([event(USER, "released:1")]));
+  await database.run(
+    "UPDATE notification_deliveries SET state = 'sent', attempts = 1, dispatched_at = ?, updated_at = ?",
+    [new Date(NOW).toISOString(), new Date(NOW).toISOString()],
+  );
+  const back = NOW - 24 * 60 * 60_000;
+  setNow(back);
+  await database.batch(store.stage([event(USER, "released:2")]));
+  assert.deepEqual(
+    await database.all("SELECT due_at FROM notification_deliveries WHERE state = 'waiting'"),
+    [{ due_at: new Date(back + FOLD_MS).toISOString() }],
+  );
 });
 
 test("each active destination receives its own folded delivery", async (t) => {

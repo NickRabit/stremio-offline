@@ -118,7 +118,7 @@ import type { HomeCard } from "../../server/src/home";
 import { homeListRowId, parseHomeCatalogRowId } from "../../server/src/home";
 import { MoreMenu, type MoreItem } from "./MoreMenu";
 import { LiveTvProvider, PlayOnTvMenuItem } from "./LiveTv";
-import { PartyMenuItem, PartyProvider, useParty } from "./Party";
+import { PartyMenuItem, partyLinkCode, PartyProvider, useParty } from "./Party";
 import { sameTitle } from "./party-sync";
 import { namedTitle, targetTitle } from "./live-tv";
 import { MediaGallery } from "./MediaGallery";
@@ -5665,7 +5665,7 @@ export function App() {
     confirmStop={false}
     onAddAccount={() => setAddAccount({})}
   />;
-  if (!ready) return <LoginScreen setup={setupNeeded} signedOut={signedOut} pairCode={pairLink} phoneSignIn={!restricted} tmdbStep={!restricted} onSession={(next) => { signedIn(next); }}/>;
+  if (!ready) return <LoginScreen setup={setupNeeded} signedOut={signedOut} pairCode={pairLink} partyCode={partyLinkCode()} phoneSignIn={!restricted} tmdbStep={!restricted} onSession={(next) => { signedIn(next); }}/>;
   // Signed in, but on a password an administrator chose: the server allows this form, reading
   // one's own name and signing out, and nothing else. Rendering the application here would
   // render a shell whose every request comes back refused with nothing to explain it.

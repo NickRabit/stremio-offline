@@ -195,6 +195,60 @@ const audioArgs = (track: Track, output: number, container: Container): string[]
 /** MP4 holds three letters and FFmpeg drops anything else without a word. */
 const languageTag = (language: string): string => `language=${stremioLanguage(language) ?? language}`;
 
+const FRAGMENT_BYTES = 16 * 1024 * 1024;
+const FRAGMENT_LIST_BYTES = 28 * 1024;
+const STYLED_SUBTITLES = new Set(["ass", "ssa"]);
+
+/**
+ * How long the fragments of a copy are, in microseconds. A web page on a phone reads the head of every one
+ * before it shows the first picture, so a film cut at each key frame starts a second late.
+ *
+ * FFmpeg can fill in the size of a fragment's list of samples only while the list fits its 32 KB output
+ * buffer. A longer one goes into a pipe with the size zero, and the film breaks there. So `most` ends a
+ * fragment even without a key frame, and a whole fragment must also fit in memory.
+ */
+const fragmentLength = (info: MediaInfo, tracks: Track[], texts: DeviceCopyText[]): { least: number; most: number } => {
+  // A picture takes up to 16 bytes, a sound frame 8. The header may name fewer pictures than come later.
+  // Sound encoded here has 47 frames a second, copied AAC up to 94. A track of subtitles counts with five lines.
+  const perSecond = Math.max(60, info.video?.frameRate ?? 0) * 16 + tracks.reduce((sum, track) => sum + (copiedAudio(track) ? 94 : 47) * 8, 0) + texts.length * 80;
+  const most = Math.max(1, (FRAGMENT_LIST_BYTES - (1 + tracks.length + texts.length) * 150) / perSecond);
+  // What is known of a playlist is the size of its text.
+  const bitrate = containerOf(info) === "hls" ? undefined : info.bitrate ?? (info.size && info.duration ? info.size * 8 / info.duration : undefined);
+  // Animated signs come as hundreds of lines a second.
+  const styled = texts.some(({ index }) => STYLED_SUBTITLES.has(info.subtitleTracks.find((track) => track.index === index)?.codec ?? ""));
+  // Where too little is known for a longer one, every key frame ends a fragment.
+  const least = bitrate && info.video?.frameRate && !styled ? Math.min(most * 2 / 3, FRAGMENT_BYTES * 8 / bitrate) : 0;
+  return { least: Math.round(least * 1_000_000), most: Math.round(most * 1_000_000) };
+};
+
+/** The same conversion with a fragment for every key frame, for a film whose longer ones came out broken. */
+export const cutAtKeyFrames = (args: string[]): string[] => args.map((arg, at) => args[at - 1] === "-min_frag_duration" ? "0" : arg);
+
+/** How a film can still be converted: as planned, cut at every key frame, or not at all. */
+export type CopyForm = "planned" | "short" | "none";
+
+/**
+ * Films whose copy came out broken. FFmpeg would do the same again, and a phone asks with a new link every time,
+ * so it is remembered by the version of the film. A restart forgets it: another version may do better.
+ */
+export class BrokenCopies {
+  private readonly forms = new Map<string, CopyForm>();
+
+  constructor(private readonly most = 500) {}
+
+  form(film: string, args: string[]): CopyForm { return this.forms.get(this.name(film, args)) ?? "planned"; }
+
+  broke(film: string, args: string[], form: CopyForm): void {
+    // One that started earlier says nothing about what is made now.
+    if (this.form(film, args) !== form) return;
+    const shorter = cutAtKeyFrames(args).some((arg, at) => arg !== args[at]);
+    this.forms.set(this.name(film, args), form === "planned" && shorter ? "short" : "none");
+    if (this.forms.size > this.most) this.forms.delete(this.forms.keys().next().value!);
+  }
+
+  private name(film: string, args: string[]): string { return [film, ...args].join("\n"); }
+}
+
 const conversionArgs = (
   info: MediaInfo,
   container: Container,
@@ -222,10 +276,12 @@ const conversionArgs = (
   // Sound copied out of a transport stream describes itself only once it flows: a header written before it
   // has none. Elsewhere the header goes first, as FFmpeg would put a box into it that Apple's player refuses.
   const late = inTransportStream(container) && tracks.some(copiedAudio);
+  const { least, most } = fragmentLength(info, tracks, texts);
   args.push(
     "-map_metadata", "-1", "-map_chapters", "-1", "-dn",
     "-avoid_negative_ts", "make_zero", "-max_muxing_queue_size", "4096",
     "-movflags", `frag_keyframe+empty_moov+${late ? "delay_moov+" : ""}default_base_moof`,
+    "-min_frag_duration", `${least}`, "-frag_duration", `${most}`,
     "-f", "mp4", "pipe:1",
   );
   return args;

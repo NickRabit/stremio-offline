@@ -168,6 +168,7 @@
 "app_go_to_clean_catalog": "Zpět na čistý katalog",
 "app_go_to_library": "Přejít do knihovny",
 "app_go_to_start": "Na úvodní stránku",
+"app_open_in": "Otevřít v aplikaci",
 "app_server_no_internet": "Bez internetu",
 "app_server_no_internet_hint": "Server se nedostane na internet. Místní soubory jdou přehrát, katalogy, popisy a online zdroje se vrátí s připojením.",
 "app_server_online": "Server online",
